@@ -813,7 +813,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
             <div class="note" id="promptPreviewBox" hidden style="margin-top:8px;white-space:pre-wrap;max-height:260px;overflow:auto"></div>
           </details>
 
-          <div class="card">
+          <div class="card" hidden>
             <div class="card-hd">
               <h2>AI 拍题黑板老师 · 三档模型容灾</h2>
               <span class="sub" id="tutStatsSub" hidden></span>
@@ -1651,20 +1651,30 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
 
           <div class="card" id="cfgNzCard">
             <div class="card-hd">
-              <h2>哪吒服务器监控探针</h2>
+              <h2>VPS 与软路由监控（Komari / 哪吒 + OpenWrt）</h2>
               <span class="pill acc" id="nzSrvPill"><i></i>服务器监控</span>
             </div>
             <div class="cfg-grid">
-              <label class="field">哪吒面板地址（nezha_host）
-                <input class="inp" type="url" id="nzHost" placeholder="https://nezha.example.com" spellcheck="false">
+              <label class="field">VPS 监控面板协议（provider）
+                <select class="sel" id="nzProvider">
+                  <option value="komari">Komari（JSON-RPC 2.0）</option>
+                  <option value="nezha">哪吒探针 v1（Nezha）</option>
+                </select>
               </label>
-              <label class="field">连接 HTTP 代理地址（留空直连；默认走本机 Clash :7890）
-                <input class="inp" type="text" id="nzProxy" placeholder="http://127.0.0.1:7890" spellcheck="false">
+              <label class="field">VPS 监控面板地址（nezha_host）
+                <input class="inp" type="url" id="nzHost" placeholder="https://monitor.example.com" spellcheck="false">
+              </label>
+              <label class="field">连接 HTTP 代理地址（留空直连）
+                <input class="inp" type="text" id="nzProxy" placeholder="留空直连（如 http://127.0.0.1:7890）" spellcheck="false">
+              </label>
+              <label class="field">OpenWrt 软路由监控 API 地址（router_url）
+                <input class="inp" type="url" id="rtUrl" placeholder="http://192.168.100.1:3001" spellcheck="false">
               </label>
             </div>
             <div class="act-bar">
-              <button class="btn solid sm" type="button" id="btnSaveExtra"><svg class="i s"><use href="#i-check"/></svg>保存探针设置</button>
-              <button class="btn sm tint" type="button" id="btnTestNezha"><svg class="i s"><use href="#i-bolt"/></svg>测试探针面板连通</button>
+              <button class="btn solid sm" type="button" id="btnSaveExtra"><svg class="i s"><use href="#i-check"/></svg>保存监控设置</button>
+              <button class="btn sm tint" type="button" id="btnTestNezha"><svg class="i s"><use href="#i-bolt"/></svg>测试 VPS 面板连通</button>
+              <button class="btn sm tint" type="button" id="btnTestRouter"><svg class="i s"><use href="#i-bolt"/></svg>测试软路由连通</button>
               <span class="test-msg" id="resTestNezha"></span>
               <span class="sv-d">有改动还没保存</span>
             </div>
@@ -1672,8 +1682,17 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
 
           <div class="card" id="cfgQqCard">
             <div class="card-hd">
-              <h2>QQ 音乐大屏账号、音效与助眠叫醒</h2>
+              <h2>音乐大屏（网易云 + QQ 音乐）账号、音效与助眠</h2>
               <span class="pill" id="qqStatePill"><i></i>检测中</span>
+            </div>
+            <div class="note" id="ncmStateNote" style="margin-top:10px">网易云音乐：正在读取配置…</div>
+            <div class="cfg-grid" style="margin-top:10px;align-items:end">
+              <label class="field">网易云自建 API 地址（netease_api_url）
+                <input class="inp" type="url" id="ncmApiUrl" placeholder="http://192.168.100.1:3000" spellcheck="false">
+              </label>
+              <div>
+                <button class="btn sm tint" type="button" id="btnSaveNcmApi"><svg class="i s"><use href="#i-check"/></svg>保存网易云 API</button>
+              </div>
             </div>
             <div class="note" id="qqStateNote" style="margin-top:10px">正在读取大屏音乐服务状态…</div>
             <div class="cfg-grid" id="qqQualityBox" style="margin-top:12px">
@@ -1907,14 +1926,12 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
 const $ = id => document.getElementById(id);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const ico = (n, cls) => `<svg class="i${cls ? ' ' + cls : ''}"><use href="#i-${n}"/></svg>`;
-const VIEWS = [   // s = 手机导航上的短名字
-  { id: 'study', t: '学习陪伴', s: '学习', i: 'book', src: '/study/?embed=1' },
-  { id: 'call', t: '可视对讲', s: '对讲', i: 'cam', src: '/?embed=call' },
-  { id: 'tutor', t: '拍照讲题', s: '拍题', i: 'photo', src: '/tutor/?embed=1' },
+const VIEWS = [   // s = 手机导航上的短名字（与当前前台对齐，已移除停用的学习陪伴与拍题讲题）
+  { id: 'cfg', t: '设置', s: '设置', i: 'gear' },
   { id: 'songs', t: '本地歌曲', s: '歌曲', i: 'music' },
+  { id: 'call', t: '可视对讲', s: '对讲', i: 'cam', src: '/?embed=call' },
   { id: 'msg', t: '闹钟留言', s: '闹钟', i: 'msg', src: '/?embed=msg' },
   { id: 'cd', t: '倒数日', s: '倒数日', i: 'cal', src: '/?embed=cd' },
-  { id: 'cfg', t: '设置', s: '设置', i: 'gear' },
 ];
 const SUBS = {
   call: '看家里、监听、通话', msg: '闹钟提醒和家庭留言', cd: '生日、考试、纪念日',
@@ -4459,10 +4476,22 @@ function renderSettings(j, keep) {
   }
 
   const ex = j.extra || {};
-  $('nzSrvPill').innerHTML = `<i></i>${ex.nezha_servers ? '监控 ' + ex.nezha_servers + ' 台节点' : '服务器探针'}`;
+  const provLbl = ex.monitor_provider === 'komari' ? 'Komari' : '哪吒';
+  $('nzSrvPill').innerHTML = `<i></i>${provLbl} + 软路由`;
   if (!keep.has('nezha')) {
-  $('nzHost').value = ex.nezha_host || 'https://nezha.example.com';
-  $('nzProxy').value = ex.nezha_proxy != null ? ex.nezha_proxy : 'http://127.0.0.1:7890';
+    if ($('nzProvider')) $('nzProvider').value = ex.monitor_provider === 'komari' ? 'komari' : 'nezha';
+    $('nzHost').value = ex.nezha_host || 'https://nezha.example.com';
+    $('nzProxy').value = ex.nezha_proxy != null ? ex.nezha_proxy : '';
+    if ($('rtUrl')) $('rtUrl').value = ex.router_url || 'http://192.168.100.1:3001';
+  }
+  const ncm = ex.netease || {};
+  if ($('ncmApiUrl') && document.activeElement !== $('ncmApiUrl')) {
+    $('ncmApiUrl').value = ncm.api_url || 'http://192.168.100.1:3000';
+  }
+  if ($('ncmStateNote')) {
+    $('ncmStateNote').textContent = ncm.logged_in
+      ? `网易云音乐：已登录${ncm.nickname ? '（' + ncm.nickname + '）' : (ncm.uid ? '（UID ' + ncm.uid + '）' : '')} · 自建 API ${ncm.api_url || ''}`
+      : `网易云音乐：未检测到登录 Cookie · 自建 API ${ncm.api_url || 'http://192.168.100.1:3000'}`;
   }
   const qq = ex.qqmusic || {};
   const qp = $('qqStatePill'), qn = $('qqStateNote');
@@ -4930,9 +4959,18 @@ $('btnSaveDevice').addEventListener('click', e => runBtnSave(e.currentTarget, 'a
 }));
 
 $('btnSaveExtra').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/settings/extra', {
+  monitor_provider: $('nzProvider') ? $('nzProvider').value : 'komari',
   nezha_host: $('nzHost').value.trim(),
   nezha_proxy: $('nzProxy').value.trim(),
+  router_url: $('rtUrl') ? $('rtUrl').value.trim() : '',
 }));
+
+if ($('btnSaveNcmApi')) {
+  $('btnSaveNcmApi').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/settings/extra', {
+    action: 'netease_api',
+    netease_api_url: $('ncmApiUrl').value.trim(),
+  }));
+}
 
 $('btnSaveQqQuality').addEventListener('click', e => runBtnSave(e.currentTarget, 'api/settings/extra', {
   action: 'qq_quality',
@@ -5426,9 +5464,17 @@ $('btnTestStudy').addEventListener('click', e => runLiveTest(e.currentTarget, 'r
 
 $('btnTestNezha').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestNezha', {
   kind: 'nezha',
+  monitor_provider: $('nzProvider') ? $('nzProvider').value : 'komari',
   nezha_host: $('nzHost').value.trim(),
   nezha_proxy: $('nzProxy').value.trim(),
 }));
+
+if ($('btnTestRouter')) {
+  $('btnTestRouter').addEventListener('click', e => runLiveTest(e.currentTarget, 'resTestNezha', {
+    kind: 'router',
+    router_url: $('rtUrl') ? $('rtUrl').value.trim() : '',
+  }));
+}
 
 function clearPendingTtsPv() {
   if (cfgUi.pvPendingPlay) { cfgUi.pvPendingPlay = false; syncTtsPvBtn(''); }

@@ -3963,10 +3963,21 @@ class Admin:
                 mon_cfg = {}
             srv_list = read_json(MONITOR_SHARE / 'servers.json', [])
             srv_cnt = len(srv_list) if isinstance(srv_list, list) else 0
+            qq_disk_cfg = read_json(QQ_CFG_DIR / 'config.json', {})
+            if not isinstance(qq_disk_cfg, dict):
+                qq_disk_cfg = {}
             extra_out = {
+                'monitor_provider': str(mon_cfg.get('provider') or 'nezha').strip().lower(),
                 'nezha_host': str(mon_cfg.get('nezha_host') or DEFAULT_NEZHA_HOST),
                 'nezha_proxy': str(mon_cfg['nezha_proxy']) if 'nezha_proxy' in mon_cfg and isinstance(mon_cfg.get('nezha_proxy'), str) else 'http://127.0.0.1:7890',
+                'router_url': str(mon_cfg.get('router_url') or 'http://192.168.100.1:3001'),
                 'nezha_servers': srv_cnt,
+                'netease': {
+                    'api_url': str(qq_disk_cfg.get('netease_api_url') or 'http://192.168.100.1:3000'),
+                    'logged_in': bool(str(qq_disk_cfg.get('netease_cookie') or '').strip()),
+                    'uid': str(qq_disk_cfg.get('netease_uid') or ''),
+                    'nickname': str(qq_disk_cfg.get('netease_nickname') or ''),
+                },
                 'password_on': self.auth.record() is not None,
                 'username': self.auth.username(),
                 'wan_enabled': self.wan_enabled(),
@@ -5989,29 +6000,57 @@ class Admin:
             log.info('settings/extra qq_quality: quality=%s cache_mb=%d radio=%s', q_lvl, q_mb, r_mode or '-')
             return jok(note='音乐音质、电台音效与晨间叫醒设置已保存生效', **(await self._full_settings()))
 
+        if action == 'netease_api':
+            raw_ncm = str(d.get('netease_api_url') or '').strip().rstrip('/')
+            if raw_ncm and not raw_ncm.startswith(('http://', 'https://')):
+                raw_ncm = 'http://' + raw_ncm
+            ncm_url = check_safe_url(raw_ncm, '网易云自建 API 地址', allow_empty=True, schemes=('http', 'https'))
+
+            def _write_ncm():
+                with self.cfg_lock:
+                    qcfg = read_json(QQ_CFG_DIR / 'config.json', {})
+                    if not isinstance(qcfg, dict):
+                        qcfg = {}
+                    qcfg['netease_api_url'] = ncm_url or 'http://192.168.100.1:3000'
+                    write_private_json(QQ_CFG_DIR / 'config.json', qcfg)
+
+            await asyncio.get_running_loop().run_in_executor(None, _write_ncm)
+            return jok(note='网易云 API 地址已保存', **(await self._full_settings()))
+
+        raw_prov = str(d.get('monitor_provider') or '').strip().lower()
+        if raw_prov not in ('', 'komari', 'nezha'):
+            raise ApiError('监控面板类型仅支持 komari 或 nezha', 400)
         raw_host = str(d.get('nezha_host') or '').strip().rstrip('/')
         if raw_host and not raw_host.startswith(('http://', 'https://')):
             raw_host = 'https://' + raw_host
-        nz_host = check_safe_url(raw_host, '哪吒监控面板地址', allow_empty=True)
+        nz_host = check_safe_url(raw_host, '监控面板地址', allow_empty=True)
         nz_prx = str(d.get('nezha_proxy') or '').strip()
         if nz_prx.lower().startswith(('socks5://', 'socks5h://')):
             # thinksmart-monitor 使用原生 aiohttp（仅支持 HTTP 代理协议；Clash 7890 为 HTTP+SOCKS 混合端口）
             nz_prx = 'http://' + nz_prx.split('://', 1)[1]
         if nz_prx:
-            check_safe_url(nz_prx, '哪吒 HTTP 代理地址', allow_empty=False, schemes=('http', 'https'))
+            check_safe_url(nz_prx, '监控 HTTP 代理地址', allow_empty=False, schemes=('http', 'https'))
+        raw_router = str(d.get('router_url') or '').strip().rstrip('/')
+        if raw_router and not raw_router.startswith(('http://', 'https://')):
+            raw_router = 'http://' + raw_router
+        rt_url = check_safe_url(raw_router, '软路由监控地址', allow_empty=True, schemes=('http', 'https'))
 
         def _write():
             with self.cfg_lock:
                 mcfg = read_json(MONITOR_STATE / 'config.json', {})
                 if not isinstance(mcfg, dict):
                     mcfg = {}
+                if raw_prov:
+                    mcfg['provider'] = raw_prov
                 mcfg['nezha_host'] = nz_host or DEFAULT_NEZHA_HOST
                 mcfg['nezha_proxy'] = nz_prx
+                if 'router_url' in d:
+                    mcfg['router_url'] = rt_url or 'http://192.168.100.1:3001'
                 write_private_json(MONITOR_STATE / 'config.json', mcfg)
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
-        log.info('settings/extra updated: nezha_host=%s', _hostname(nz_host) if nz_host else 'default')
-        return jok(note='探针设置已保存（2 秒内自动热生效）', **(await self._full_settings()))
+        log.info('settings/extra updated: provider=%s host=%s', raw_prov or '-', _hostname(nz_host) if nz_host else 'default')
+        return jok(note='VPS 与软路由监控设置已保存（2 秒内自动热生效）', **(await self._full_settings()))
 
     async def save_settings_device(self, request):
         d = await json_body(request, 16384)
@@ -7209,18 +7248,83 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '语音合成服务'), 502)
 
+        if kind == 'router':
+            mcfg = read_json(MONITOR_STATE / 'config.json', {})
+            raw_r = str(d.get('router_url') or (mcfg.get('router_url') if isinstance(mcfg, dict) else '') or 'http://192.168.100.1:3001').strip().rstrip('/')
+            if raw_r and not raw_r.startswith(('http://', 'https://')):
+                raw_r = 'http://' + raw_r
+            rt_u = check_safe_url(raw_r, '软路由监控地址', schemes=('http', 'https'))
+            try:
+                async with self.sess.get(
+                    rt_u + '/api/status',
+                    proxy=None,
+                    timeout=aiohttp.ClientTimeout(total=6, sock_connect=3),
+                    allow_redirects=False,
+                ) as r:
+                    raw = await read_resp_bounded(r, 524288)
+                    ms = round((time.monotonic() - t0) * 1000)
+                    if r.status != 200:
+                        raise ApiError(f'软路由接口返回 HTTP {r.status}', 502)
+                    j = json.loads(raw.decode('utf-8', errors='replace'))
+                    sys_i = j.get('system') if isinstance(j, dict) else {}
+                    pw = j.get('passwall') if isinstance(j, dict) else {}
+                    cli = j.get('clients') if isinstance(j, dict) else {}
+                    return jok(
+                        ms=ms,
+                        message=f"软路由连通正常（{ms} ms · {sys_i.get('temp_c', '--')}°C · {cli.get('active', 0)} 台在线 · Passwall {pw.get('node_name') or '运行中'}）",
+                    )
+            except ApiError:
+                raise
+            except Exception as e:
+                raise ApiError(fmt_net_err(e, '软路由监控服务'), 502)
+
         if kind == 'nezha':
             mcfg = read_json(MONITOR_STATE / 'config.json', {})
             if not isinstance(mcfg, dict):
                 mcfg = {}
+            prov = str(d.get('monitor_provider') or mcfg.get('provider') or 'nezha').strip().lower()
             raw_h = str(d.get('nezha_host') or mcfg.get('nezha_host') or DEFAULT_NEZHA_HOST).strip().rstrip('/')
             if raw_h and not raw_h.startswith(('http://', 'https://')):
                 raw_h = 'https://' + raw_h
-            nz_h = check_safe_url(raw_h, '哪吒监控面板地址')
+            nz_h = check_safe_url(raw_h, 'VPS 监控面板地址')
             raw_p = str(d['nezha_proxy'] if 'nezha_proxy' in d else (mcfg['nezha_proxy'] if 'nezha_proxy' in mcfg else 'http://127.0.0.1:7890')).strip()
             if raw_p.lower().startswith(('socks5://', 'socks5h://')):
                 raw_p = 'http://' + raw_p.split('://', 1)[1]
-            nz_p = check_safe_url(raw_p, '哪吒代理地址', schemes=('http', 'https')) if raw_p else None
+            nz_p = check_safe_url(raw_p, '监控代理地址', schemes=('http', 'https')) if raw_p else None
+            if prov == 'komari':
+                rpc_url = nz_h.rstrip('/') + '/api/rpc2'
+                nz_info = await _verify_outbound_url(rpc_url, 'Komari 监控面板地址')
+                if nz_p:
+                    await _verify_outbound_url(nz_p, '监控代理地址')
+                last_err = None
+                for cand_p in ((nz_p, None) if nz_p else (None,)):
+                    if cand_p and nz_info.get('local'):
+                        continue
+                    try:
+                        async with self.sess.post(
+                            rpc_url,
+                            json={'jsonrpc': '2.0', 'id': 1, 'method': 'common:getNodes'},
+                            proxy=cand_p,
+                            timeout=aiohttp.ClientTimeout(total=8, sock_connect=4),
+                            allow_redirects=False,
+                        ) as r:
+                            raw = await read_resp_bounded(r, 1048576)
+                            ms = round((time.monotonic() - t0) * 1000)
+                            if r.status != 200:
+                                raise ApiError(f'Komari 面板返回 HTTP {r.status}', 502)
+                            j = json.loads(raw.decode('utf-8', errors='replace'))
+                            res = j.get('result') if isinstance(j, dict) else None
+                            cnt = len(res) if isinstance(res, dict) else 0
+                            via = '经代理' if cand_p else '直连'
+                            return jok(ms=ms, message=f'Komari 面板连通正常（{ms} ms · {via} · {cnt} 台节点）')
+                    except ApiError as ae:
+                        last_err = ae
+                        break
+                    except Exception as e:
+                        last_err = e
+                if isinstance(last_err, ApiError):
+                    raise last_err
+                raise ApiError(fmt_net_err(last_err or Exception(), 'Komari 监控面板'), 502)
             svc_url = nz_h.rstrip('/') + '/api/v1/service'
             nz_info = await _verify_outbound_url(svc_url, '哪吒监控面板地址')
             if nz_p:

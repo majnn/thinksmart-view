@@ -931,10 +931,314 @@ class Weather:
                 LOG.warning('weather detail refresh failed (%s): %s', target, type(exc).__name__)
             return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
 
+    @staticmethod
+    def _wmo_to_qw(code, is_day=1):
+        c = int(code) if code is not None else -1
+        night = (is_day == 0)
+        if c == 0:
+            return ('150' if night else '100', '晴')
+        if c in (1, 2):
+            return ('151' if night else '101', '多云')
+        if c == 3:
+            return ('104', '阴')
+        if c in (45, 48):
+            return ('501', '雾')
+        if c in (51, 53, 55, 56, 57):
+            return ('309', '毛毛雨')
+        if c in (61, 80):
+            return ('305', '小雨')
+        if c in (63, 81):
+            return ('306', '中雨')
+        if c in (65, 82):
+            return ('307', '大雨')
+        if c in (66, 67):
+            return ('313', '冻雨')
+        if c in (71, 77, 85):
+            return ('400', '小雪')
+        if c == 73:
+            return ('401', '中雪')
+        if c in (75, 86):
+            return ('402', '大雪')
+        if c in (95, 96, 99):
+            return ('302', '雷阵雨')
+        return ('101', '多云')
+
+    @staticmethod
+    def _wind_dir_zh(deg):
+        if deg is None:
+            return ''
+        dirs = ('北风', '东北风', '东风', '东南风', '南风', '西南风', '西风', '西北风')
+        return dirs[int((float(deg) + 22.5) // 45) % 8]
+
+    @staticmethod
+    def _wind_scale_kmh(kmh):
+        if kmh is None:
+            return ''
+        v = float(kmh)
+        thresholds = (1, 5, 11, 19, 28, 38, 49, 61, 74, 88, 102, 117)
+        for idx, th in enumerate(thresholds):
+            if v <= th:
+                return str(idx)
+        return '12'
+
+    @staticmethod
+    def _aqi_cat(aqi_val):
+        v = int(round(float(aqi_val)))
+        if v <= 50:
+            return '优'
+        if v <= 100:
+            return '良'
+        if v <= 150:
+            return '轻度污染'
+        if v <= 200:
+            return '中度污染'
+        if v <= 300:
+            return '重度污染'
+        return '严重污染'
+
+    async def _ensure_open_meteo_loc(self, session, city: str) -> dict:
+        cached = self.locs.get(city)
+        if cached and cached.get('lat') is not None and cached.get('lon') is not None:
+            return cached
+        fallback_coords = {
+            '无锡': ('无锡', '江苏省', '无锡市', 31.57, 120.30),
+            '北京': ('北京', '北京市', '北京市', 39.90, 116.41),
+            '上海': ('上海', '上海市', '上海市', 31.23, 121.47),
+            '广州': ('广州', '广东省', '广州市', 23.13, 113.26),
+            '深圳': ('深圳', '广东省', '深圳市', 22.54, 114.06),
+            '南京': ('南京', '江苏省', '南京市', 32.06, 118.80),
+            '苏州': ('苏州', '江苏省', '苏州市', 31.30, 120.59),
+            '杭州': ('杭州', '浙江省', '杭州市', 30.27, 120.15),
+        }
+        loc = None
+        try:
+            async with session.get(
+                'https://geocoding-api.open-meteo.com/v1/search',
+                params={'name': city, 'count': 3, 'language': 'zh', 'format': 'json'},
+                timeout=aiohttp.ClientTimeout(total=8, sock_connect=5),
+            ) as r:
+                if r.status == 200:
+                    raw = await _read_bounded(r.content, 131072)
+                    data = json.loads(raw.decode('utf-8'))
+                    results = data.get('results') or []
+                    pick = next((x for x in results if x.get('country_code') == 'CN'), results[0] if results else None)
+                    if isinstance(pick, dict) and pick.get('latitude') is not None:
+                        loc = {
+                            'query': city,
+                            'id': f"om:{pick['latitude']:.2f},{pick['longitude']:.2f}",
+                            'name': str(pick.get('name') or city)[:20],
+                            'adm1': str(pick.get('admin1') or '')[:20],
+                            'adm2': str(pick.get('admin2') or '')[:20],
+                            'lat': float(pick['latitude']),
+                            'lon': float(pick['longitude']),
+                        }
+        except Exception:
+            pass
+        if loc is None and city in fallback_coords:
+            nm, a1, a2, la, lo = fallback_coords[city]
+            loc = {'query': city, 'id': f'om:{la:.2f},{lo:.2f}', 'name': nm, 'adm1': a1, 'adm2': a2, 'lat': la, 'lon': lo}
+        if loc is None:
+            raise RuntimeError(f'open-meteo city not found: {city}')
+        if len(self.locs) >= 12:
+            self.locs.clear()
+        self.locs[city] = loc
+        return loc
+
+    async def _fetch_open_meteo(self, session, city=None):
+        city = (city or load_config()['city']).strip()
+        loc = await self._ensure_open_meteo_loc(session, city)
+        lat, lon = float(loc['lat']), float(loc['lon'])
+        fc_params = {
+            'latitude': f'{lat:.4f}',
+            'longitude': f'{lon:.4f}',
+            'current': 'temperature_2m,relative_humidity_2m,apparent_temperature,is_day,precipitation,weather_code,cloud_cover,surface_pressure,wind_speed_10m,wind_direction_10m',
+            'hourly': 'temperature_2m,precipitation_probability,weather_code,wind_speed_10m,wind_direction_10m,is_day',
+            'daily': 'weather_code,temperature_2m_max,temperature_2m_min,sunrise,sunset,uv_index_max,precipitation_sum,wind_speed_10m_max,wind_direction_10m_dominant',
+            'timezone': 'Asia/Shanghai',
+            'forecast_days': '7',
+        }
+        aq_params = {
+            'latitude': f'{lat:.4f}',
+            'longitude': f'{lon:.4f}',
+            'current': 'us_aqi,pm2_5,pm10,nitrogen_dioxide,ozone,sulphur_dioxide,carbon_monoxide',
+            'timezone': 'Asia/Shanghai',
+        }
+
+        async def _get_om(url, params):
+            async with session.get(url, params=params, timeout=aiohttp.ClientTimeout(total=10, sock_connect=5)) as r:
+                if r.status != 200:
+                    raise ConnectionError(f'open-meteo HTTP {r.status}')
+                raw = await _read_bounded(r.content, 524288)
+                return json.loads(raw.decode('utf-8'))
+
+        fc_r, aq_r = await asyncio.gather(
+            _get_om('https://api.open-meteo.com/v1/forecast', fc_params),
+            _get_om('https://air-quality-api.open-meteo.com/v1/air-quality', aq_params),
+            return_exceptions=True,
+        )
+        if isinstance(fc_r, Exception) or not isinstance(fc_r, dict):
+            raise fc_r if isinstance(fc_r, Exception) else RuntimeError('open-meteo forecast failed')
+        cur = fc_r.get('current') or {}
+        dly = fc_r.get('daily') or {}
+        hrl = fc_r.get('hourly') or {}
+        is_day = cur.get('is_day', 1)
+        now_icon, now_text = self._wmo_to_qw(cur.get('weather_code'), is_day=is_day)
+        fmt_i = lambda v: str(int(round(float(v)))) if v is not None else ''
+        fmt_f = lambda v: f'{float(v):.1f}' if v is not None else ''
+
+        d_times = dly.get('time') or []
+        daily7 = []
+        for i in range(min(7, len(d_times))):
+            d_code = (dly.get('weather_code') or [None] * 7)[i]
+            d_ico, d_txt = self._wmo_to_qw(d_code, is_day=1)
+            n_ico, n_txt = self._wmo_to_qw(d_code, is_day=0)
+            sr_raw = str((dly.get('sunrise') or [''] * 7)[i] or '')
+            ss_raw = str((dly.get('sunset') or [''] * 7)[i] or '')
+            sr_m = re.search(r'T(\d{2}:\d{2})', sr_raw)
+            ss_m = re.search(r'T(\d{2}:\d{2})', ss_raw)
+            ws_max = (dly.get('wind_speed_10m_max') or [None] * 7)[i]
+            wd_dom = (dly.get('wind_direction_10m_dominant') or [None] * 7)[i]
+            uv_v = (dly.get('uv_index_max') or [None] * 7)[i]
+            pr_v = (dly.get('precipitation_sum') or [None] * 7)[i]
+            daily7.append({
+                'date': str(d_times[i])[:12],
+                'max': fmt_i((dly.get('temperature_2m_max') or [None] * 7)[i]),
+                'min': fmt_i((dly.get('temperature_2m_min') or [None] * 7)[i]),
+                'text': d_txt,
+                'icon': d_ico,
+                'text_night': n_txt,
+                'icon_night': n_ico,
+                'sunrise': sr_m.group(1) if sr_m else '',
+                'sunset': ss_m.group(1) if ss_m else '',
+                'moonrise': '',
+                'moonset': '',
+                'moon_phase': '',
+                'uv': fmt_i(uv_v),
+                'humidity': '',
+                'vis': '',
+                'precip': fmt_f(pr_v),
+                'wind_dir': self._wind_dir_zh(wd_dom),
+                'wind_scale': self._wind_scale_kmh(ws_max),
+                'wind_dir_night': self._wind_dir_zh(wd_dom),
+                'wind_scale_night': self._wind_scale_kmh(ws_max),
+            })
+
+        h_times = hrl.get('time') or []
+        cur_time_str = str(cur.get('time') or '')
+        start_idx = 0
+        for i, ht in enumerate(h_times):
+            if str(ht) >= cur_time_str[:13]:
+                start_idx = i
+                break
+        hourly = []
+        for i in range(start_idx, min(start_idx + 24, len(h_times))):
+            ht = str(h_times[i])
+            hm_m = re.search(r'T(\d{2}:\d{2})', ht)
+            h_day = (hrl.get('is_day') or [1] * len(h_times))[i]
+            h_ico, h_txt = self._wmo_to_qw((hrl.get('weather_code') or [None] * len(h_times))[i], is_day=h_day)
+            hourly.append({
+                'time': hm_m.group(1) if hm_m else ht[:5],
+                'temp': fmt_i((hrl.get('temperature_2m') or [None] * len(h_times))[i]),
+                'icon': h_ico,
+                'text': h_txt,
+                'pop': fmt_i((hrl.get('precipitation_probability') or [0] * len(h_times))[i]),
+                'wind_dir': self._wind_dir_zh((hrl.get('wind_direction_10m') or [None] * len(h_times))[i]),
+                'wind_scale': self._wind_scale_kmh((hrl.get('wind_speed_10m') or [None] * len(h_times))[i]),
+            })
+
+        air_short = None
+        air_detail = None
+        if not isinstance(aq_r, Exception) and isinstance(aq_r, dict):
+            aq_c = aq_r.get('current') or {}
+            if aq_c.get('us_aqi') is not None:
+                aqi_s = fmt_i(aq_c.get('us_aqi'))
+                cat_s = self._aqi_cat(aq_c.get('us_aqi'))
+                air_short = {'aqi': aqi_s, 'category': cat_s}
+                pols = []
+                for k_om, k_code, lbl, unit, div in (
+                    ('pm2_5', 'pm2p5', 'PM2.5', 'μg/m³', 1.0),
+                    ('pm10', 'pm10', 'PM10', 'μg/m³', 1.0),
+                    ('nitrogen_dioxide', 'no2', 'NO₂', 'μg/m³', 1.0),
+                    ('ozone', 'o3', 'O₃', 'μg/m³', 1.0),
+                    ('sulphur_dioxide', 'so2', 'SO₂', 'μg/m³', 1.0),
+                    ('carbon_monoxide', 'co', 'CO', 'mg/m³', 1000.0),
+                ):
+                    v = aq_c.get(k_om)
+                    if v is not None:
+                        pols.append({'code': k_code, 'name': lbl, 'value': f'{float(v)/div:.1f}', 'unit': unit})
+                air_detail = {
+                    'aqi': aqi_s, 'category': cat_s, 'primary': 'PM2.5' if aq_c.get('pm2_5') else '',
+                    'effect': '', 'advice': '', 'pollutants': pols,
+                }
+
+        ts = int(time.time())
+        obs_m = re.search(r'T(\d{2}:\d{2})', cur_time_str)
+        now_obj = {
+            'temp': fmt_i(cur.get('temperature_2m')),
+            'feels': fmt_i(cur.get('apparent_temperature')),
+            'text': now_text,
+            'icon': now_icon,
+            'humidity': fmt_i(cur.get('relative_humidity_2m')),
+            'wind_dir': self._wind_dir_zh(cur.get('wind_direction_10m')),
+            'wind_scale': self._wind_scale_kmh(cur.get('wind_speed_10m')),
+        }
+        base = {
+            'ok': True,
+            'city': loc['name'],
+            'cities': weather_cities(),
+            'updated': ts,
+            'now': now_obj,
+            'daily': [
+                {
+                    'date': d['date'], 'max': d['max'][:4], 'min': d['min'][:4],
+                    'text': d['text'][:12], 'icon': d['icon'],
+                    'text_night': d['text_night'][:12], 'icon_night': d['icon_night'],
+                    'sunrise': d['sunrise'], 'sunset': d['sunset'],
+                } for d in daily7[:3]
+            ],
+            'air': air_short,
+        }
+        det = {
+            'ok': True,
+            'city': loc['name'],
+            'cities': weather_cities(),
+            'adm1': loc.get('adm1', ''),
+            'adm2': loc.get('adm2', ''),
+            'lat': f'{lat:.2f}',
+            'lon': f'{lon:.2f}',
+            'updated': ts,
+            'obs_hm': obs_m.group(1) if obs_m else '',
+            'now': dict(
+                now_obj,
+                wind_speed=fmt_i(cur.get('wind_speed_10m')),
+                pressure=fmt_i(cur.get('surface_pressure')),
+                vis='',
+                precip=fmt_f(cur.get('precipitation')),
+                cloud=fmt_i(cur.get('cloud_cover')),
+                dew='',
+            ),
+            'hourly': hourly,
+            'daily': daily7,
+            'air': air_short,
+            'air_detail': air_detail,
+            'indices': [],
+            'alerts': [],
+        }
+        self.loc = loc
+        return base, det
+
     async def _fetch(self, session):
         host, key = weather_credentials()
         if not host or not key:
-            raise RuntimeError('weather not configured')
+            base, _ = await self._fetch_open_meteo(session)
+            return base
+        try:
+            return await self._fetch_qweather(session, host, key)
+        except Exception:
+            base, _ = await self._fetch_open_meteo(session)
+            return base
+
+    async def _fetch_qweather(self, session, host, key):
         city = load_config()['city']
         loc = await self._ensure_loc(session, host, key, city)
         now_r, d3_r = await asyncio.gather(
@@ -974,7 +1278,13 @@ class Weather:
     async def _fetch_detail(self, session, city=None):
         host, key = weather_credentials()
         if not host or not key:
-            raise RuntimeError('weather not configured')
+            return await self._fetch_open_meteo(session, city=city)
+        try:
+            return await self._fetch_detail_qweather(session, host, key, city=city)
+        except Exception:
+            return await self._fetch_open_meteo(session, city=city)
+
+    async def _fetch_detail_qweather(self, session, host, key, city=None):
         city = (city or load_config()['city']).strip()
         loc = await self._ensure_loc(session, host, key, city)
         s = lambda v, lim=16: str(v)[:lim] if v is not None else ''
