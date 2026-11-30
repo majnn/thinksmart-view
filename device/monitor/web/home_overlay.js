@@ -23,8 +23,9 @@
   function okSubUrl(u) {
     try {
       const p = new URL(u);
+      const pathOk = p.pathname === '/' || (p.port === '8092' && p.pathname === '/router');
       return p.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(p.hostname) && ['8091', '8092', '8096'].includes(p.port)
-        && p.pathname === '/' && !p.username && !p.password && !p.search && !p.hash;
+        && pathOk && !p.username && !p.password && !p.search && !p.hash;
     } catch (e) { return false; }
   }
   const $ = id => document.getElementById(id);
@@ -816,7 +817,7 @@
   function openSub(url, subCmd = '') {
     if (!okSubUrl(url)) return false;
     const cleanSubCmd = (typeof subCmd === 'string' && /^[a-zA-Z0-9_-]{1,24}$/.test(subCmd)) ? subCmd : '';
-    const u = new URL(url), key = u.origin + '/';
+    const u = new URL(url), key = u.origin + (u.pathname || '/');
     closeBrightness(false);
     forceCloseSheets();
     if (subOpen && activeSub && activeSub.url === key) {
@@ -856,8 +857,8 @@
     }
     if (!entry) {
       const f = document.createElement('iframe');
-      const title = u.port === '8091' ? 'QQ音乐' : (u.port === '8096' ? 'AI讲题' : '服务器监控');
-      const winName = u.port === '8091' ? 'ts-prewarm' : (u.port === '8096' ? 'ts-tutor-prewarm' : 'ts-monitor-prewarm');
+      const title = u.port === '8091' ? 'QQ音乐' : (u.port === '8096' ? 'AI讲题' : (u.pathname === '/router' ? '软路由监控' : '服务器监控'));
+      const winName = u.port === '8091' ? 'ts-prewarm' : (u.port === '8096' ? 'ts-tutor-prewarm' : (u.pathname === '/router' ? 'ts-router-prewarm' : 'ts-monitor-prewarm'));
       f.title = title;
       f.dataset.port = u.port;
       subLayer.insertBefore(f, subLoading);

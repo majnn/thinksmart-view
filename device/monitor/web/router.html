@@ -1,0 +1,459 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<meta name="color-scheme" content="dark">
+<title>软路由 · ThinkSmart</title>
+<script>try{if(localStorage.getItem('ts.theme')==='light')document.documentElement.setAttribute('data-theme','light')}catch(e){}</script>
+<style>
+:root{
+  --bg:#0b0f17;
+  --card:#121826;
+  --card2:#172033;
+  --line:rgba(255,255,255,.08);
+  --t1:#f2f6ff;
+  --t2:#9fb0cc;
+  --t3:#6d7f9e;
+  --ok:#34d399;
+  --ok-bg:rgba(52,211,153,.14);
+  --warn:#fbbf24;
+  --warn-bg:rgba(251,191,36,.15);
+  --bad:#f87171;
+  --bad-bg:rgba(248,113,113,.15);
+  --blue:#5ab8ff;
+  --blue-bg:rgba(90,184,255,.15);
+  --purple:#a78bfa;
+  --purple-bg:rgba(167,139,250,.15);
+  --rx:#34d399;
+  --tx:#5ab8ff;
+}
+html[data-theme="light"]{
+  --bg:#f2f4f8;
+  --card:#ffffff;
+  --card2:#eef2f7;
+  --line:rgba(15,23,42,.08);
+  --t1:#111827;
+  --t2:#4b5563;
+  --t3:#6b7280;
+  --ok:#059669;
+  --ok-bg:rgba(5,150,105,.11);
+  --warn:#d97706;
+  --warn-bg:rgba(217,119,6,.12);
+  --bad:#dc2626;
+  --bad-bg:rgba(220,38,38,.11);
+  --blue:#2563eb;
+  --blue-bg:rgba(37,99,235,.10);
+  --purple:#7c3aed;
+  --purple-bg:rgba(124,58,237,.10);
+  --rx:#059669;
+  --tx:#2563eb;
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;width:100%;height:100%;background:var(--bg);color:var(--t1);font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC","PingFang SC",sans-serif;overflow:hidden;user-select:none}
+.screen{display:flex;flex-direction:column;height:100%;padding:14px 18px 16px;gap:12px}
+.hdr{display:flex;align-items:center;gap:10px;min-height:48px;flex:none}
+.btn{display:inline-flex;align-items:center;gap:7px;height:44px;padding:0 15px;border-radius:14px;background:var(--card);border:1px solid var(--line);color:var(--t1);font-size:17px;font-weight:700;text-decoration:none;cursor:pointer}
+.btn:active{transform:scale(.97);background:var(--card2)}
+.btn svg{width:20px;height:20px;stroke-width:2.1}
+.btn.active{background:var(--blue-bg);color:var(--blue);border-color:transparent}
+.hdr-title{font-size:20px;font-weight:700;margin-left:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.hdr-right{margin-left:auto;display:flex;align-items:center;gap:10px}
+.pill{display:inline-flex;align-items:center;gap:6px;height:36px;padding:0 12px;border-radius:999px;font-size:15px;font-weight:700;background:var(--card);border:1px solid var(--line);color:var(--t2)}
+.pill i{width:9px;height:9px;border-radius:50%;background:var(--t3);display:inline-block}
+.pill.ok{background:var(--ok-bg);color:var(--ok);border-color:transparent}.pill.ok i{background:var(--ok)}
+.pill.warn{background:var(--warn-bg);color:var(--warn);border-color:transparent}.pill.warn i{background:var(--warn)}
+.pill.bad{background:var(--bad-bg);color:var(--bad);border-color:transparent}.pill.bad i{background:var(--bad)}
+.clock{font-size:18px;font-weight:700;font-variant-numeric:tabular-nums;color:var(--t2);min-width:52px;text-align:right}
+
+.grid{flex:1;min-height:0;display:grid;grid-template-columns:1.18fr 1fr;grid-template-rows:1.08fr 1fr;gap:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:20px;padding:15px 17px;display:flex;flex-direction:column;min-height:0;overflow:hidden}
+.c-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex:none}
+.c-title{font-size:17px;font-weight:700;color:var(--t1);display:flex;align-items:center;gap:8px}
+.c-sub{font-size:14px;color:var(--t2);font-variant-numeric:tabular-nums}
+
+/* Speed card */
+.speed-row{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;flex:none}
+.spd-box{background:var(--card2);border-radius:14px;padding:10px 14px;display:flex;flex-direction:column;gap:2px}
+.spd-lbl{font-size:13px;font-weight:700;color:var(--t2);display:flex;align-items:center;justify-content:space-between}
+.spd-val{font-size:32px;line-height:36px;font-weight:700;font-variant-numeric:tabular-nums}
+.spd-val.rx{color:var(--rx)}.spd-val.tx{color:var(--tx)}
+.spd-tot{font-size:13px;color:var(--t3);font-variant-numeric:tabular-nums}
+.chart-wrap{flex:1;min-height:80px;background:var(--card2);border-radius:14px;padding:8px 10px 6px;display:flex;flex-direction:column}
+.chart-svg{width:100%;flex:1;display:block}
+.wan-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:8px;font-size:13px;color:var(--t2);flex:none;white-space:nowrap;overflow:hidden}
+
+/* Device health card */
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px;flex:none}
+.m-box{background:var(--card2);border-radius:14px;padding:10px 12px}
+.m-k{font-size:13px;color:var(--t2);margin-bottom:3px}
+.m-v{font-size:26px;line-height:30px;font-weight:700;font-variant-numeric:tabular-nums}
+.m-s{font-size:12px;color:var(--t3);margin-top:2px;font-variant-numeric:tabular-nums}
+.bar-row{display:flex;flex-direction:column;gap:8px;margin-top:auto}
+.bar-item{background:var(--card2);border-radius:12px;padding:9px 12px}
+.bar-top{display:flex;justify-content:space-between;font-size:14px;margin-bottom:6px;color:var(--t2)}
+.bar-top b{color:var(--t1);font-variant-numeric:tabular-nums}
+.bar-track{height:8px;border-radius:999px;background:rgba(128,145,175,.18);overflow:hidden}
+.bar-fill{height:100%;border-radius:999px;background:var(--blue);transition:width .3s}
+
+/* Passwall card */
+.pw-probes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:10px;flex:none}
+.probe-box{background:var(--card2);border-radius:14px;padding:10px 12px;display:flex;align-items:center;justify-content:space-between;cursor:pointer;border:1px solid transparent}
+.probe-box:active{transform:scale(.98)}
+.probe-box.ok{border-color:rgba(52,211,153,.28)}
+.probe-box.bad{border-color:rgba(248,113,113,.35)}
+.probe-name{font-size:14px;font-weight:700;color:var(--t2)}
+.probe-ms{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+.probe-ms.ok{color:var(--ok)}.probe-ms.warn{color:var(--warn)}.probe-ms.bad{color:var(--bad)}
+.proc-strip{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px;flex:none}
+.tag{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:10px;font-size:13px;font-weight:700;background:var(--card2);color:var(--t2)}
+.tag.ok{background:var(--ok-bg);color:var(--ok)}
+.tag.off{background:var(--bad-bg);color:var(--bad)}
+.tag.blue{background:var(--blue-bg);color:var(--blue)}
+.rules{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:6px;align-content:start}
+.rule-item{background:var(--card2);border-radius:10px;padding:6px 10px;display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:13px}
+.rule-k{color:var(--t2);font-weight:700;white-space:nowrap}
+.rule-v{color:var(--t1);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:160px}
+.rule-v.dir{color:var(--ok)}.rule-v.blk{color:var(--t3)}.rule-v.prx{color:var(--purple)}
+
+/* Clients card */
+.clients-list{flex:1;min-height:0;overflow-y:auto;display:grid;grid-template-columns:1fr 1fr;gap:7px;align-content:start}
+.cli{background:var(--card2);border-radius:12px;padding:8px 11px;display:flex;align-items:center;gap:8px;min-width:0}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--t3)}
+.dot.online{background:var(--ok)}.dot.idle{background:var(--warn)}
+.cli-info{min-width:0;flex:1}
+.cli-name{font-size:14px;font-weight:700;color:var(--t1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cli-ip{font-size:12px;color:var(--t3);font-variant-numeric:tabular-nums}
+
+@media (orientation:portrait){
+  .grid{grid-template-columns:1fr;grid-template-rows:1.1fr .85fr 1.05fr 1fr}
+}
+</style>
+</head>
+<body>
+<main class="screen">
+  <header class="hdr">
+    <a class="btn" href="http://127.0.0.1:8090/" id="btnHome"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="m4 10 8-7 8 7v10H4Z"/><path d="M9 20v-7h6v7"/></svg>主页</a>
+    <a class="btn" href="/" id="btnVps"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/></svg>VPS</a>
+    <div class="hdr-title" id="hdrTitle">软路由监控</div>
+    <div class="hdr-right">
+      <button type="button" class="btn" id="btnProbe"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>测速</button>
+      <span class="pill" id="connPill"><i></i><span id="connTxt">连接中…</span></span>
+      <span class="clock" id="hdrClock">--:--</span>
+    </div>
+  </header>
+
+  <section class="grid">
+    <!-- 1. 实时网速 -->
+    <div class="card">
+      <div class="c-head">
+        <div class="c-title">外网实时网速 <span class="tag blue" id="wanIf">pppoe-wan</span></div>
+        <div class="c-sub" id="wanUptime">拨号 --</div>
+      </div>
+      <div class="speed-row">
+        <div class="spd-box">
+          <div class="spd-lbl"><span>↓ 下载速率</span><span class="spd-tot" id="rxTot">累计 --</span></div>
+          <div class="spd-val rx" id="rxNow">--</div>
+        </div>
+        <div class="spd-box">
+          <div class="spd-lbl"><span>↑ 上传速率</span><span class="spd-tot" id="txTot">累计 --</span></div>
+          <div class="spd-val tx" id="txNow">--</div>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <svg class="chart-svg" id="speedSvg" viewBox="0 0 520 110" preserveAspectRatio="none"></svg>
+      </div>
+      <div class="wan-foot">
+        <span id="wanIp">WAN IP: --</span>
+        <span id="tsTot">Tailscale: --</span>
+      </div>
+    </div>
+
+    <!-- 2. 软路由设备状态 -->
+    <div class="card">
+      <div class="c-head">
+        <div class="c-title">设备健康状态</div>
+        <div class="c-sub" id="sysUptime">运行 --</div>
+      </div>
+      <div class="metrics">
+        <div class="m-box">
+          <div class="m-k">CPU 占用</div>
+          <div class="m-v" id="cpuPct">--%</div>
+          <div class="m-s" id="cpuLoad">负载 --</div>
+        </div>
+        <div class="m-box">
+          <div class="m-k">CPU 温度</div>
+          <div class="m-v" id="tempC">--°C</div>
+          <div class="m-s" id="cpuCores">-- 核</div>
+        </div>
+        <div class="m-box">
+          <div class="m-k">活跃连接</div>
+          <div class="m-v" id="connCnt">--</div>
+          <div class="m-s" id="connMax">上限 --</div>
+        </div>
+      </div>
+      <div class="bar-row">
+        <div class="bar-item">
+          <div class="bar-top"><span>内存使用</span><b id="memTxt">-- / --</b></div>
+          <div class="bar-track"><div class="bar-fill" id="memBar" style="width:0%"></div></div>
+        </div>
+        <div class="bar-item">
+          <div class="bar-top"><span>内网吞吐 (br-lan)</span><b id="lanRate">↓ -- · ↑ --</b></div>
+          <div class="bar-track"><div class="bar-fill" id="lanBar" style="width:0%;background:var(--ok)"></div></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 3. Passwall 状态 -->
+    <div class="card">
+      <div class="c-head">
+        <div class="c-title">Passwall 分流与连通性</div>
+        <span class="pill" id="pwPill"><i></i><span id="pwState">--</span></span>
+      </div>
+      <div class="pw-probes">
+        <div class="probe-box" id="probeDirect" onclick="triggerProbe()">
+          <div>
+            <div class="probe-name">国内直连</div>
+            <div class="c-sub" id="probeDirectSub">MIUI 204</div>
+          </div>
+          <div class="probe-ms" id="probeDirectMs">--</div>
+        </div>
+        <div class="probe-box" id="probeProxy" onclick="triggerProbe()">
+          <div>
+            <div class="probe-name">海外代理</div>
+            <div class="c-sub" id="probeProxySub">Google 204</div>
+          </div>
+          <div class="probe-ms" id="probeProxyMs">--</div>
+        </div>
+      </div>
+      <div class="proc-strip" id="procStrip"></div>
+      <div class="rules" id="rulesGrid"></div>
+    </div>
+
+    <!-- 4. 局域网在线终端 -->
+    <div class="card">
+      <div class="c-head">
+        <div class="c-title">局域网终端</div>
+        <div class="c-sub" id="cliCount">-- 在线</div>
+      </div>
+      <div class="clients-list" id="cliList"></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+function fmtRate(bps) {
+  const n = Number(bps) || 0;
+  if (n >= 1048576) return (n / 1048576).toFixed(2) + ' MB/s';
+  if (n >= 1024) return (n / 1024).toFixed(1) + ' KB/s';
+  return Math.round(n) + ' B/s';
+}
+function fmtBytes(b) {
+  const n = Number(b) || 0;
+  if (n >= 1099511627776) return (n / 1099511627776).toFixed(2) + ' TB';
+  if (n >= 1073741824) return (n / 1073741824).toFixed(1) + ' GB';
+  if (n >= 1048576) return (n / 1048576).toFixed(0) + ' MB';
+  return Math.round(n / 1024) + ' KB';
+}
+function fmtDur(sec) {
+  const s = Math.max(0, Math.floor(Number(sec) || 0));
+  const d = Math.floor(s / 86400);
+  const h = Math.floor((s % 86400) / 3600);
+  const m = Math.floor((s % 3600) / 60);
+  if (d > 0) return `${d}天 ${h}小时`;
+  if (h > 0) return `${h}小时 ${m}分`;
+  return `${m}分钟`;
+}
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+
+function drawChart(history) {
+  const svg = $('speedSvg');
+  const pts = Array.isArray(history) ? history : [];
+  if (pts.length < 2) {
+    svg.innerHTML = '<text x="260" y="60" text-anchor="middle" fill="var(--t3)" font-size="14">采集实时波形中…</text>';
+    return;
+  }
+  const W = 520, H = 110, pad = 8;
+  let maxV = 65536;
+  for (const p of pts) {
+    maxV = Math.max(maxV, p.rx || 0, p.tx || 0);
+  }
+  const stepX = (W - pad * 2) / Math.max(1, pts.length - 1);
+  const yOf = (v) => H - pad - ((v || 0) / maxV) * (H - pad * 2);
+  const rxPts = pts.map((p, i) => `${(pad + i * stepX).toFixed(1)},${yOf(p.rx).toFixed(1)}`).join(' ');
+  const txPts = pts.map((p, i) => `${(pad + i * stepX).toFixed(1)},${yOf(p.tx).toFixed(1)}`).join(' ');
+  const rxArea = `${pad},${H - pad} ${rxPts} ${(pad + (pts.length - 1) * stepX).toFixed(1)},${H - pad}`;
+  svg.innerHTML = `
+    <line x1="${pad}" y1="${pad}" x2="${W - pad}" y2="${pad}" stroke="var(--line)" stroke-dasharray="4 4"/>
+    <line x1="${pad}" y1="${H / 2}" x2="${W - pad}" y2="${H / 2}" stroke="var(--line)" stroke-dasharray="4 4"/>
+    <polygon points="${rxArea}" fill="var(--rx)" opacity="0.14"/>
+    <polyline points="${txPts}" fill="none" stroke="var(--tx)" stroke-width="2.2" stroke-linejoin="round"/>
+    <polyline points="${rxPts}" fill="none" stroke="var(--rx)" stroke-width="2.6" stroke-linejoin="round"/>
+    <text x="${W - pad}" y="${pad + 12}" text-anchor="end" fill="var(--t3)" font-size="11">峰值 ${esc(fmtRate(maxV))}</text>
+  `;
+}
+
+function renderProbe(boxId, msId, subId, obj) {
+  const box = $(boxId), msEl = $(msId), subEl = $(subId);
+  if (!obj || obj.ok === null) {
+    box.className = 'probe-box';
+    msEl.className = 'probe-ms';
+    msEl.textContent = '测速中';
+    return;
+  }
+  if (!obj.ok) {
+    box.className = 'probe-box bad';
+    msEl.className = 'probe-ms bad';
+    msEl.textContent = '不通';
+    subEl.textContent = '请求超时';
+    return;
+  }
+  const ms = Number(obj.ms) || 0;
+  box.className = 'probe-box ok';
+  msEl.className = 'probe-ms ' + (ms < 300 ? 'ok' : (ms < 1200 ? 'warn' : 'bad'));
+  msEl.textContent = `${ms} ms`;
+  subEl.textContent = '连接正常';
+}
+
+function render(d) {
+  const sys = d.system || {};
+  const net = d.network || {};
+  const wan = net.wan || {};
+  const rates = net.rates || {};
+  const wanR = rates.wan || {};
+  const lanR = rates.lan || {};
+  const tsR = rates.tailscale || {};
+  const pw = d.passwall || {};
+  const cli = d.clients || {};
+
+  $('hdrTitle').textContent = `软路由 · ${sys.hostname || 'OpenWrt'}`;
+  $('connPill').className = 'pill ' + (wan.up ? 'ok' : 'bad');
+  $('connTxt').textContent = wan.up ? 'WAN 在线' : 'WAN 离线';
+
+  $('wanIf').textContent = wan.device || wanR.iface || 'pppoe-wan';
+  $('wanUptime').textContent = `拨号 ${fmtDur(wan.uptime)}`;
+  $('rxNow').textContent = fmtRate(wanR.rx_bps);
+  $('txNow').textContent = fmtRate(wanR.tx_bps);
+  $('rxTot').textContent = `累计 ${fmtBytes(wanR.rx_total)}`;
+  $('txTot').textContent = `累计 ${fmtBytes(wanR.tx_total)}`;
+  $('wanIp').textContent = `WAN IP: ${wan.ipv4 || '--'}`;
+  $('tsTot').textContent = `Tailscale: ↓${fmtBytes(tsR.rx_total)} ↑${fmtBytes(tsR.tx_total)}`;
+  drawChart(net.history);
+
+  $('sysUptime').textContent = `运行 ${fmtDur(sys.uptime)}`;
+  $('cpuPct').textContent = `${Number(sys.cpu_pct || 0).toFixed(1)}%`;
+  $('cpuLoad').textContent = `负载 ${(sys.load || [0,0,0]).join(' / ')}`;
+  $('tempC').textContent = sys.temp_c != null ? `${sys.temp_c}°C` : '--°C';
+  $('tempC').style.color = sys.temp_c >= 70 ? 'var(--bad)' : (sys.temp_c >= 58 ? 'var(--warn)' : 'var(--ok)');
+  $('cpuCores').textContent = `${sys.cpu_cores || '--'} 核 x86_64`;
+  const ct = sys.conntrack || {};
+  $('connCnt').textContent = ct.count ?? '--';
+  $('connMax').textContent = `上限 ${ct.max ? Math.round(ct.max / 1000) + 'k' : '--'}`;
+
+  const mem = sys.mem || {};
+  $('memTxt').textContent = `${fmtBytes(mem.used_bytes)} / ${fmtBytes(mem.total_bytes)} (${mem.pct || 0}%)`;
+  $('memBar').style.width = `${Math.min(100, mem.pct || 0)}%`;
+  $('lanRate').textContent = `↓ ${fmtRate(lanR.rx_bps)} · ↑ ${fmtRate(lanR.tx_bps)}`;
+  const lanPct = Math.min(100, Math.round(((lanR.rx_bps || 0) + (lanR.tx_bps || 0)) / (125000000) * 100));
+  $('lanBar').style.width = `${Math.max(2, lanPct)}%`;
+
+  // Passwall
+  const procs = pw.procs || {};
+  const pwOk = Boolean(pw.enabled) && ((procs.xray || 0) > 0 || (procs.hysteria || 0) > 0 || (procs.singbox || 0) > 0);
+  $('pwPill').className = 'pill ' + (pwOk ? 'ok' : (pw.enabled ? 'warn' : 'bad'));
+  $('pwState').textContent = pwOk ? `${pw.node_name || '运行中'}` : (pw.enabled ? '进程异常' : '已关闭');
+
+  const pr = pw.probes || {};
+  renderProbe('probeDirect', 'probeDirectMs', 'probeDirectSub', pr.direct);
+  renderProbe('probeProxy', 'probeProxyMs', 'probeProxySub', pr.proxy);
+
+  const tags = [
+    { lbl: `Xray ×${procs.xray || 0}`, cls: (procs.xray || 0) > 0 ? 'ok' : 'off' },
+    { lbl: `Hysteria ×${procs.hysteria || 0}`, cls: (procs.hysteria || 0) > 0 ? 'ok' : 'off' },
+    { lbl: `ChinaDNS ×${procs.chinadns || 0}`, cls: (procs.chinadns || 0) > 0 ? 'ok' : 'off' },
+    { lbl: `DNS: ${pw.dns_shunt || '--'}`, cls: 'blue' },
+  ];
+  $('procStrip').innerHTML = tags.map((t) => `<span class="tag ${t.cls}">${esc(t.lbl)}</span>`).join('');
+
+  const rules = Array.isArray(pw.shunt_rules) ? pw.shunt_rules : [];
+  $('rulesGrid').innerHTML = rules.map((r) => {
+    const cls = r.block ? 'blk' : (r.direct ? 'dir' : 'prx');
+    return `<div class="rule-item"><span class="rule-k">${esc(r.rule)}</span><span class="rule-v ${cls}">${esc(r.target)}</span></div>`;
+  }).join('') || '<div class="c-sub">暂无分流规则</div>';
+
+  // Clients
+  const list = Array.isArray(cli.list) ? cli.list : [];
+  $('cliCount').textContent = `${cli.active || 0} 活跃 / 共 ${cli.total || list.length} 台`;
+  $('cliList').innerHTML = list.map((c) => `
+    <div class="cli">
+      <i class="dot ${esc(c.state)}"></i>
+      <div class="cli-info">
+        <div class="cli-name">${esc(c.name)}</div>
+        <div class="cli-ip">${esc(c.ip)}</div>
+      </div>
+    </div>
+  `).join('') || '<div class="c-sub">暂无终端</div>';
+}
+
+let pollTimer = null;
+async function poll() {
+  if (document.hidden || !subVisible) return;
+  try {
+    const r = await fetch('/api/router', { cache: 'no-store' });
+    const d = await r.json();
+    if (!d.ok) throw new Error(d.error || 'err');
+    render(d);
+  } catch (e) {
+    $('connPill').className = 'pill bad';
+    $('connTxt').textContent = '软路由离线';
+  }
+}
+
+async function triggerProbe() {
+  $('btnProbe').disabled = true;
+  try {
+    await fetch('/api/router?probe=1', { cache: 'no-store' });
+    await poll();
+  } catch (e) {}
+  $('btnProbe').disabled = false;
+}
+
+$('btnProbe').addEventListener('click', triggerProbe);
+
+// Home button: support parent home_overlay.js iframe messaging
+$('btnHome').addEventListener('click', (e) => {
+  if (window.parent && window.parent !== window) {
+    e.preventDefault();
+    try { window.parent.postMessage({ ts: 'sub', cmd: 'close' }, '*'); } catch (_) {}
+  }
+});
+if (window.parent && window.parent !== window) {
+  try { window.parent.postMessage({ ts: 'sub', cmd: 'ready' }, '*'); } catch (_) {}
+}
+let subVisible = true;
+window.addEventListener('message', (e) => {
+  if (e.data && e.data.ts === 'sub' && typeof e.data.visible === 'boolean') {
+    subVisible = e.data.visible;
+    if (subVisible) poll();
+  }
+});
+
+function tickClock() {
+  const now = new Date();
+  $('hdrClock').textContent = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+}
+tickClock();
+setInterval(tickClock, 10000);
+
+poll();
+pollTimer = setInterval(poll, 2000);
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) poll();
+});
+</script>
+</body>
+</html>

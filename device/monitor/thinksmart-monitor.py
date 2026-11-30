@@ -1437,6 +1437,11 @@ class Monitor:
         self._traffic_seq = 0
         self._state_etag_memo = (None, '')
         self._traffic_cfg_dirty = False
+        self._komari_nodes = {}
+        self._komari_nodes_at = 0.0
+        self._komari_id_to_uuid = {}
+        self._komari_uuid_to_id = {}
+        self._komari_task_names = {}
 
     def _resolve_state_file(self, state_dir, filename: str) -> Path | None:
         if state_dir is not None:
@@ -1641,9 +1646,11 @@ class Monitor:
             self._override_sig = None
             self._override_cfg = {}
         raw_prx = self._override_cfg.get('nezha_proxy')
+        raw_prov = str(self._override_cfg.get('provider') or '').strip().lower()
         eff = (
             self._clean_nezha_origin(self._override_cfg.get('nezha_host', '')),
             raw_prx.strip() if isinstance(raw_prx, str) else None,
+            raw_prov,
         )
         prev_eff = getattr(self, '_eff_override_tuple', None)
         if prev_eff is not None and eff != prev_eff:
@@ -1651,7 +1658,7 @@ class Monitor:
             self._upstream_gen = getattr(self, '_upstream_gen', 0) + 1
             if hasattr(self, 'wake_retry'):
                 self.wake_retry.set()
-            if eff[0] != prev_eff[0]:
+            if eff[0] != prev_eff[0] or eff[2] != prev_eff[2]:
                 self._host_gen = getattr(self, '_host_gen', 0) + 1
                 self._traffic_failures = 0
                 self._carriers_updated_mono = 0.0
@@ -1669,6 +1676,11 @@ class Monitor:
                 self.traffic_checked = 0.0
                 self.received_at = None
                 self.received_wall = None
+                self._komari_nodes.clear()
+                self._komari_nodes_at = 0.0
+                self._komari_id_to_uuid.clear()
+                self._komari_uuid_to_id.clear()
+                self._komari_task_names.clear()
                 self._seq += 1
         self._eff_override_tuple = eff
         return self._override_cfg
@@ -1778,7 +1790,220 @@ class Monitor:
                 raise
         raise last_exc  # pragma: no cover
 
+    def _is_komari(self) -> bool:
+        ov = self._runtime_override()
+        prov = str(ov.get('provider') or os.environ.get('MONITOR_PROVIDER') or '').strip().lower()
+        return prov == 'komari'
+
+    def _komari_origin(self) -> str:
+        orig = self._clean_nezha_origin(self._runtime_override().get('nezha_host', ''))
+        return orig or f'https://{NEZHA_HOST}'
+
+    @staticmethod
+    def _komari_flag_to_iso(region: str) -> str:
+        s = str(region or '').strip()
+        if len(s) == 2 and all(0x1F1E6 <= ord(ch) <= 0x1F1FF for ch in s):
+            return ''.join(chr(ord(ch) - 0x1F1E6 + ord('a')) for ch in s)
+        if len(s) == 2 and s.isascii() and s.isalpha():
+            return s.lower()
+        return ''
+
+    async def _http_post_json(self, url: str, payload: dict, session=None, limit: int = 2097152):
+        sess = session or (self.traffic_session if self.traffic_session and not self.traffic_session.closed else None)
+        cm = contextlib.nullcontext(sess) if sess else aiohttp.ClientSession(
+            timeout=aiohttp.ClientTimeout(total=8.0, sock_connect=3.5), trust_env=False, **_conn_kw(8))
+        order = self._proxy_order()
+        last_exc = None
+        async with cm as active_sess:
+            for idx, cand in enumerate(order):
+                try:
+                    async with active_sess.post(url, json=payload, proxy=cand, allow_redirects=False) as response:
+                        response.raise_for_status()
+                        data = await _bounded_json(response, limit)
+                    if cand is None and len(order) > 1 and order[0] is not None:
+                        self._prefer_direct_until = time.monotonic() + 180.0
+                        LOG.info('Proxy unreachable; switched upstream HTTP to direct fallback for 180s')
+                    elif cand is not None:
+                        self._prefer_direct_until = 0.0
+                    return data
+                except (aiohttp.ClientError, asyncio.TimeoutError, OSError, ValueError) as exc:
+                    if isinstance(exc, ValueError) and cand is None:
+                        raise
+                    last_exc = exc
+                    if idx + 1 < len(order):
+                        continue
+                    raise
+        raise last_exc  # pragma: no cover
+
+    async def _komari_rpc(self, method: str, params: dict | None = None, session=None):
+        req_body = {'jsonrpc': '2.0', 'id': 1, 'method': method}
+        if params is not None:
+            req_body['params'] = params
+        url = f'{self._komari_origin()}/api/rpc2'
+        resp = await self._http_post_json(url, req_body, session=session)
+        if not isinstance(resp, dict) or 'error' in resp:
+            raise ValueError(f'Komari RPC error: {method}')
+        return resp.get('result')
+
+    def _komari_sync_nodes(self, nodes_map: dict):
+        if not isinstance(nodes_map, dict):
+            return
+        visible = [
+            (uuid_k, info) for uuid_k, info in nodes_map.items()
+            if isinstance(info, dict) and not info.get('hidden')
+        ]
+        visible.sort(key=lambda kv: (int(number(kv[1].get('weight'))), str(kv[1].get('name') or ''), str(kv[0])))
+        self._komari_nodes = {k: v for k, v in visible}
+        self._komari_id_to_uuid = {}
+        self._komari_uuid_to_id = {}
+        new_seed = []
+        for idx, (uuid_k, info) in enumerate(visible, start=1):
+            self._komari_id_to_uuid[idx] = uuid_k
+            self._komari_uuid_to_id[uuid_k] = idx
+            entry = {
+                'id': idx,
+                'name': str(info.get('name') or uuid_k)[:80],
+                'country': self._komari_flag_to_iso(info.get('region')),
+            }
+            price = number(info.get('price'))
+            cur = str(info.get('currency') or '$').strip()[:4] or '$'
+            if price > 0:
+                entry['price'] = f'{cur}{price:g}'
+            bc = int(number(info.get('billing_cycle')))
+            if bc > 0:
+                entry['cycle'] = 'Year' if bc >= 360 else ('Month' if bc <= 31 else f'{bc}d')
+            exp = info.get('expired_at')
+            if isinstance(exp, str) and exp.strip():
+                entry['expires'] = exp.strip()
+            tlim = int(number(info.get('traffic_limit')))
+            if tlim > 0:
+                entry['traffic_limit'] = _fmt_bytes_short(tlim)
+            new_seed.append(entry)
+        self.seed = new_seed
+        self.seed_by_id = {s['id']: s for s in self.seed}
+        self._seed_fallback = [dict(s, alive=None) for s in self.seed]
+        self.ids = [s['id'] for s in self.seed]
+
+    def _komari_build_nezha_payload(self, latest_map: dict) -> dict:
+        now_ms = int(time.time() * 1000)
+        servers_out = []
+        for sid in self.ids:
+            uuid_k = self._komari_id_to_uuid.get(sid)
+            info = self._komari_nodes.get(uuid_k) or {}
+            st = latest_map.get(uuid_k) if isinstance(latest_map, dict) else None
+            if not isinstance(st, dict):
+                st = {}
+            ping_map = st.get('ping')
+            if isinstance(ping_map, dict):
+                for tid_k, pobj in ping_map.items():
+                    if isinstance(pobj, dict) and pobj.get('name'):
+                        self._komari_task_names[str(tid_k)] = str(pobj['name']).strip()[:16]
+            online = bool(st.get('online'))
+            last_act = st.get('time') if online else '1970-01-01T00:00:00Z'
+            if online and not last_act:
+                last_act = dt.datetime.now(dt.timezone.utc).isoformat()
+            cpu_name = str(info.get('cpu_name') or '').strip()
+            cpu_cores = int(number(info.get('cpu_cores')))
+            cpu_list = [f'{cpu_name} {cpu_cores} Virtual Core'.strip()] if (cpu_name or cpu_cores) else []
+            servers_out.append({
+                'id': sid,
+                'name': str(info.get('name') or uuid_k)[:80],
+                'country_code': self._komari_flag_to_iso(info.get('region')),
+                'last_active': last_act,
+                'host': {
+                    'mem_total': number(st.get('ram_total') or info.get('mem_total')),
+                    'swap_total': number(st.get('swap_total') or info.get('swap_total')),
+                    'disk_total': number(st.get('disk_total') or info.get('disk_total')),
+                    'cpu': cpu_list,
+                    'platform': str(info.get('os') or '')[:24],
+                    'arch': str(info.get('arch') or '')[:16],
+                    'virtualization': str(info.get('virtualization') or '')[:16],
+                },
+                'state': {
+                    'cpu': number(st.get('cpu')),
+                    'mem_used': number(st.get('ram')),
+                    'swap_used': number(st.get('swap')),
+                    'disk_used': number(st.get('disk')),
+                    'net_in_speed': number(st.get('net_in')),
+                    'net_out_speed': number(st.get('net_out')),
+                    'net_in_transfer': number(st.get('net_total_down')),
+                    'net_out_transfer': number(st.get('net_total_up')),
+                    'uptime': number(st.get('uptime')),
+                    'load_1': number(st.get('load')),
+                    'load_5': number(st.get('load5')),
+                    'load_15': number(st.get('load15')),
+                    'tcp_conn_count': number(st.get('connections')),
+                    'udp_conn_count': number(st.get('connections_udp')),
+                    'process_count': number(st.get('process')),
+                },
+            })
+        return {'now': now_ms, 'servers': servers_out}
+
+    async def _komari_poll_once(self, session=None, refresh_nodes: bool = False) -> dict:
+        now_m = time.monotonic()
+        if refresh_nodes or not self._komari_nodes or now_m - self._komari_nodes_at >= 60.0:
+            nodes_map = await self._komari_rpc('common:getNodes', session=session)
+            if isinstance(nodes_map, dict) and nodes_map:
+                self._komari_sync_nodes(nodes_map)
+                self._komari_nodes_at = now_m
+        latest_map = await self._komari_rpc('common:getNodesLatestStatus', session=session)
+        return self._komari_build_nezha_payload(latest_map if isinstance(latest_map, dict) else {})
+
+    async def _komari_fetch_server_service(self, sid: int) -> dict:
+        uuid_k = self._komari_id_to_uuid.get(sid)
+        if not uuid_k:
+            return {'success': False, 'data': []}
+        res_24h, res_1h = await asyncio.gather(
+            self._komari_rpc('common:getRecords', {'type': 'ping', 'uuid': uuid_k, 'hours': 24}),
+            self._komari_rpc('common:getRecords', {'type': 'ping', 'uuid': uuid_k, 'hours': 1}),
+            return_exceptions=True,
+        )
+        # Komari downsamples 24h records to 5-min buckets, while 1h records are 1-min precision.
+        # Expand 24h buckets across their 5-min span first, then overlay exact 1-min points from 1h.
+        by_task_min: dict[str, dict[int, float]] = {}
+
+        def _ingest_records(res_obj, expand_step_min: int):
+            if isinstance(res_obj, Exception) or not isinstance(res_obj, dict):
+                return
+            records = res_obj.get('records')
+            if not isinstance(records, list):
+                return
+            for r in records:
+                if not isinstance(r, dict):
+                    continue
+                tid = str(r.get('task_id') if r.get('task_id') is not None else '')
+                if not tid:
+                    continue
+                ts = _parse_stamp(r.get('time'))
+                if ts is None:
+                    continue
+                val = r.get('value')
+                ms = 0.0 if (val is None or isinstance(val, bool) or float(val) <= 0) else float(val)
+                base_min = int(ts // 60)
+                tmap = by_task_min.setdefault(tid, {})
+                for offset in range(expand_step_min):
+                    tmap[base_min + offset] = ms
+
+        _ingest_records(res_24h, 5)
+        _ingest_records(res_1h, 1)
+        data_out = []
+        for tid, tmap in by_task_min.items():
+            pts = sorted(tmap.items())
+            if not pts:
+                continue
+            name = self._komari_task_names.get(tid) or f'线路{tid}'
+            data_out.append({
+                'monitor_id': tid,
+                'monitor_name': name,
+                'server_id': sid,
+                'created_at': [m * 60 * 1000 for m, _ in pts],
+                'avg_delay': [v for _, v in pts],
+            })
+        return {'success': True, 'data': data_out}
+
     def _can_fetch_server_service(self) -> bool:
+        if self._is_komari():
+            return True
         if SERVER_SERVICE_UPSTREAM == _DEFAULT_SERVER_SERVICE_UPSTREAM and (
             TRAFFIC_UPSTREAM != _DEFAULT_TRAFFIC_UPSTREAM or UPSTREAM != _DEFAULT_UPSTREAM
         ):
@@ -2082,7 +2307,8 @@ class Monitor:
         return self._traffic_to_ts
 
     async def fetch_server_latency(self, sid: int, force: bool = False):
-        self._reload_servers_config()
+        if not self._is_komari():
+            self._reload_servers_config()
         if sid not in self.seed_by_id:
             return None
         now = time.monotonic()
@@ -2113,13 +2339,16 @@ class Monitor:
                 self._srv_latency_fail_at = fail_map
             my_host_gen = getattr(self, '_host_gen', 0)
             try:
-                ss_tpl = self._server_service_upstream_tpl()
-                raw_json = await self._http_get_json(ss_tpl.format(sid=sid), 1048576)
+                if self._is_komari():
+                    raw_json = await self._komari_fetch_server_service(sid)
+                else:
+                    ss_tpl = self._server_service_upstream_tpl()
+                    raw_json = await self._http_get_json(ss_tpl.format(sid=sid), 1048576)
                 if getattr(self, '_host_gen', 0) != my_host_gen:
                     return self._srv_latency_cache.get(sid)
                 now_wall = time.time()
                 ref_now = None
-                if SERVER_SERVICE_UPSTREAM == _DEFAULT_SERVER_SERVICE_UPSTREAM:
+                if self._is_komari() or SERVER_SERVICE_UPSTREAM == _DEFAULT_SERVER_SERVICE_UPSTREAM:
                     ref_now = now_wall
                 elif isinstance(raw_json, dict) and isinstance(raw_json.get('data'), list):
                     max_end_ms = 0.0
@@ -2196,6 +2425,8 @@ class Monitor:
         self._warm_task = t
 
     async def refresh_traffic(self):
+        if self._is_komari():
+            return
         async with self.traffic_lock:
             cfg_changed = bool(self._reload_traffic_config(force=True) or getattr(self, '_traffic_cfg_dirty', False))
             self._traffic_cfg_dirty = False
@@ -2302,8 +2533,9 @@ class Monitor:
         return last_v is not None and time.monotonic() - last_v < VIEW_IDLE
 
     def update(self, payload):
-        self._reload_servers_config()
-        self._reload_traffic_config()
+        if not self._is_komari():
+            self._reload_servers_config()
+            self._reload_traffic_config()
         data = normalize(payload, self.ids)
         prev_by_id = {s['id']: s for s in self.servers}
         by_id = {s['id']: s for s in data}
@@ -2556,51 +2788,55 @@ class Monitor:
         chosen_raw = None
         try:
             async with cm as session:
-                async with asyncio.timeout(max(10.0, 10.0 + eff_recheck)):
-                    ws = await self._ws_connect_with_fallback(session, receive_timeout=8)
-                    early_closed = False
-                    newly_dead = set()
-                    deadline = 0.0
-                    async with ws:
-                        msg = await ws.receive()
-                        if msg.type == aiohttp.WSMsgType.TEXT:
-                            raw1 = json.loads(msg.data)
-                            chosen_raw = raw1
-                            if eff_recheck > 0 and not self.viewed_recently():
-                                norm1 = normalize(raw1, self.ids)
-                                newly_dead = {s['id'] for s in norm1 if s.get('alive') is False and s['id'] not in prev_off}
-                                if newly_dead:
-                                    deadline = time.monotonic() + eff_recheck
-                                    while time.monotonic() < deadline and not self.viewed_recently():
-                                        rem = deadline - time.monotonic()
-                                        if rem <= 0:
-                                            break
-                                        try:
-                                            m2 = await asyncio.wait_for(ws.receive(), timeout=min(rem + 0.25, 8.0))
-                                        except asyncio.TimeoutError:
-                                            break
-                                        if m2.type == aiohttp.WSMsgType.TEXT:
-                                            raw2 = json.loads(m2.data)
-                                            chosen_raw = raw2
-                                            norm2 = normalize(raw2, self.ids)
-                                            newly_dead = {s['id'] for s in norm2 if s.get('alive') is False and s['id'] in newly_dead}
-                                            if not newly_dead:
+                if self._is_komari():
+                    async with asyncio.timeout(max(10.0, 10.0 + eff_recheck)):
+                        chosen_raw = await self._komari_poll_once(session=session)
+                else:
+                    async with asyncio.timeout(max(10.0, 10.0 + eff_recheck)):
+                        ws = await self._ws_connect_with_fallback(session, receive_timeout=8)
+                        early_closed = False
+                        newly_dead = set()
+                        deadline = 0.0
+                        async with ws:
+                            msg = await ws.receive()
+                            if msg.type == aiohttp.WSMsgType.TEXT:
+                                raw1 = json.loads(msg.data)
+                                chosen_raw = raw1
+                                if eff_recheck > 0 and not self.viewed_recently():
+                                    norm1 = normalize(raw1, self.ids)
+                                    newly_dead = {s['id'] for s in norm1 if s.get('alive') is False and s['id'] not in prev_off}
+                                    if newly_dead:
+                                        deadline = time.monotonic() + eff_recheck
+                                        while time.monotonic() < deadline and not self.viewed_recently():
+                                            rem = deadline - time.monotonic()
+                                            if rem <= 0:
                                                 break
-                                        elif m2.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
-                                            early_closed = True
-                                            break
-                    if early_closed and newly_dead and not self.viewed_recently():
-                        rem = deadline - time.monotonic()
-                        if rem > 0:
-                            await asyncio.sleep(rem)
-                        if getattr(self, '_host_gen', 0) != my_host_gen:
-                            return
-                        if not self.viewed_recently() and not self.connected:
-                            ws2 = await self._ws_connect_with_fallback(session, receive_timeout=8)
-                            async with ws2:
-                                m_conf = await ws2.receive()
-                                if m_conf.type == aiohttp.WSMsgType.TEXT:
-                                    chosen_raw = json.loads(m_conf.data)
+                                            try:
+                                                m2 = await asyncio.wait_for(ws.receive(), timeout=min(rem + 0.25, 8.0))
+                                            except asyncio.TimeoutError:
+                                                break
+                                            if m2.type == aiohttp.WSMsgType.TEXT:
+                                                raw2 = json.loads(m2.data)
+                                                chosen_raw = raw2
+                                                norm2 = normalize(raw2, self.ids)
+                                                newly_dead = {s['id'] for s in norm2 if s.get('alive') is False and s['id'] in newly_dead}
+                                                if not newly_dead:
+                                                    break
+                                            elif m2.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
+                                                early_closed = True
+                                                break
+                        if early_closed and newly_dead and not self.viewed_recently():
+                            rem = deadline - time.monotonic()
+                            if rem > 0:
+                                await asyncio.sleep(rem)
+                            if getattr(self, '_host_gen', 0) != my_host_gen:
+                                return
+                            if not self.viewed_recently() and not self.connected:
+                                ws2 = await self._ws_connect_with_fallback(session, receive_timeout=8)
+                                async with ws2:
+                                    m_conf = await ws2.receive()
+                                    if m_conf.type == aiohttp.WSMsgType.TEXT:
+                                        chosen_raw = json.loads(m_conf.data)
         except Exception:
             pass
         if getattr(self, '_host_gen', 0) != my_host_gen:
@@ -2636,26 +2872,47 @@ class Monitor:
                 try:
                     self._runtime_override()
                     my_gen = getattr(self, '_upstream_gen', 0)
-                    async with asyncio.timeout(12):
-                        ws = await self._ws_connect_with_fallback(session, receive_timeout=15)
-                    async with ws:
-                        async for msg in ws:
+                    if self._is_komari():
+                        while True:
                             self._runtime_override()
                             if getattr(self, '_upstream_gen', 0) != my_gen:
                                 break
-                            if msg.type == aiohttp.WSMsgType.TEXT:
-                                self.update(json.loads(msg.data))
-                                if not self.connected:
-                                    LOG.info('Nezha connected; %d configured servers', len(self.servers))
-                                self.connected = True
-                                self.fresh.set()
-                                delay = 1
-                            elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
-                                break
+                            async with asyncio.timeout(12):
+                                payload = await self._komari_poll_once(session=session)
+                            self.update(payload)
+                            if not self.connected:
+                                LOG.info('Komari connected; %d servers', len(self.servers))
+                            self.connected = True
+                            self.fresh.set()
+                            delay = 1
                             if not self.viewed_recently():
                                 LOG.info('No viewer for %ds; closing upstream', VIEW_IDLE)
                                 idle_close = True
                                 break
+                            self.wake_retry.clear()
+                            with contextlib.suppress(asyncio.TimeoutError):
+                                await asyncio.wait_for(self.wake_retry.wait(), timeout=2.0)
+                    else:
+                        async with asyncio.timeout(12):
+                            ws = await self._ws_connect_with_fallback(session, receive_timeout=15)
+                        async with ws:
+                            async for msg in ws:
+                                self._runtime_override()
+                                if getattr(self, '_upstream_gen', 0) != my_gen:
+                                    break
+                                if msg.type == aiohttp.WSMsgType.TEXT:
+                                    self.update(json.loads(msg.data))
+                                    if not self.connected:
+                                        LOG.info('Nezha connected; %d configured servers', len(self.servers))
+                                    self.connected = True
+                                    self.fresh.set()
+                                    delay = 1
+                                elif msg.type in (aiohttp.WSMsgType.CLOSE, aiohttp.WSMsgType.ERROR):
+                                    break
+                                if not self.viewed_recently():
+                                    LOG.info('No viewer for %ds; closing upstream', VIEW_IDLE)
+                                    idle_close = True
+                                    break
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -2993,8 +3250,43 @@ class Monitor:
                     await self.traffic_session.close()
                 self.traffic_session = None
 
+        async def router_page(_):
+            p = self.assets / 'router.html'
+            if not p.is_file():
+                raise web.HTTPNotFound()
+            return web.FileResponse(p, headers={
+                'Content-Type': 'text/html; charset=utf-8',
+                'Cache-Control': 'no-store',
+                'X-Content-Type-Options': 'nosniff',
+            })
+
+        async def router_status(request):
+            ov = self._runtime_override()
+            base_url = str(ov.get('router_url') or os.environ.get('ROUTER_MONITOR_URL') or 'http://192.168.100.1:3001').strip().rstrip('/')
+            if not base_url.startswith(('http://', 'https://')):
+                base_url = 'http://' + base_url
+            probe = request.query.get('probe') == '1'
+            target = f'{base_url}/api/probe' if probe else f'{base_url}/api/status'
+            sess = self.traffic_session if self.traffic_session and not self.traffic_session.closed else None
+            cm = contextlib.nullcontext(sess) if sess else aiohttp.ClientSession(
+                timeout=aiohttp.ClientTimeout(total=6.0, sock_connect=2.5), trust_env=False)
+            try:
+                async with cm as active_sess:
+                    async with active_sess.get(target, proxy=None, allow_redirects=False) as resp:
+                        resp.raise_for_status()
+                        data = await _bounded_json(resp, 524288)
+                return web.json_response(data, headers={'Cache-Control': 'no-store'})
+            except Exception as exc:
+                return web.json_response(
+                    {'ok': False, 'error': f'软路由暂不可达 ({type(exc).__name__})'},
+                    status=503,
+                    headers={'Cache-Control': 'no-store'},
+                )
+
         app.cleanup_ctx.append(lifecycle)
         app.router.add_get('/', index)
+        app.router.add_get('/router', router_page)
+        app.router.add_get('/api/router', router_status)
         app.router.add_get('/api/state', state)
         app.router.add_get('/api/server_latency', server_latency)
         app.router.add_get('/api/badge', badge)
