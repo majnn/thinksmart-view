@@ -2155,7 +2155,7 @@ html[data-theme="light"] .th-btn {
   .th-dock { padding: 8px 28px 22px; }
 }
 
-/* ===== 2026-11-30 Liquid Glass (Rounded Modern, CPU-safe zero backdrop-filter) ===== */
+/* ===== 2026-11-30 Liquid Glass v2 (Spatial Redesign + HarmonyOS Sans SC + LXGW WenKai, CPU-safe zero backdrop-filter) ===== */
 @font-face {
   font-family: 'TSRoundedClock';
   font-style: normal;
@@ -2165,82 +2165,92 @@ html[data-theme="light"] .th-btn {
   unicode-range: U+2d, U+2f-3a, U+b0;
 }
 
-/* Ambient multi-orb backdrop (static paint, 0 per-frame blur) */
+/* Global typography: HarmonyOS Sans SC + LXGW WenKai lyrics + TSRoundedClock digits */
 body {
+  font-family: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
   background:
-    radial-gradient(ellipse 58% 54% at 18% 24%, rgba(45, 212, 191, 0.24) 0%, transparent 62%),
-    radial-gradient(ellipse 56% 54% at 82% 18%, rgba(250, 45, 72, 0.22) 0%, transparent 62%),
-    radial-gradient(ellipse 60% 56% at 62% 90%, rgba(99, 102, 241, 0.26) 0%, transparent 66%),
-    linear-gradient(150deg, #080d18 0%, #0c1220 55%, #070a12 100%) !important;
+    radial-gradient(ellipse 52% 48% at 18% 22%, rgba(36, 168, 164, 0.22) 0%, transparent 62%),
+    radial-gradient(ellipse 50% 48% at 84% 18%, rgba(250, 45, 72, 0.18) 0%, transparent 60%),
+    radial-gradient(ellipse 54% 50% at 62% 90%, rgba(88, 76, 220, 0.22) 0%, transparent 64%),
+    linear-gradient(150deg, #050912 0%, #080e1a 55%, #05070e 100%) !important;
 }
-
 .rail-clock, .th-clock, .prog-row .time-lbl, .prog-row .time-lbl b {
-  font-family: 'TSRoundedClock', 'SF Pro Rounded', 'Noto Sans CJK SC', sans-serif;
+  font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
+}
+.lrc-line, .th-lrc-line {
+  font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif;
 }
 
-/* Left Glass Rail */
+/* Floating Liquid Glass Left Rail */
 .rail {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.08) 0%, rgba(255, 255, 255, 0.03) 100%);
-  border-right: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset -1px 0 0 rgba(255, 255, 255, 0.08);
+  margin: 12px 0 12px 12px;
+  border-radius: 28px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(14, 22, 40, 0.62) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 12px 26px -10px rgba(0, 0, 0, 0.52);
 }
 .home-btn {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.20);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 .tab-btn.active, .rail-acc-btn.active {
-  border: 1px solid rgba(250, 45, 72, 0.38);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26), 0 6px 16px -6px rgba(250, 45, 72, 0.35);
+  border: 1px solid rgba(250, 45, 72, 0.36);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 6px 16px -6px rgba(250, 45, 72, 0.36);
 }
 
-/* Now Playing Glass Stage */
+/* Floating Now Playing Liquid Glass Stage */
 .np {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.09) 0%, rgba(255, 255, 255, 0.03) 58%, rgba(255, 255, 255, 0.06) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 16px 36px -14px rgba(0, 0, 0, 0.55);
+  margin: 12px 0 12px 12px;
+  border-radius: 28px;
+  background: linear-gradient(158deg, rgba(255, 255, 255, 0.09) 0%, rgba(12, 20, 36, 0.56) 58%, rgba(10, 16, 30, 0.68) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 16px 36px -14px rgba(0, 0, 0, 0.58);
 }
 .disc-cover, .th-cover {
-  border: 1px solid rgba(255, 255, 255, 0.28);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  border-radius: 22px;
 }
 .song-artist, .np-state-tag, .q-badge {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.20);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
 }
 
 /* Right Pane Glass Cards (keep song-row lightweight for smooth CPU scrolling) */
 .hero, .mine-empty-card, .acc-hero-card, .acc-setting-card, .card, .qr-panel, .touch-kbd, .load-more, #sleepMenu, #volHud {
-  background: linear-gradient(148deg, rgba(255, 255, 255, 0.12) 0%, rgba(255, 255, 255, 0.045) 55%, rgba(255, 255, 255, 0.08) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34), 0 14px 30px -12px rgba(0, 0, 0, 0.48);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(14, 22, 40, 0.56) 55%, rgba(12, 18, 34, 0.68) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 14px 30px -12px rgba(0, 0, 0, 0.50);
 }
 .btn-ghost, .chip, .search-input, .mode-btn, .vol-btn, .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.06) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
 }
 .song-row.playing {
   border: 1px solid rgba(250, 45, 72, 0.32);
 }
 
-/* Bottom Liquid Glass Control Bar */
+/* Floating Liquid Glass Bottom Player Capsule */
 .bottom-bar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.13) 0%, rgba(16, 22, 36, 0.88) 100%);
-  border-top: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 -10px 28px rgba(0, 0, 0, 0.38);
+  margin: 0 14px 12px;
+  border-radius: 28px;
+  background: linear-gradient(175deg, rgba(255, 255, 255, 0.13) 0%, rgba(14, 22, 40, 0.78) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 14px 30px -8px rgba(0, 0, 0, 0.55);
 }
-.prog-bg { background: rgba(255, 255, 255, 0.16); }
+.prog-bg { background: rgba(255, 255, 255, 0.14); }
 .prog-fill { background: linear-gradient(90deg, #fa2d48 0%, #ff7b93 100%); }
 .ctrl-btn.play-main {
-  border: 1px solid rgba(255, 255, 255, 0.36);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.48), 0 8px 22px rgba(250, 45, 72, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.34);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.46), 0 8px 22px rgba(250, 45, 72, 0.42);
 }
 
 /* Theater Fullscreen Liquid Glass Capsules */
 .th-pill, .th-btn {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.18) 0%, rgba(255, 255, 255, 0.06) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 8px 18px -6px rgba(0, 0, 0, 0.42);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 8px 18px -6px rgba(0, 0, 0, 0.45);
 }
 .th-ctrls .th-btn.main {
   border: 1px solid rgba(255, 255, 255, 0.40);
@@ -2255,10 +2265,7 @@ html[data-theme="light"] body {
     radial-gradient(ellipse 60% 56% at 54% 92%, rgba(206, 216, 245, 0.46) 0%, transparent 66%),
     linear-gradient(155deg, #e8eff8 0%, #f1f4f9 52%, #f5edf1 100%) !important;
 }
-html[data-theme="light"] .rail {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.72) 0%, rgba(246, 248, 252, 0.54) 100%);
-  border-right-color: rgba(255, 255, 255, 0.80);
-}
+html[data-theme="light"] .rail,
 html[data-theme="light"] .np,
 html[data-theme="light"] .hero,
 html[data-theme="light"] .mine-empty-card,
@@ -2270,14 +2277,14 @@ html[data-theme="light"] .touch-kbd,
 html[data-theme="light"] .load-more,
 html[data-theme="light"] #sleepMenu,
 html[data-theme="light"] #volHud {
-  background: linear-gradient(148deg, rgba(255, 255, 255, 0.78) 0%, rgba(250, 252, 255, 0.56) 58%, rgba(255, 255, 255, 0.68) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.85);
+  background: linear-gradient(148deg, rgba(255, 255, 255, 0.78) 0%, rgba(250, 252, 255, 0.58) 58%, rgba(255, 255, 255, 0.70) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
   box-shadow: inset 0 1px 0 #ffffff, 0 10px 26px -12px rgba(15, 23, 42, 0.14);
 }
 html[data-theme="light"] .bottom-bar {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 247, 252, 0.78) 100%);
-  border-top: 1px solid rgba(255, 255, 255, 0.90);
-  box-shadow: inset 0 1px 0 #ffffff, 0 -8px 22px rgba(15, 23, 42, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.90);
+  box-shadow: inset 0 1px 0 #ffffff, 0 10px 24px -8px rgba(15, 23, 42, 0.12);
 }
 html[data-theme="light"] .home-btn,
 html[data-theme="light"] .btn-ghost,

@@ -1677,7 +1677,7 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
   #calCard { grid-column: 1 / -1 !important; }
 }
 
-/* ===== 2026-11-30 Liquid Glass (Rounded Modern, CPU-safe zero backdrop-filter) ===== */
+/* ===== 2026-11-30 Liquid Glass v2 (Spatial Redesign + HarmonyOS Sans SC + LXGW WenKai, CPU-safe zero backdrop-filter) ===== */
 @font-face {
   font-family: 'TSRoundedClock';
   font-style: normal;
@@ -1687,174 +1687,251 @@ html[data-theme="light"] .app #ab-messages:not(.amber) { color: var(--ms-ink); }
   unicode-range: U+2d, U+2f-3a, U+b0;
 }
 
-/* Ambient multi-orb backdrop (static paint, 0 per-frame blur) */
-html, body {
-  background:
-    radial-gradient(ellipse 66% 58% at 16% 18%, rgba(72, 134, 255, 0.44) 0%, transparent 64%),
-    radial-gradient(ellipse 56% 54% at 86% 16%, rgba(42, 214, 178, 0.32) 0%, transparent 60%),
-    radial-gradient(ellipse 62% 58% at 64% 92%, rgba(124, 92, 255, 0.34) 0%, transparent 66%),
-    radial-gradient(ellipse 46% 48% at 10% 88%, rgba(28, 92, 196, 0.28) 0%, transparent 60%),
-    linear-gradient(155deg, #071022 0%, #0a1428 52%, #080d1a 100%) !important;
+/* Global typography: HarmonyOS Sans SC primary, LXGW WenKai for lunar & lyrics, TSRoundedClock for big digits */
+body {
+  font-family: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
 }
 
-/* Liquid Glass surface material (specular rim + top sheen, no backdrop-filter) */
-.card, .dock .app, .dock .qk, body.dock-one #upNext {
-  background: linear-gradient(148deg, rgba(255, 255, 255, 0.13) 0%, rgba(255, 255, 255, 0.045) 54%, rgba(255, 255, 255, 0.08) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.19);
+/* Deep midnight aurora backdrop (calibrated for Lenovo IPS gamma so glass cards float cleanly) */
+html, body {
+  background:
+    radial-gradient(ellipse 52% 48% at 18% 20%, rgba(48, 108, 240, 0.34) 0%, transparent 64%),
+    radial-gradient(ellipse 46% 46% at 86% 16%, rgba(24, 178, 160, 0.22) 0%, transparent 60%),
+    radial-gradient(ellipse 52% 48% at 68% 92%, rgba(98, 72, 232, 0.24) 0%, transparent 64%),
+    linear-gradient(155deg, #040812 0%, #070e1e 52%, #050812 100%) !important;
+}
+
+/* Spatial layout proportions: spacious floating hero, sleeker music pill, floating Apple Dock */
+.wrap {
+  padding: 14px 20px 14px;
+  gap: 14px;
+  grid-template-rows: 416px 208px 1fr;
+}
+.top { grid-template-columns: 1fr 430px; gap: 18px; }
+
+/* Base Liquid Glass Card (soft dark-tinted glass, subtle rim, crisp top specular highlight) */
+.card, body.dock-one #upNext {
+  background: linear-gradient(152deg, rgba(255, 255, 255, 0.11) 0%, rgba(15, 24, 44, 0.56) 46%, rgba(12, 20, 38, 0.66) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.13);
+  border-radius: 30px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    inset 1px 0 0 rgba(255, 255, 255, 0.15),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.06),
-    0 14px 32px -12px rgba(2, 6, 16, 0.56);
+    inset 0 1px 0 rgba(255, 255, 255, 0.34),
+    inset 1px 0 0 rgba(255, 255, 255, 0.10),
+    0 16px 36px -14px rgba(0, 0, 0, 0.62);
 }
 .card::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 85% 38% at 22% 0%, rgba(255, 255, 255, 0.11) 0%, transparent 65%);
+  background: radial-gradient(ellipse 80% 34% at 24% 0%, rgba(255, 255, 255, 0.08) 0%, transparent 65%);
   pointer-events: none;
 }
 
-/* Hero clock stage: lighter glass layer so wallpaper light breathes through the clock */
+/* ===== HERO CLOCK: True Frameless Floating Depth Layer (NO outer box border!) ===== */
 .hero {
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.03) 56%, rgba(255, 255, 255, 0.065) 100%);
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 6px 10px 4px 6px;
+  overflow: visible;
 }
+.hero::before { display: none !important; }
 .hero::after {
   content: "";
   position: absolute;
-  left: -40px;
-  top: -50px;
+  left: -30px;
+  top: -36px;
   width: 440px;
-  height: 290px;
+  height: 260px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(130, 198, 255, 0.22) 0%, rgba(92, 146, 255, 0.08) 48%, transparent 72%);
+  background: radial-gradient(circle, rgba(96, 168, 255, 0.20) 0%, rgba(64, 120, 245, 0.06) 48%, transparent 72%);
   pointer-events: none;
 }
 .hero > * { position: relative; z-index: 1; }
+.h-line { display: none; }
 
-/* Rounded Modern Clock Typography + Glass Translucent Knockout Perspective */
+/* Clean Rounded Modern Glass Clock (stroke-free to prevent Skia variable-font overlap lines) */
 .time {
-  font-family: 'TSRoundedClock', 'SF Pro Rounded', 'Hiragino Maru Gothic ProN', 'Noto Sans CJK SC', sans-serif;
+  font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
   font-weight: 800;
-  letter-spacing: -4px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(235, 246, 255, 0.72) 58%, rgba(182, 222, 255, 0.44) 100%);
-  -webkit-background-clip: text;
-  background-clip: text;
-  color: transparent;
-  -webkit-text-stroke: 1.4px rgba(255, 255, 255, 0.44);
-}
-.w-temp, .w-dl2, .cd b {
-  font-family: 'TSRoundedClock', 'SF Pro Rounded', 'Noto Sans CJK SC', sans-serif;
-}
-.w-temp {
-  font-weight: 800;
-  background: linear-gradient(180deg, #ffffff 0%, rgba(220, 238, 255, 0.76) 100%);
+  font-size: 178px;
+  line-height: 162px;
+  height: 162px;
+  letter-spacing: -5px;
+  margin: -2px 0 0 -4px;
+  background: linear-gradient(180deg, #ffffff 0%, rgba(232, 244, 255, 0.88) 48%, rgba(154, 202, 255, 0.56) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
-.h-line { background: rgba(255, 255, 255, 0.14); }
-.w-sep { background: rgba(255, 255, 255, 0.16); }
-.w-day {
-  background: rgba(8, 16, 32, 0.34);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+.date {
+  font-family: "HarmonyOS Sans SC", sans-serif;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  color: rgba(244, 248, 255, 0.96);
+}
+.lunar {
+  font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif;
+  font-size: 22px;
+  color: rgba(212, 226, 250, 0.86);
 }
 .tag, .w-air {
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24);
-}
-
-/* Calendar Liquid Glass refinement */
-.cal-now, .cal-arw {
   background: rgba(255, 255, 255, 0.10);
   border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
-.cal-week { color: rgba(226, 236, 255, 0.62); }
-.cd { border-radius: 16px; }
-.cd.h-off { background: rgba(61, 220, 151, 0.14); border: 1px solid rgba(61, 220, 151, 0.22); }
-.cd.today {
-  background: linear-gradient(135deg, #4b8bff 0%, #3b6df0 58%, #6d5cff 100%);
-  border: 1px solid rgba(255, 255, 255, 0.50);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.55), 0 6px 16px rgba(59, 109, 240, 0.45);
+.w-temp {
+  font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
+  font-weight: 800;
+  background: linear-gradient(180deg, #ffffff 0%, rgba(210, 232, 255, 0.78) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+.w-dl2, .cd b {
+  font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
+}
+.w-sep { background: rgba(255, 255, 255, 0.16); }
+.w-days { gap: 12px; margin-top: 8px; }
+.w-day {
+  height: 76px;
+  border-radius: 22px;
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(14, 24, 44, 0.52) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 22px -10px rgba(0, 0, 0, 0.45);
 }
 
-/* Mini Music Card Liquid Glass controls */
-.m-art {
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.42);
+/* ===== CALENDAR: Deep Frosted Liquid Glass Card + WenKai Lunar ===== */
+.cal { padding: 16px 16px 14px; }
+.cal-head b { font-family: "HarmonyOS Sans SC", sans-serif; font-weight: 700; letter-spacing: 0.4px; }
+.cal-now, .cal-arw {
+  background: rgba(255, 255, 255, 0.10);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
-.m-rail { background: rgba(255, 255, 255, 0.16); }
+.cal-week { color: rgba(216, 228, 252, 0.58); font-weight: 500; }
+.cd { border-radius: 16px; }
+.cd small { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 13.5px; color: rgba(196, 210, 236, 0.64); }
+.cd.h-off { background: rgba(61, 220, 151, 0.13); border: 1px solid rgba(61, 220, 151, 0.22); }
+.cd.today {
+  background: linear-gradient(135deg, #4b8bff 0%, #3b6df0 58%, #6d5cff 100%);
+  border: 1px solid rgba(255, 255, 255, 0.48);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.52), 0 6px 16px rgba(59, 109, 240, 0.46);
+}
+
+/* ===== MUSIC BAR: Sleeker Floating Liquid Glass Pill + WenKai Lyrics ===== */
+.music { padding: 16px 22px; gap: 20px; }
+.m-art, .m-cover { width: 164px; height: 164px; border-radius: 22px; }
+.m-art {
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.48);
+}
+.m-title { font-family: "HarmonyOS Sans SC", sans-serif; font-size: 30px; line-height: 40px; }
+.m-lyric { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 27px; line-height: 38px; }
+.m-lyric2 { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 20px; }
+.m-rail { background: rgba(255, 255, 255, 0.14); }
 .m-fill { background: linear-gradient(90deg, #3ddc97 0%, #6ee7ff 100%); }
 .m-btn, .m-qbtn, .m-sleep {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.06) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.20);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 .m-btn.main {
   background: linear-gradient(160deg, #ffffff 0%, #dceaff 100%);
   color: #091224;
   border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 1px 1px #ffffff, 0 8px 20px rgba(0, 0, 0, 0.34);
+  box-shadow: inset 0 1px 1px #ffffff, 0 8px 20px rgba(0, 0, 0, 0.36);
 }
 
-/* Dock Glass Tiles */
-.dock .app { border-radius: 24px; }
+/* ===== BOTTOM DOCK: Single Unified Apple-Style Floating Liquid Glass Capsule ===== */
+.dock {
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.13) 0%, rgba(16, 26, 48, 0.58) 54%, rgba(12, 20, 38, 0.68) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 34px;
+  padding: 6px 14px;
+  gap: 6px;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.38),
+    0 14px 30px -10px rgba(0, 0, 0, 0.56);
+}
+.dock .app, .dock .qk {
+  background: transparent !important;
+  border: 1px solid transparent !important;
+  box-shadow: none !important;
+  border-radius: 24px;
+  gap: 6px;
+}
+.dock .app:active, .dock .qk:active {
+  background: rgba(255, 255, 255, 0.10) !important;
+}
 .dock .app .ai {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+  width: 54px;
+  height: 54px;
+  border-radius: 18px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42), 0 6px 14px -4px rgba(0, 0, 0, 0.42);
+}
+.dock .app .an {
+  font-family: "HarmonyOS Sans SC", sans-serif;
+  font-size: 17px;
+  line-height: 22px;
+  font-weight: 500;
+  color: rgba(240, 246, 255, 0.90);
 }
 
-/* Light Theme Frosted Daylight Liquid Glass */
+/* ===== LIGHT THEME: Frosted Daylight Liquid Glass ===== */
 html[data-theme="light"], html[data-theme="light"] body {
   background:
-    radial-gradient(ellipse 68% 58% at 14% 16%, rgba(168, 214, 224, 0.58) 0%, transparent 64%),
-    radial-gradient(ellipse 56% 54% at 86% 18%, rgba(246, 212, 178, 0.56) 0%, transparent 62%),
-    radial-gradient(ellipse 62% 58% at 54% 92%, rgba(196, 218, 236, 0.48) 0%, transparent 66%),
+    radial-gradient(ellipse 64% 56% at 14% 16%, rgba(164, 212, 224, 0.56) 0%, transparent 64%),
+    radial-gradient(ellipse 54% 52% at 86% 18%, rgba(246, 210, 174, 0.54) 0%, transparent 62%),
+    radial-gradient(ellipse 60% 56% at 54% 92%, rgba(196, 218, 236, 0.46) 0%, transparent 66%),
     linear-gradient(150deg, #d7e2e4 0%, #e4dfd5 52%, #e6d9c9 100%) !important;
 }
 html[data-theme="light"] .card,
-html[data-theme="light"] .dock .app,
-html[data-theme="light"] .dock .qk,
+html[data-theme="light"] .dock,
 html[data-theme="light"] body.dock-one #upNext {
-  background: linear-gradient(148deg, rgba(255, 255, 255, 0.72) 0%, rgba(250, 247, 241, 0.50) 56%, rgba(255, 255, 255, 0.62) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.78);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.72) 0%, rgba(250, 247, 241, 0.52) 56%, rgba(255, 255, 255, 0.64) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.80);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.92),
-    inset 0 -1px 0 rgba(160, 148, 132, 0.16),
-    0 10px 26px -12px rgba(42, 36, 26, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.94),
+    0 12px 28px -12px rgba(42, 36, 26, 0.16);
 }
 html[data-theme="light"] .hero {
-  background: linear-gradient(180deg, rgba(215, 232, 234, 0.72) 0%, rgba(250, 247, 241, 0.56) 58%, rgba(242, 236, 226, 0.58) 308px, rgba(226, 218, 206, 0.66) 308px);
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
 }
 html[data-theme="light"] .hero::after {
-  background: radial-gradient(circle, rgba(255, 255, 255, 0.58) 0%, transparent 72%);
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.56) 0%, transparent 72%);
 }
 html[data-theme="light"] .time {
-  background: linear-gradient(180deg, rgba(22, 26, 32, 0.94) 0%, rgba(36, 48, 58, 0.72) 100%);
+  background: linear-gradient(180deg, rgba(22, 26, 32, 0.94) 0%, rgba(36, 48, 58, 0.70) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  -webkit-text-stroke: 1px rgba(255, 255, 255, 0.55);
 }
+html[data-theme="light"] .date { color: #181c20; }
+html[data-theme="light"] .lunar { color: #464c54; }
 html[data-theme="light"] .w-temp {
-  background: linear-gradient(180deg, #181c20 0%, rgba(28, 36, 44, 0.76) 100%);
+  background: linear-gradient(180deg, #181c20 0%, rgba(28, 36, 44, 0.74) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
 html[data-theme="light"] .w-day {
-  background: rgba(255, 255, 255, 0.46);
-  border-color: rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.56);
+  border-color: rgba(255, 255, 255, 0.82);
+  box-shadow: inset 0 1px 0 #ffffff, 0 6px 14px -6px rgba(32, 28, 22, 0.12);
 }
+html[data-theme="light"] .dock .app .an { color: #22262c; }
+html[data-theme="light"] .cd small { color: #5f636a; }
 html[data-theme="light"] .m-btn,
 html[data-theme="light"] .m-qbtn,
 html[data-theme="light"] .m-sleep,
 html[data-theme="light"] .cal-now,
 html[data-theme="light"] .cal-arw {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.82) 0%, rgba(244, 240, 233, 0.58) 100%);
-  border-color: rgba(255, 255, 255, 0.85);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 240, 233, 0.62) 100%);
+  border-color: rgba(255, 255, 255, 0.88);
   box-shadow: inset 0 1px 0 #ffffff, 0 4px 10px -4px rgba(32, 28, 22, 0.12);
 }
 html[data-theme="light"] .m-btn.main {
@@ -1866,6 +1943,11 @@ html[data-theme="light"] .cd.today {
   background: linear-gradient(135deg, #0e8883 0%, #0b7470 100%);
   border-color: rgba(255, 255, 255, 0.65);
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45), 0 6px 14px rgba(11, 116, 112, 0.30);
+}
+
+@media (orientation: portrait) {
+  .dock { border-radius: 28px; padding: 6px 8px; }
+  .m-art, .m-cover { width: 156px; height: 156px; }
 }
 
 </style>
