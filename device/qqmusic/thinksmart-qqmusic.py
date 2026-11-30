@@ -3150,7 +3150,7 @@ def resolve_netease_url(song_id: str) -> dict:
     cookie = str(cfg.get('netease_cookie') or '').strip()
     ql = cfg.get('quality_level', 'lossless')
     if ql == 'lossless':
-        levels = ['lossless', 'exhigh', 'standard']
+        levels = ['jymaster', 'hires', 'lossless', 'exhigh', 'standard']
     elif ql == 'hq':
         levels = ['exhigh', 'higher', 'standard']
     else:

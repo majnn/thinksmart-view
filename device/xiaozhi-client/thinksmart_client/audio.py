@@ -56,6 +56,18 @@ def _ramp(k):
     return np.linspace(0, 1, k + 1, dtype=np.float32)[1:, None]
 
 
+def _soft_clip(x):
+    """Bit-exact pass-through below 0.85, smooth tanh knee above 0.85 to prevent harsh digital clipping."""
+    peak = float(np.abs(x).max()) if len(x) else 0.0
+    if peak <= 0.85:
+        return x
+    mag = np.abs(x)
+    over = mag > 0.85
+    out = x.copy()
+    out[over] = np.sign(x[over]) * (0.85 + 0.15 * np.tanh((mag[over] - 0.85) / 0.15))
+    return out
+
+
 class Player:
     """Thread-safe playback buffer of 48 kHz stereo float32 (natively mixes QQMusic PCM for AEC).
 
@@ -189,7 +201,14 @@ class Background:
         with self._lock:
             self._q = np.concatenate([self._q, stereo]) if len(self._q) else stereo
             if len(self._q) > self.MAX_LAG * OUT_RATE:
-                self._q = self._q[len(self._q) - int(self.PRIME * OUT_RATE):]
+                keep = int(self.PRIME * OUT_RATE)
+                tail = self._q[len(self._q) - keep:]
+                k = min(FADE, len(self._q) - keep, len(tail))
+                if k > 0:
+                    r = _ramp(k)
+                    tail = tail.copy()
+                    tail[:k] = self._q[:k] * r[::-1] + tail[:k] * r
+                self._q = tail
 
     def clear(self):
         with self._lock:
@@ -266,7 +285,7 @@ class Audio:
         out = self.player.pull(frames)
         bg = self.background.pull(frames)
         if bg is not None:
-            out = np.clip(out + bg, -1.0, 1.0)
+            out = _soft_clip(out + bg)
         outdata[:] = out
         self.aec.feed_far(outdata)
 

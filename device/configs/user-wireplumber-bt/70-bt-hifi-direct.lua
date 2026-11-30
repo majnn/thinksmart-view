@@ -38,7 +38,6 @@ table.insert(bluez_monitor.rules, {
     ["session.suspend-timeout-seconds"] = 0,
     ["priority.session"] = 0,
     ["priority.driver"] = 0,
-    ["resample.quality"] = 10,
-    ["dither.method"] = "wannamaker3",
+    ["resample.quality"] = 6,
   },
 })

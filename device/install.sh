@@ -209,7 +209,7 @@ else
     python3-venv python3-pip python3-aiohttp python3-numpy python3-gi python3-dbus
     python3-smbus2 python3-yaml python3-ruamel.yaml python3-pil python3-qrcode
     v4l-utils qrencode i2c-tools wireplumber libspa-0.2-bluetooth gir1.2-webkit2-4.1
-    weston ffmpeg pulseaudio-utils libfdk-aac2 avahi-daemon uxplay
+    weston ffmpeg pulseaudio-utils libfdk-aac2 swh-plugins avahi-daemon uxplay
     gstreamer1.0-gl gstreamer1.0-plugins-bad gstreamer1.0-plugins-good
     gstreamer1.0-libav gstreamer1.0-alsa exfatprogs ntfs-3g
   )
@@ -447,6 +447,7 @@ for u in idle-blanker.service vcnl4200-proximity-daemon.service; do
   fi
 done
 
+rm -f /home/ubuntu/.config/wireplumber/main.lua.d/99-cd18781y-alsa.lua
 for f in "$SCRIPT_DIR"/configs/user-wireplumber/*; do
   [ -f "$f" ] && install -o ubuntu -g ubuntu -m 0644 "$f" "/home/ubuntu/.config/wireplumber/main.lua.d/$(basename "$f")"
 done

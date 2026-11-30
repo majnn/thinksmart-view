@@ -39,10 +39,22 @@ table.insert(alsa_monitor.rules, {
   },
 })
 
--- Conservative params for msm8953 ALSA backend
+-- Conservative params for msm8953 ALSA backend + noise-shaped dither for S16LE speaker output
 table.insert(alsa_monitor.rules, {
   matches = {
     { { "node.name", "matches", "alsa_output.*" } },
+  },
+  apply_properties = {
+    ["api.alsa.disable-mmap"] = true,
+    ["api.alsa.period-size"] = 1024,
+    ["api.alsa.headroom"] = 8192,
+    ["dither.method"] = "wannamaker3",
+    ["dither.noise"] = 0,
+  },
+})
+
+table.insert(alsa_monitor.rules, {
+  matches = {
     { { "node.name", "matches", "alsa_input.*" } },
   },
   apply_properties = {
