@@ -2082,7 +2082,7 @@ function defaultView() {
     if (saved === 'clash') { switchCfgTab('clash', true); return 'cfg'; }
     if (saved && saved !== 'call' && VIEWS.some(v => v.id === saved)) return saved;
   } catch (e) {}
-  return 'study';
+  return 'cfg';
 }
 function go(id) { if (location.hash !== '#' + id) location.hash = id; else show(id); }
 function show(id) {
@@ -2106,8 +2106,9 @@ function show(id) {
     loadClash(true);
     return;
   }
+  if (!VIEWS.some(x => x.id === id)) id = VIEWS[0].id;
   cur = id;
-  const v = VIEWS.find(x => x.id === id);
+  const v = VIEWS.find(x => x.id === id) || VIEWS[0];
   document.querySelectorAll('[data-view]').forEach(s => { s.hidden = s.dataset.view !== id; });
   document.querySelectorAll('[data-go]').forEach(b => { b.classList.toggle('on', b.dataset.go === id); b.setAttribute('aria-current', b.dataset.go === id ? 'page' : 'false'); });
   $('viewTitle').textContent = v.t;
@@ -2128,7 +2129,7 @@ function show(id) {
 }
 let insecureTold = false;
 function enterView(id) {
-  if (VIEWS.find(v => v.id === id).src) openFrame(id);
+  if (VIEWS.find(v => v.id === id)?.src) openFrame(id);
   if ((id === 'call' || id === 'msg') && !window.isSecureContext && !insecureTold) {
     insecureTold = true;
     toast('用家里局域网地址打开时，浏览器不让网页用手机的麦克风和摄像头：看画面、监听、文字留言都正常；要回话或录语音，请连上 VPS 节点用 https 地址。', '', null, 9000);
@@ -2138,7 +2139,7 @@ function enterView(id) {
   syncTimers();
 }
 function leaveView(id) {
-  if (VIEWS.find(v => v.id === id).src) leaveFrame(id);
+  if (VIEWS.find(v => v.id === id)?.src) leaveFrame(id);
   if (id === 'cfg') {
     clashLeave();
     stopCallLearnPoll();
