@@ -55,14 +55,14 @@
       }
     },
     {
-      "id": "tutor",
+      "id": "router",
       "group": "app",
-      "title": "AI讲题",
-      "icon": "tutor",
-      "color": "#a78bfa",
+      "title": "软路由",
+      "icon": "router",
+      "color": "#38bdf8",
       "action": {
         "type": "navigate",
-        "url": "http://127.0.0.1:8096/"
+        "url": "http://127.0.0.1:8092/router"
       }
     },
     {
