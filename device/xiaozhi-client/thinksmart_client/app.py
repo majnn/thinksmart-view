@@ -1214,7 +1214,7 @@ class Client:
             '对话': 'chat', '聊天': 'chat',
             'home': 'weather', '天气音乐': 'weather', '天气': 'weather',
             '音乐': 'music', 'qq音乐': 'music',
-            '学习': 'study', '系统': 'sys',
+            '系统': 'sys',
         }
         sec = sec_aliases.get(sec, sec)
         if target == 'settings' and (sec in ('sleep', '睡眠', '助眠') or (not sec and ('睡眠' in raw or '助眠' in raw))):
@@ -1225,7 +1225,7 @@ class Client:
                 ('显示', 'display'), ('亮度', 'display'),
                 ('声音', 'sound'), ('音量', 'sound'), ('蓝牙', 'sound'), ('投屏', 'sound'), ('airplay', 'sound'),
                 ('网络', 'net'), ('wifi', 'net'), ('小智', 'voice'), ('小麦', 'voice'), ('语音', 'voice'),
-                ('对话', 'chat'), ('聊天', 'chat'), ('学习', 'study'),
+                ('对话', 'chat'), ('聊天', 'chat'),
                 ('音乐', 'music'), ('天气', 'weather'), ('系统', 'sys'),
             ):
                 if kw in raw:
@@ -1235,7 +1235,7 @@ class Client:
         clean_city = str(city or '').strip()[:24] if target == 'weather' else ''
         labels = {
             'home': '设备主页（主界面）', 'music': 'QQ音乐界面', 'radio': '广播电台界面',
-            'server': '服务器监控界面', 'tutor': 'AI讲题界面', 'weather': '天气详情页',
+            'server': '服务器监控界面', 'weather': '天气详情页',
             'alarms': '闹钟页面', 'messages': '家庭留言板', 'countdown': '倒数日页面',
             'timer': '计时专注页面', 'sleep': '助眠睡眠页面', 'settings': '系统设置页面',
         }

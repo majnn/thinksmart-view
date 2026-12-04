@@ -116,15 +116,7 @@ def collect_module_files(selected_modules=None) -> list[dict]:
     add_file("intercom", DEV_DIR / "intercom/thinksmart-intercom-ui.py", "/usr/local/bin/thinksmart-intercom-ui.py", "root", 0o755)
     add_tree("intercom", DEV_DIR / "intercom/web", "/usr/local/share/thinksmart-intercom", "root")
 
-    # 7. study
-    add_file("study", DEV_DIR / "study/thinksmart-study.py", "/usr/local/bin/thinksmart-study.py", "root", 0o755)
-    add_tree("study", DEV_DIR / "study/web", "/usr/local/share/thinksmart-study", "root")
-
-    # 8. tutor
-    add_file("tutor", DEV_DIR / "tutor/thinksmart-tutor.py", "/usr/local/bin/thinksmart-tutor.py", "root", 0o755)
-    add_tree("tutor", DEV_DIR / "tutor/web", "/usr/local/share/thinksmart-tutor", "root")
-
-    # 9. admin
+    # 7. admin
     add_file("admin", DEV_DIR / "admin/thinksmart-admin.py", "/usr/local/bin/thinksmart-admin.py", "root", 0o755)
     add_tree("admin", DEV_DIR / "admin/web", "/usr/local/share/thinksmart-admin", "root")
 

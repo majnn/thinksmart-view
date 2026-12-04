@@ -383,15 +383,8 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 #tpLabels { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 #tpLabels .tp-opt { font-size: 19px; }
 #tpLabels .tp-opt.on { border-color: var(--sv); background: var(--sv-soft); color: var(--sv-ink); }
-.tp-study { display: flex; align-items: center; gap: 16px; background: var(--inset); border-radius: 18px; padding: 14px 18px; }
-.tp-study > div { flex: 1; min-width: 0; }
-.tp-study b { display: block; font-size: 20px; font-weight: 700; }
-.tp-study small { display: block; font-size: 16px; color: var(--t2); margin-top: 2px; }
-.tp-study-live { display: flex; align-items: center; gap: 14px; background: var(--inset); border-radius: 18px; padding: 12px 16px; margin-top: 10px; }
-.tp-study-live.on { box-shadow: inset 0 0 0 2px var(--ok); }
-.tp-study-live > div { flex: 1; min-width: 0; }
-.tp-study-live b { display: block; font-size: 18px; font-weight: 700; }
-.tp-study-live small { display: block; font-size: 15px; color: var(--t2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tp-study { display: none !important; }
+.tp-study-live { display: none !important; }
 .tp-go { height: 76px; border-radius: 22px; background: var(--fo); color: var(--bg); font-size: 26px; font-weight: 700; flex: none; width: 100%; }
 .tp-go.sw { background: var(--sv); }
 .tp-swhero { text-align: center; }
@@ -1256,7 +1249,6 @@ html[data-theme="light"] .cal-now { border-color: var(--line); }
 /* ===== 2026-11-16: 6+3 Home Dock with AI讲题 after 服务器 (integer-px, 400/700) ===== */
 .dock { gap: 8px; }
 .app { flex: 0 1 143px; min-width: 110px; }
-html[data-theme="light"] .app[data-app="tutor"] .ai { background: #eeddf5 !important; color: #5f358d; }
 html[data-theme="light"] .app[data-app="settings"] .ai { background: #e2e8f4 !important; color: #43506c; }
 
 /* ===== 2026-11-18 Claude：选中态统一成「浅底 + 描边 + 深色字」，留言板只留一个实心主按钮 ===== */
@@ -2199,7 +2191,7 @@ html[data-theme="light"] .cd.today {
           </div>
           <div class="tp-presets" id="tpPresets"><button class="tp-opt" data-m="15">15 分钟</button><button class="tp-opt" data-m="25">25 分钟</button><button class="tp-opt" data-m="45">45 分钟</button><button class="tp-opt" data-m="60">60 分钟</button></div>
           <div class="tp-row"><span>到点后</span><div id="tpBrk"><button class="tp-opt" data-b="0">不休息</button><button class="tp-opt" data-b="5">休息 5 分钟</button><button class="tp-opt" data-b="10">休息 10 分钟</button></div></div>
-          <div class="tp-study"><div><b>同时开启学习陪伴</b><small>摄像头每分钟看一次坐姿和专注度，结束后自动关闭</small></div><button class="switch" id="tpStudy" role="switch" aria-checked="true" aria-label="同时开启学习陪伴"></button></div>
+          <div class="tp-study" style="display:none"><button class="switch" id="tpStudy" role="switch" aria-checked="false" aria-label="同时开启学习陪伴"></button></div>
           <button class="tp-go" id="tpGo">开始专注 25 分钟</button>
         </div>
         <div class="tp-pane" id="tpSwPane" style="display:none">

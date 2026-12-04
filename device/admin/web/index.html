@@ -555,7 +555,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
     <div class="topbar" id="topbar">
       <div class="top">
         <div class="brand-ic"><svg class="i" id="topIcon"><use href="#i-book"/></svg></div>
-        <div class="ttl"><h1 id="viewTitle">学习陪伴</h1><span id="viewSub">坐姿和专注提醒</span></div>
+        <div class="ttl"><h1 id="viewTitle">设置</h1><span id="viewSub">模型、语音和设备</span></div>
         <button class="wan-btn" id="wanBtn" type="button" aria-label="外网访问开关" title="点击管理外网访问开关"><svg class="i s"><use href="#i-globe"/></svg><span id="wanTopTxt">外网:关</span></button>
         <button class="ibtn" id="refreshBtn" type="button" aria-label="刷新" title="刷新"><svg class="i"><use href="#i-refresh"/></svg></button>
         <button class="ibtn" id="themeBtn" type="button" aria-label="深浅色"><svg class="i"><use href="#i-auto"/></svg></button>
@@ -651,8 +651,6 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
           <button type="button" class="cfg-tab on" data-ctab="llm" role="tab"><svg class="i"><use href="#i-spark"/></svg>大模型</button>
           <button type="button" class="cfg-tab" data-ctab="voice" role="tab"><svg class="i"><use href="#i-mic"/></svg>语音</button>
           <button type="button" class="cfg-tab" data-ctab="apis" role="tab"><svg class="i"><use href="#i-cloud"/></svg>天气与搜索</button>
-          <button type="button" class="cfg-tab" data-ctab="study" role="tab"><svg class="i"><use href="#i-eye"/></svg>学习视觉</button>
-          <button type="button" class="cfg-tab" data-ctab="clash" role="tab"><svg class="i"><use href="#i-globe"/></svg>Clash 代理</button>
           <button type="button" class="cfg-tab" data-ctab="extra" role="tab"><svg class="i"><use href="#i-screen"/></svg>设备与系统</button>
         </div>
 
@@ -863,7 +861,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
           </div>
 
           <div class="save-bar">
-            <span class="muted small sv-t">保存后自动热加载到小智网关与 AI 讲题服务，无需重启机器</span><span class="sv-d">有改动还没保存</span>
+            <span class="muted small sv-t">保存后自动热加载到小智网关，无需重启机器</span><span class="sv-d">有改动还没保存</span>
             <button class="btn solid" type="button" id="btnSaveLlm"><svg class="i s"><use href="#i-check"/></svg>保存大模型配置</button>
           </div>
         </div>
@@ -1009,7 +1007,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
                 <input class="inp" type="number" id="ttsTimeoutSec" min="5" max="60" value="15">
               </label>
             </div>
-            <label class="chk" style="margin-top:10px">
+            <label class="chk" style="margin-top:10px" hidden>
               <input type="checkbox" id="ttsSyncStudy">同步把「学习陪伴」提醒也切到这套音色
             </label>
 
@@ -1565,7 +1563,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
               <span class="pill" id="devOnlinePill"><i></i>读取中</span>
             </div>
             <div class="note" id="devMicWarnNote" hidden style="margin-top:10px">机身顶侧物理麦克风拨杆当前处于「关闭静音」位置，语音唤醒与可视对讲收音已硬件断开；拨回开启即可恢复。</div>
-            <div class="note" id="devShutterWarnNote" hidden style="margin-top:10px">机身顶侧物理摄像头隐私遮挡盖当前处于「关闭遮挡」位置，学习陪伴、拍照讲题与可视对讲画面已硬件遮挡；拨开镜头盖即可恢复。</div>
+            <div class="note" id="devShutterWarnNote" hidden style="margin-top:10px">机身顶侧物理摄像头隐私遮挡盖当前处于「关闭遮挡」位置，可视对讲画面已硬件遮挡；拨开镜头盖即可恢复。</div>
             <div class="note" id="devDeskTimerBar" hidden style="margin-top:10px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">
               <span id="devDeskTimerTxt"></span>
               <button class="btn sm" type="button" id="btnStopDeskTimer">关闭桌面计时器</button>
@@ -1935,8 +1933,8 @@ const VIEWS = [   // s = 手机导航上的短名字（与当前前台对齐，�
 ];
 const SUBS = {
   call: '看家里、监听、通话', msg: '闹钟提醒和家庭留言', cd: '生日、考试、纪念日',
-  study: '坐姿和专注提醒', tutor: '拍题后大屏一步步讲', songs: '大屏和小智都能播',
-  cfg: '模型、语音、代理和设备',
+  songs: '大屏和小智都能播',
+  cfg: '模型、语音和设备',
 };
 let cur = '';
 let loggedIn = false;

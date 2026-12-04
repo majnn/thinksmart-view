@@ -2,12 +2,12 @@
 // 一栏打开时才去读（GET /api/settings?part=…），改一项存一项（POST /api/settings），界面先变、没存上再变回来。
 // 亮度、主题、音量、熄屏、Wi-Fi、蓝牙、AirPlay、清除、关机、对话在 app.js 里。
 (() => {
-  const PART = { voice: 'assistant', weather: 'home', music: 'music', study: 'study', sys: 'system' };
-  const D = {};            // last known values per part: assistant, voice, music, home, study, system
+  const PART = { voice: 'assistant', weather: 'home', music: 'music', sys: 'system' };
+  const D = {};            // last known values per part: assistant, voice, music, home, system
   const loadedAt = {};
   const pending = {};      // part -> { values, timer }: changes waiting to be sent
   const inflight = {};
-  const advOpen = { wake: false, listen: false, edgeVoices: false, study: false };
+  const advOpen = { wake: false, listen: false, edgeVoices: false };
   let cur = 'display';
   let saveBadgeTimer = 0;
   const elTarget = e => { const t = e && e.target; return t && t.nodeType === 3 ? t.parentElement : t; };
@@ -41,7 +41,7 @@
       return { ok: false, error: '没有响应，稍后再试' };
     } finally { clearTimeout(t); }
   };
-  const take = j => { for (const k of ['assistant', 'voice', 'music', 'home', 'study', 'system']) if (k in j && (j.ok || j[k] !== null || D[k] === undefined)) D[k] = j[k]; };
+  const take = j => { for (const k of ['assistant', 'voice', 'music', 'home', 'system']) if (k in j && (j.ok || j[k] !== null || D[k] === undefined)) D[k] = j[k]; };
 
   const failedPart = {};
   async function load(part, force) {
@@ -325,26 +325,6 @@
     put('musicBody', h || '<div class="loading">正在读取…</div>');
   }
 
-  /* ---- 学习 ---- */
-  function paintStudy() {
-    const s = D.study;
-    if (s === undefined) return;
-    if (!s) return put('studyBody', down('学习陪伴'));
-    const sec = x => x >= 60 && x % 60 === 0 ? x / 60 + ' 分钟' : x + ' 秒';
-    const bf = val('study', 'burst_frames', s.burst_frames);
-    const cd = val('study', 'cooldown', s.cooldown);
-    put('studyBody', grp('学习陪伴', s.enabled ? '正在陪伴' : '在「专注睡眠」里开关') + box(
-      `<button type="button" class="rw tap" data-c="open-focus"><div class="lb"><b>专注计时与坐姿守护</b><span>在主页「专注睡眠」里开启陪伴或番茄钟</span></div><span class="val">打开专注<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`
-      + row('多久看一次', '摄像头看一眼坐姿和专注', step('study', 'interval', s.interval, 30, 300, 30, sec))
-      + row('自动关闭', '', step('study', 'auto_off_hours', s.auto_off_hours, 0, 12, 1, x => x ? x + ' 小时后' : '不自动'))
-      + adv('study', '高级识别与提醒间隔', `连拍 ${bf} 张 · 冷却 ${sec(cd)}`,
-        row('每次连拍', '几张一起判断，免得误报', step('study', 'burst_frames', s.burst_frames, 1, 4, 1, x => x + ' 张'))
-        + row('连拍间隔', '', step('study', 'burst_gap', s.burst_gap, 1, 8, 1, x => x + ' 秒'))
-        + row('同一件事多久再提醒', '', step('study', 'cooldown', s.cooldown, 60, 1800, 60, sec))
-        + row('两次提醒至少隔', '', step('study', 'min_gap', s.min_gap, 30, 600, 30, sec))))
-      + grp('AI 讲题') + box(`<button type="button" class="rw tap" data-c="tutor"><div class="lb"><b>讲题设置</b><span>年级、讲解声音、高拍仪方向和补光，在讲题页右上角</span></div><span class="val">打开讲题<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>`));
-  }
-
   /* ---- 系统 ---- */
   const gb = n => (n / 1073741824).toFixed(1) + ' GB';
   function paintSys() {
@@ -371,7 +351,6 @@
     if (cur === 'voice') paintVoice();
     else if (cur === 'weather') paintWeather();
     else if (cur === 'music') paintMusic();
-    else if (cur === 'study') paintStudy();
     else if (cur === 'sys') paintSys();
   }
 
@@ -457,7 +436,7 @@
       for (const p of Object.keys(pending)) flush(p);
       clearCitySearch('main');
       clearCitySearch('extra');
-      advOpen.wake = advOpen.listen = advOpen.edgeVoices = advOpen.study = false;
+      advOpen.wake = advOpen.listen = advOpen.edgeVoices = false;
       setSaveBadge('');
     }
   }).observe($('settings'), { attributes: true, attributeFilter: ['class'] });
@@ -499,7 +478,7 @@
     if (j && j.ok) {
       take(j);
       const now = Date.now();
-      for (const p of ['assistant', 'home', 'music', 'study', 'system']) {
+      for (const p of ['assistant', 'home', 'music', 'system']) {
         if (D[p] !== undefined && D[p] !== null) loadedAt[p] = now;
       }
       paint();

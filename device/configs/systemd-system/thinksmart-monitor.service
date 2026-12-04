@@ -1,11 +1,11 @@
 [Unit]
 Description=ThinkSmart Nezha read-only touchscreen monitor
-After=network-online.target mihomo.service
+After=network-online.target
 Wants=network-online.target
 
 [Service]
 User=ubuntu
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 NEZHA_PROXY=http://127.0.0.1:7890
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-monitor.py
 Restart=always
 RestartSec=5

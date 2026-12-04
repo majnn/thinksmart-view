@@ -1,6 +1,6 @@
 [Unit]
 Description=ThinkSmart View Intercom Reverse SSH Tunnel
-After=network-online.target mihomo.service thinksmart-intercom.service
+After=network-online.target thinksmart-intercom.service
 Wants=network-online.target
 
 [Service]

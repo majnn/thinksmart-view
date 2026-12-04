@@ -161,7 +161,7 @@ def register(app, client, origin_ok):
         facts = await asyncio.get_running_loop().run_in_executor(None, device_facts)
         return {'system': {**facts, **client.health(), 'mic': client.keys.mic_on, 'state': client.state}}
 
-    readers = {'assistant': read_assistant, 'music': read_music, 'home': read_home, 'study': read_study, 'system': read_system}
+    readers = {'assistant': read_assistant, 'music': read_music, 'home': read_home, 'system': read_system}
 
     async def get(request):
         part = request.query.get('part') or ''
@@ -259,7 +259,7 @@ def register(app, client, origin_ok):
             return '正在重启设备'
         raise Failed('不支持的操作', 400)
 
-    writers = {'assistant': set_assistant, 'music': set_music, 'home': set_home, 'study': set_study, 'system': set_system}
+    writers = {'assistant': set_assistant, 'music': set_music, 'home': set_home, 'system': set_system}
 
     async def post(request):
         if not origin_ok(request):

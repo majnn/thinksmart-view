@@ -18,7 +18,6 @@
     <button type="button" data-go="wake"><i class="xz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></i>小智</button>
     <button type="button" data-go="8091"><i class="mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></i>音乐</button>
     <button type="button" data-go="8092"><i class="sv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01M12 7.5h4M12 16.5h4"/></svg></i>服务器</button>
-    <button type="button" data-go="8096"><i class="vi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 16l-2 4M16 16l2 4M7.5 12.5l3.5-4.5 3 2.5 3-3.5"/></svg></i>AI讲题</button>
     <button type="button" data-go="settings"><i class="gr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></i>设置</button>
   </div>
 </div>
@@ -48,7 +47,6 @@
       <div class="set-sep" aria-hidden="true"></div>
       <button data-sec="weather"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 18.5H8.5a5 5 0 1 1 1.2-9.9 6 6 0 0 1 11 3.2A3.5 3.5 0 0 1 17 18.5z"/></svg></i>天气</button>
       <button data-sec="music"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></i>音乐</button>
-      <button data-sec="study"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h6a3 3 0 0 1 2 1 3 3 0 0 1 2-1h6v13h-6a3 3 0 0 0-2 1 3 3 0 0 0-2-1H4z"/><path d="M12 6v13"/></svg></i>学习</button>
       <div class="set-sep" aria-hidden="true"></div>
       <button data-sec="sys"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/></svg></i>系统</button>
     </nav>
@@ -142,7 +140,7 @@
             <div class="net-wifi-list" id="netWifiList"><div class="w-empty">正在搜索附近的 Wi-Fi…</div></div>
           </div>
         </div>
-        <div class="grp">统一管理后台<small>大模型、语音、可视对讲、拍题、传歌、Clash 与备份导出</small></div>
+        <div class="grp">统一管理后台<small>大模型、语音、可视对讲、传歌与备份导出</small></div>
         <div class="box pad" id="adminQrCard"><div class="qr"><div class="code" id="adminQr"></div><p>同一网络的手机扫码，或在浏览器打开<b id="ipNum"></b><span id="ipSub"></span></p></div></div>
       </section>
 
@@ -224,8 +222,6 @@
       </section>
 
       <section class="sec" data-sec="music"><div id="musicBody"><div class="loading">正在读取…</div></div></section>
-
-      <section class="sec" data-sec="study"><div id="studyBody"><div class="loading">正在读取…</div></div></section>
 
       <section class="sec" data-sec="sys">
         <div class="grp">这台设备</div>

@@ -51,23 +51,23 @@ TOOLS = [
             '切换设备屏幕显示的页面，或从任意子页面/设置/弹窗回到设备主页（主界面）。'
             '设备的「主页 / 主界面 / 我们主页 / 桌面 / 首页」是默认主屏幕（显示大时钟、实时天气、日历农历、音乐卡片与快捷磁贴）。'
             '【铁律：凡是用户说「回主页」「回主界面」「回我们主页」「回到主页」「回桌面」「打开主页」「退出当前页面」「关闭当前页面」「返回主屏」，'
-            '或从音乐/电台/服务器/AI讲题/设置/天气详情/倒数日/闹钟/留言板/计时/睡眠等任意界面要求返回或退出时，必须调用本工具并传 page="home"，'
+            '或从音乐/电台/服务器/设置/天气详情/倒数日/闹钟/留言板/计时/睡眠等任意界面要求返回或退出时，必须调用本工具并传 page="home"，'
             '严禁不调用工具只在口头说已经回到主页了！】'
-            '同时支持语音直达各页面：主页(home)、QQ音乐(music)、广播电台(radio)、服务器监控(server)、AI讲题(tutor)、'
+            '同时支持语音直达各页面：主页(home)、QQ音乐(music)、广播电台(radio)、服务器监控(server)、'
             '天气详情(weather)、闹钟页(alarms)、家庭留言板(messages)、倒数日(countdown)、计时专注(timer)、助眠睡眠(sleep)、'
-            '系统设置(settings，可配 section 打开对应分类：display显示/sound声音与蓝牙投屏/net网络WiFi/voice小智/chat对话记录/weather天气城市/music音乐/study学习/sys系统)。'
+            '系统设置(settings，可配 section 打开对应分类：display显示/sound声音与蓝牙投屏/net网络WiFi/voice小智/chat对话记录/weather天气城市/music音乐/sys系统)。'
         ),
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'page': {
                     'type': 'string',
-                    'enum': ['home', 'music', 'radio', 'server', 'tutor', 'weather', 'alarms', 'messages', 'countdown', 'timer', 'sleep', 'settings'],
+                    'enum': ['home', 'music', 'radio', 'server', 'weather', 'alarms', 'messages', 'countdown', 'timer', 'sleep', 'settings'],
                     'description': '目标页面：回主页/主界面/我们主页/桌面填 home',
                 },
                 'section': {
                     'type': 'string',
-                    'enum': ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'study', 'sys'],
+                    'enum': ['display', 'sound', 'net', 'voice', 'chat', 'weather', 'music', 'sys'],
                     'description': '可选：当 page="settings" 时直达的设置分类（如查看聊天对话填 chat，Wi-Fi网络填 net，天气城市填 weather，音乐填 music）',
                 },
                 'city': {

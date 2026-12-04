@@ -44,8 +44,6 @@ REQUIRED_DIRS=(
   "qqmusic/web"
   "monitor/web"
   "intercom/web"
-  "study/web"
-  "tutor/web"
   "admin/web"
   "kiosk/web"
   "system/bin"
@@ -125,8 +123,6 @@ install -d -m 0755 \
   /usr/local/share/thinksmart-qqmusic \
   /usr/local/share/thinksmart-monitor \
   /usr/local/share/thinksmart-intercom \
-  /usr/local/share/thinksmart-study \
-  /usr/local/share/thinksmart-tutor \
   /usr/local/share/thinksmart-admin \
   /usr/local/share/thinksmart-kiosk \
   /opt/thinksmart-addons/vendor/lunar_python
@@ -145,31 +141,6 @@ if [ -d "$RUNTIME_DIR" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${MISSING_APT[@]}" || \
       echo "[WARN] apt 依赖安装未完成，请检查网络连接后补装: ${MISSING_APT[*]}" >&2
-  fi
-
-  if [ -d "$RUNTIME_DIR/mihomo" ]; then
-    if [ ! -x /usr/bin/mihomo ]; then
-      for deb in "$RUNTIME_DIR"/mihomo/mihomo-linux-arm64-*.deb; do
-        [ -f "$deb" ] && dpkg -i "$deb" && break
-      done
-      if [ ! -x /usr/bin/mihomo ] && [ -f "$RUNTIME_DIR/mihomo/mihomo" ]; then
-        install -m 0755 "$RUNTIME_DIR/mihomo/mihomo" /usr/bin/mihomo
-      fi
-    fi
-    install -d -m 0700 /etc/mihomo
-    install -d -m 0755 /etc/mihomo/ui
-    if [ -f "$RUNTIME_DIR/mihomo/compressed-dist.tgz" ]; then
-      tar --no-same-owner -xzf "$RUNTIME_DIR/mihomo/compressed-dist.tgz" -C /etc/mihomo/ui
-      chown -R root:root /etc/mihomo/ui
-      chmod -R a+rX /etc/mihomo/ui
-    fi
-    [ -f "$RUNTIME_DIR/mihomo/country.mmdb" ] && install -m 0644 "$RUNTIME_DIR/mihomo/country.mmdb" /etc/mihomo/country.mmdb
-    [ -f "$RUNTIME_DIR/mihomo/geosite.dat" ] && install -m 0644 "$RUNTIME_DIR/mihomo/geosite.dat" /etc/mihomo/geosite.dat
-    [ -f /etc/mihomo/country.mmdb ] && ln -sfn /etc/mihomo/country.mmdb /etc/mihomo/Country.mmdb
-    [ -f /etc/mihomo/geosite.dat ] && ln -sfn /etc/mihomo/geosite.dat /etc/mihomo/GeoSite.dat
-    if [ ! -f /etc/mihomo/config.yaml ] && [ -f "$RUNTIME_DIR/mihomo/config.example.yaml" ]; then
-      install -m 0600 "$RUNTIME_DIR/mihomo/config.example.yaml" /etc/mihomo/config.yaml
-    fi
   fi
 
   if [ -f "$RUNTIME_DIR/thinksmart-addons-venv.tar.gz" ] && [ ! -x /opt/thinksmart-addons/venv/bin/python ]; then
@@ -274,14 +245,6 @@ if [ "$(uname -m)" = "aarch64" ] && [ -f "$PREBUILT_DIR/SHA256SUMS" ]; then
   fi
 fi
 
-# 确保 mihomo 凭证文件始终存在，防止 thinksmart-admin.service 因 LoadCredential 报 243/CREDENTIALS
-install -d -m 0700 /etc/mihomo
-install -d -m 0755 /etc/mihomo/ui
-if [ ! -f /etc/mihomo/config.yaml ]; then
-  printf 'mixed-port: 7890\nmode: rule\n' > /etc/mihomo/config.yaml
-  chmod 0600 /etc/mihomo/config.yaml
-fi
-
 # 1. 小智客户端与原生桥接（并兼容从基础镜像迁移 kws-zh 模型与 .venv）
 cp -a "$SCRIPT_DIR"/xiaozhi-client/. /opt/thinksmart/client/1.0.0-self/
 ln -sfn 1.0.0-self /opt/thinksmart/client/current
@@ -354,7 +317,7 @@ if [ ! -x /home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/.venv/bin/python ]
 fi
 
 # 3. 自主核心服务与前端资源
-for svc in home qqmusic monitor study tutor admin; do
+for svc in home qqmusic monitor admin; do
   install -m 0755 "$SCRIPT_DIR/$svc/thinksmart-$svc.py" "/usr/local/bin/thinksmart-$svc.py"
   cp -a "$SCRIPT_DIR/$svc/web/." "/usr/local/share/thinksmart-$svc/"
 done
@@ -388,7 +351,7 @@ find /opt/thinksmart/client/1.0.0-self /opt/thinksmart-addons/vendor/lunar_pytho
 chown -R root:root \
   /opt/thinksmart/client/1.0.0-self \
   /opt/thinksmart-addons/vendor \
-  /usr/local/share/thinksmart-{home,qqmusic,monitor,study,tutor,admin,intercom,kiosk}
+  /usr/local/share/thinksmart-{home,qqmusic,monitor,admin,intercom,kiosk}
 compgen -G "/opt/thinksmart-addons/test_*.py" >/dev/null && chown root:root /opt/thinksmart-addons/test_*.py || true
 
 # 4. 系统配置、音频规则、udev 与 systemd 单元
@@ -407,7 +370,6 @@ while IFS= read -r -d '' f; do
   [[ "$rel" == *.example* ]] && continue
   install -D -m 0644 "$f" "/etc/systemd/system/$rel"
 done < <(find "$SCRIPT_DIR/configs/systemd-system" -type f -print0)
-chmod 0700 /etc/systemd/system/mihomo.service.d 2>/dev/null || true
 
 install -d -o ubuntu -g ubuntu -m 0755 \
   /home/ubuntu/.config \
@@ -466,8 +428,6 @@ install -d -o ubuntu -g ubuntu -m 0700 \
   /var/lib/thinksmart-admin \
   /var/lib/thinksmart-home \
   /var/lib/thinksmart-monitor \
-  /var/lib/thinksmart-study \
-  /var/lib/thinksmart-tutor \
   /home/ubuntu/.config/thinksmart-qqmusic \
   /home/ubuntu/.local/share/thinksmart-client \
   /home/ubuntu/.local/share/thinksmart-client/alarms
@@ -513,11 +473,11 @@ systemctl daemon-reload
 systemctl enable \
   display-guard.service screen-wake.service thinksmart-gpu-watchdog.service \
   thinksmart-home.service thinksmart-qqmusic.service thinksmart-monitor.service \
-  thinksmart-intercom.service thinksmart-study.service thinksmart-kiosk.service \
+  thinksmart-intercom.service thinksmart-kiosk.service \
   thinksmart-usb-host.service thinksmart-usb-watchdog.service \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
-  thinksmart-client.service thinksmart-admin.socket thinksmart-tutor.socket \
-  thinksmart-admin.service thinksmart-tutor.service 2>/dev/null || true
+  thinksmart-client.service thinksmart-admin.socket \
+  thinksmart-admin.service 2>/dev/null || true
 
 echo "[DONE] ThinkSmart View 安装完成。如首次部署底层音频/摄像头配置，请重启一次设备 (sudo reboot)。"
 /usr/local/bin/diagnose-wake.sh || true

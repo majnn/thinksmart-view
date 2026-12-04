@@ -77,17 +77,6 @@
       }
     },
     {
-      "id": "study",
-      "hidden": true,
-      "group": "quick",
-      "title": "学习陪伴",
-      "icon": "book",
-      "sub": "已关闭",
-      "action": {
-        "type": "study-toggle"
-      }
-    },
-    {
       "id": "brightness",
       "hidden": true,
       "group": "quick",

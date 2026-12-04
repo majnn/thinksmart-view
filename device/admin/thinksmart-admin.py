@@ -8246,7 +8246,6 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/settings/memory', admin.save_settings_memory)
     r.add_post('/admin/api/settings/voice', admin.save_settings_voice)
     r.add_post('/admin/api/settings/apis', admin.save_settings_apis)
-    r.add_post('/admin/api/settings/study', admin.save_settings_study)
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)
     r.add_post('/admin/api/settings/device', admin.save_settings_device)
     r.add_post('/admin/api/settings/test', admin.test_settings)
@@ -8255,13 +8254,6 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/backup/import', admin.backup_import_ep)
     r.add_get('/admin/api/chat/history', admin.get_chat_history)
     r.add_post('/admin/api/chat/clear', admin.clear_chat_history)
-    r.add_get('/admin/api/clash', admin.clash)
-    r.add_route('*', '/admin/api/clash/{tail:.*}', admin.clash)
-    async def _clash_ui_slash(_request):
-        raise web.HTTPPermanentRedirect('/admin/clash-ui/')
-
-    r.add_get('/admin/clash-ui', _clash_ui_slash)
-    r.add_get('/admin/clash-ui/{path:.*}', admin.clash_ui)
 
     async def _startup(app_):
         admin.sess = aiohttp.ClientSession(trust_env=False)

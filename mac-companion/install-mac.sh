@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Apple Silicon Mac 本地算力配套端环境初始化脚本
-# 自动创建虚拟环境、安装依赖、初始化网关 Token / 学习陪伴密钥，并生成 LaunchAgent 配置（不自动覆盖已有密钥）
+# 自动创建虚拟环境、安装依赖、初始化网关 Token，并生成 LaunchAgent 配置（不自动覆盖已有密钥）
 set -euo pipefail
 
 if [ "$(uname -s)" != "Darwin" ]; then
@@ -11,7 +11,6 @@ fi
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
 VOICE_DIR="$SCRIPT_DIR/voice-server"
-VISION_DIR="$SCRIPT_DIR/study-vision"
 
 PY_BIN=""
 for cand in python3.12 /opt/homebrew/bin/python3.12 /opt/homebrew/bin/python3 python3; do
@@ -35,8 +34,8 @@ fi
 "$VOICE_DIR/.venv/bin/pip" install -r "$VOICE_DIR/requirements.txt"
 
 echo "==> [2/4] 初始化本地配置文件与密钥（已存在则跳过）..."
-mkdir -p "$HOME/.config/thinksmart-voice" "$HOME/.config/study-vision"
-chmod 700 "$HOME/.config/thinksmart-voice" "$HOME/.config/study-vision"
+mkdir -p "$HOME/.config/thinksmart-voice"
+chmod 700 "$HOME/.config/thinksmart-voice"
 
 if [ ! -f "$HOME/.config/thinksmart-voice/public_gateway.json" ]; then
   GW_TOKEN="$(openssl rand -hex 16)"
@@ -50,13 +49,6 @@ EOF
   echo "    已生成网关配置: ~/.config/thinksmart-voice/public_gateway.json"
 fi
 
-if [ ! -f "$HOME/.config/study-vision/secret" ]; then
-  umask 077
-  openssl rand -hex 32 > "$HOME/.config/study-vision/secret"
-  chmod 600 "$HOME/.config/study-vision/secret"
-  echo "    已生成学习陪伴共享密钥: ~/.config/study-vision/secret（请同步复制到设备 /var/lib/thinksmart-study/secret）"
-fi
-
 [ -f "$VOICE_DIR/asr_context.txt" ] || cp "$VOICE_DIR/asr_context.example.txt" "$VOICE_DIR/asr_context.txt"
 if [ ! -f "$HOME/.config/thinksmart-voice/homophones.json" ]; then
   cp "$VOICE_DIR/homophones.example.json" "$HOME/.config/thinksmart-voice/homophones.json"
@@ -65,15 +57,13 @@ fi
 if [ ! -f "$VOICE_DIR/voices/voices.json" ] && [ -f "$VOICE_DIR/voices/voices.example.json" ]; then
   cp "$VOICE_DIR/voices/voices.example.json" "$VOICE_DIR/voices/voices.json"
 fi
-mkdir -p "$VOICE_DIR/models/hy-mt2" "$VISION_DIR/models" "$HOME/Library/Logs/xiaozhi-voice" "$HOME/Library/Logs/study-vision" "$HOME/Library/LaunchAgents"
+mkdir -p "$VOICE_DIR/models/hy-mt2" "$HOME/Library/Logs/xiaozhi-voice" "$HOME/Library/LaunchAgents"
 
 echo "==> [3/4] 渲染 LaunchAgent 模板到 ~/Library/LaunchAgents/（仅当目标不存在或传入 --force-plist 时写入）..."
 FORCE_PLIST=0
 [ "${1:-}" = "--force-plist" ] && FORCE_PLIST=1
 
-for tpl in \
-  "$VOICE_DIR/launchd/"*.plist.example \
-  "$VISION_DIR/launchd/"*.plist.example; do
+for tpl in "$VOICE_DIR/launchd/"*.plist.example; do
   base="$(basename "$tpl" .example)"
   dst="$HOME/Library/LaunchAgents/$base"
   if [ ! -f "$dst" ] || [ "$FORCE_PLIST" -eq 1 ]; then
@@ -104,7 +94,4 @@ echo "     - Qwen3-ASR-1.7B-8bit/"
 echo "     - Qwen3-TTS-12Hz-1.7B-Base-8bit/"
 echo "     （可选本地同传翻译：$VOICE_DIR/models/hy-mt2/Hy-MT2-1.8B-Q8_0.gguf）"
 echo "     并在 $VOICE_DIR/voices/ 放置 voices.json 及对应参考音色 WAV（示例见 voices.example.json）"
-echo "  2. 如需启用学习陪伴本地视觉推理（可选）：brew install llama.cpp，并将以下模型放入 $VISION_DIR/models/："
-echo "     - Qwen3.5-9B-Q8_0.gguf（16GB 机型可用 Qwen3.5-9B-Q4_K_M.gguf）"
-echo "     - mmproj-F16.gguf"
-echo "  3. 使用管理脚本启停服务: bash $VOICE_DIR/manage.sh start all && bash $VOICE_DIR/manage.sh status"
+echo "  2. 使用管理脚本启停服务: bash $VOICE_DIR/manage.sh start all && bash $VOICE_DIR/manage.sh status"

@@ -1487,8 +1487,6 @@ const handlers = {
       window.__tsOpenSub('http://127.0.0.1:8091/', 'openRadio');
     } else if (p === 'server' && typeof window.__tsOpenSub === 'function') {
       window.__tsOpenSub('http://127.0.0.1:8092/', 'overview');
-    } else if (p === 'tutor' && typeof window.__tsOpenSub === 'function') {
-      window.__tsOpenSub('http://127.0.0.1:8096/');
     } else if (p === 'settings') {
       if (typeof window.__tsCloseSub === 'function') window.__tsCloseSub(false);
       if (typeof window.__tsOpenUnifiedSettings === 'function') window.__tsOpenUnifiedSettings(n.section || true);

@@ -383,14 +383,13 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.study.focus',
-        'description': '番茄专注计时：屏幕显示倒计时，到点用语音提醒休息，专注期间默认自动开启学习陪伴。当用户说「开始专注25分钟」「我要学习半小时」「开个番茄钟」「结束专注」「不专注了」时调用。',
+        'description': '番茄专注计时：屏幕显示倒计时，到点用语音提醒休息。当用户说「开始专注25分钟」「开个番茄钟」「结束专注」「不专注了」时调用。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {'type': 'string', 'enum': ['start', 'stop']},
                 'minutes': {'type': 'integer', 'description': '专注多少分钟，默认 25，范围 1-180'},
                 'break_minutes': {'type': 'integer', 'description': '休息多少分钟，默认 5，范围 0-60'},
-                'with_study': {'type': 'boolean', 'description': '是否同步开启学习陪伴，默认 true'},
                 'ambient': {'type': 'string', 'enum': _AMBIENT_ALL_IDS, 'description': '可选专注背景自然音或混音配方'},
             },
             'required': ['action'],
@@ -461,7 +460,7 @@ MUSIC_TOOLS = [
     # 2026-11-12 (Antigravity): server health, US-optimized traffic quota, 3-carrier latency, cross-server compare, local tunnels, offline events, and voice screen open
     {
         'name': 'self.server.status',
-        'description': '查询或打开哪吒服务器监控状态、跨机器横向对比（哪台服务器延迟最低/最快、哪台负载最高/磁盘最满）、美国优化线路剩余月流量与重置时间、美国优化或任意单机三网（联通/电信/移动）实时延迟与丢包、单台服务器负载与回程波形（如绿云/越南/法国/香港/德国/美国小鸡/日本小鸡）、本机反向隧道与Clash代理健康态、近期掉线与恢复记录、到期时间或年度续费账单总花销。当用户问「服务器都正常吗」「哪台服务器延迟最低」「哪台负载最高」「香港小鸡电信延迟多少」「隧道正常吗」「最近掉过线吗」「美国优化还剩多少流量」「现在三网延迟多少」「日本绿云怎么样」「服务器一年多少钱」「打开香港电信波形」「打开服务器账单」时调用；若用户要求在屏幕上打开或查看面板/波形/账单，将 open_ui 设为 true，并把用户提到的机器与运营商原词填入 query。',
+        'description': '查询或打开哪吒服务器监控状态、跨机器横向对比（哪台服务器延迟最低/最快、哪台负载最高/磁盘最满）、美国优化线路剩余月流量与重置时间、美国优化或任意单机三网（联通/电信/移动）实时延迟与丢包、单台服务器负载与回程波形（如绿云/越南/法国/香港/德国/美国小鸡/日本小鸡）、本机反向隧道健康态、近期掉线与恢复记录、到期时间或年度续费账单总花销。当用户问「服务器都正常吗」「哪台服务器延迟最低」「哪台负载最高」「香港小鸡电信延迟多少」「隧道正常吗」「最近掉过线吗」「美国优化还剩多少流量」「现在三网延迟多少」「日本绿云怎么样」「服务器一年多少钱」「打开香港电信波形」「打开服务器账单」时调用；若用户要求在屏幕上打开或查看面板/波形/账单，将 open_ui 设为 true，并把用户提到的机器与运营商原词填入 query。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -532,46 +531,9 @@ MUSIC_TOOLS = [
             'required': ['action'],
         },
     },
-    {
-        'name': 'self.tutor.explain',
-        'description': (
-            '使用屏幕上的「AI动态黑板讲题」系统给孩子进行苏格拉底启发式画图讲题、拍草稿找错因、手写习作升格精批或错题换数复测（全九科支持语、数、英、物、化、生、地、史、道法及中英文启发式作文审题与习作批改、找规律降维与错题复测）。'
-            '【铁律：凡是孩子或用户口头询问某道数学/物理/化学/生物/地理/历史/道法/语文阅读古诗/英语语法题怎么算、怎么做、怎么赏析，'
-            '或说「打开AI讲题」「打开手机拍题」「打开自助听写」「帮我报听写…」「批改我的听写本」「讲一下刚才手机传过来的题」「看看我的草稿哪一步错了」「看看我写的作文怎么改」「考我一道错题本里的题」时，必须调用本工具（文字题填 action=explain 与完整 question；错题复测填 action=mistake_retest；自助听写或听写批改填 action=dictation 并把口头词语或批改要求填入 question），严禁在语音中直接说出算式或最终答案！】'
-        ),
-        'inputSchema': {
-            'type': 'object',
-            'properties': {
-                'action': {
-                    'type': 'string',
-                    'enum': ['open', 'open_phone', 'phone_snap', 'explain', 'camera_snap', 'mistake_retest', 'dictation'],
-                    'description': 'open(打开AI讲题主页)/open_phone(打开手机扫码拍题与整页框选页)/phone_snap(直接讲解或批改刚才手机上传的题目/草稿)/explain(在动态黑板上画图讲解数学/物理/英语文字题)/camera_snap(用USB高拍仪抓拍桌面题目或草稿开讲)/mistake_retest(从错题本挑题脱敏换数复测)/dictation(打开中英文自助听写、按口头词语准备听写或用高拍仪批改听写本)',
-                },
-                'question': {
-                    'type': 'string',
-                    'description': '要讲解的题目内容（action=explain时填写）',
-                },
-                'mode': {
-                    'type': 'string',
-                    'enum': ['fast', 'deep', 'backup'],
-                    'description': 'fast(默认主力GPT-6.1-Terra) / deep(深度讲解GPT-6.1-Sol) / backup(备用DeepSeek路线)',
-                },
-                'pedagogy': {
-                    'type': 'string',
-                    'enum': ['auto', 'elem', 'junior'],
-                    'description': 'auto(智能适龄) / elem(小学画图份数法，给妹妹朵朵等小学生用，禁用x方程) / junior(初中方程与几何定理法，给姐姐萌萌等初中生用)',
-                },
-                'page': {
-                    'type': 'integer',
-                    'description': '可选作业夹页码（1-4），如用户说打开第2页作业或讲第2页的题时填 2',
-                },
-            },
-            'required': ['action'],
-        },
-    },
 ]
 _MY_TOOLS = ('self.music.play', 'self.music.control', 'self.music.sleep_timer', 'self.study.focus', 'self.music.ambient', 'self.home.timer',
-             'self.home.message', 'self.home.reminder', 'self.home.countdown', 'self.server.status', 'self.tutor.explain')
+             'self.home.message', 'self.home.reminder', 'self.home.countdown', 'self.server.status')
 
 
 def _sleep_body(args_: dict) -> dict:

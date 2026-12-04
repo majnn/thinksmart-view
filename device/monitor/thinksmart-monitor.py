@@ -633,33 +633,6 @@ def probe_local_links(
         else:
             links.append({'id': lid, 'name': label, 'status': 'warn', 'detail': '重连中'})
 
-    clash_procs = _read_small_text(cg_base / 'mihomo.service' / 'cgroup.procs', 2048)
-    if clash_procs is not None:
-        any_found = True
-        pids = [int(x.strip()) for x in clash_procs.splitlines() if x.strip().isdigit()]
-        if not pids:
-            links.append({'id': 'clash', 'name': 'Clash代理', 'status': 'bad', 'detail': '未运行'})
-        else:
-            listening = None
-            net_order = ('tcp6', 'tcp') if pr_base == Path('/proc') else ('tcp', 'tcp6')
-            for net_name in net_order:
-                raw_tcp = _read_small_text(pr_base / 'net' / net_name, 65536)
-                if raw_tcp is not None:
-                    if listening is None:
-                        listening = False
-                    for ln in raw_tcp.splitlines()[1:]:
-                        parts = ln.split()
-                        if len(parts) >= 4 and parts[1].upper().endswith(':1ED2') and parts[3].upper() == '0A':
-                            listening = True
-                            break
-                if listening:
-                    break
-            if listening is False:
-                links.append({'id': 'clash', 'name': 'Clash代理', 'status': 'bad', 'detail': '端口异常'})
-            elif prefer_direct:
-                links.append({'id': 'clash', 'name': 'Clash代理', 'status': 'warn', 'detail': '直连兜底'})
-            else:
-                links.append({'id': 'clash', 'name': 'Clash代理', 'status': 'ok', 'detail': '正常 :7890'})
     return links if any_found else []
 
 
@@ -1728,7 +1701,7 @@ class Monitor:
         if 'nezha_proxy' in ov and isinstance(ov.get('nezha_proxy'), str):
             prx = ov['nezha_proxy'].strip() or None
         else:
-            prx = os.environ.get('NEZHA_PROXY', 'http://127.0.0.1:7890') or None
+            prx = os.environ.get('NEZHA_PROXY', '').strip() or None
         if not prx:
             return (None,)
         if time.monotonic() < self._prefer_direct_until:

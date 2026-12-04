@@ -1,9 +1,0 @@
-[Unit]
-Description=ThinkSmart AI Dynamic Blackboard Tutor Socket (loopback :8096)
-
-[Socket]
-ListenStream=127.0.0.1:8096
-NoDelay=true
-
-[Install]
-WantedBy=sockets.target

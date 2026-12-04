@@ -24,7 +24,7 @@
     try {
       const p = new URL(u);
       const pathOk = p.pathname === '/' || (p.port === '8092' && p.pathname === '/router');
-      return p.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(p.hostname) && ['8091', '8092', '8096'].includes(p.port)
+      return p.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(p.hostname) && ['8091', '8092'].includes(p.port)
         && pathOk && !p.username && !p.password && !p.search && !p.hash;
     } catch (e) { return false; }
   }
@@ -977,21 +977,7 @@
   let srvBadgeTimer = 0, srvBadgeBusy = false, srvBadgeForcePending = false;
   let lastSrvBadgeSig = '', lastSrvOpenSeq = null, srvVoicePollT1 = 0, srvVoicePollT2 = 0;
   let lastTutorOpenSeq = null, lastTutorWake = null, tutorBadgeTimer = 0, tutorBadgeBusy = false, tutorBadgeForcePending = false, tutorBadgeHotplugPending = false;
-  function handleTutorWake(tw) {
-    if (typeof tw !== 'string' || !tw) return;
-    if (lastTutorWake === null) { lastTutorWake = tw; return; }
-    if (tw === lastTutorWake) return;
-    const s1 = lastTutorWake.indexOf(':');
-    const oldSig = s1 >= 0 ? lastTutorWake.slice(0, s1) : '';
-    const oldUsb = s1 >= 0 ? lastTutorWake.slice(s1 + 1) : '';
-    const s2 = tw.indexOf(':');
-    const newSig = s2 >= 0 ? tw.slice(0, s2) : '';
-    const newUsb = s2 >= 0 ? tw.slice(s2 + 1) : '';
-    lastTutorWake = tw;
-    const sigChanged = newSig !== oldSig && newSig !== '0';
-    const isHotplug = !oldUsb && !!newUsb;
-    if (sigChanged || isHotplug) pollTutorBadge(true, isHotplug);
-  }
+  function handleTutorWake(tw) { return; }
   function scheduleIdlePrewarm() {
     if (prewarmScheduled) return;
     prewarmScheduled = true;
@@ -1000,7 +986,6 @@
     // and Brightness (:8092/display). Every dock item opens in <1ms on first tap!
     setTimeout(() => prewarmSub('http://127.0.0.1:8091/', 'QQ音乐', 'ts-prewarm'), 1100);
     setTimeout(() => prewarmSub('http://127.0.0.1:8092/', '服务器监控', 'ts-monitor-prewarm'), 1700);
-    setTimeout(() => prewarmSub('http://127.0.0.1:8096/', 'AI讲题', 'ts-tutor-prewarm'), 2300);
     clearTimeout(srvBadgeTimer);
     srvBadgeTimer = setTimeout(pollServerBadge, 3200);
   }
@@ -1978,7 +1963,7 @@
     vcHideT = setTimeout(() => { vcHideT = 0; vcShow(false); }, ms);
   }
   function vcTouch() { if (vcHideT) vcLeaveIn(12000); }   // 手指在卡片上：重新计时
-  const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.tutor.explain': '正在打开黑板', 'self.screen.navigate': '正在切换页面' };
+  const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.screen.navigate': '正在切换页面' };
   vcTool = () => (vcTurnTool && !vcTurnTool.error ? (TOOL_DOING[vcTurnTool.name] || (vcTurnTool.name.startsWith('get_news') ? '正在看新闻' : vcTurnTool.name.startsWith('self.music.') ? '正在准备音乐' : '')) : '');
   // 正开着设置里的「对话」：对话就在眼前，只留胶囊
   const chatOpen = () => !!document.querySelector('#settings.on #settingsPanel > .sec.on[data-sec="chat"]');
