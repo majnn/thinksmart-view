@@ -1,5 +1,6 @@
 import asyncio
 import json
+import threading
 import urllib.error
 import urllib.request
 from config.logger import setup_logging
@@ -69,7 +70,7 @@ EXTEND_WORDS = {'extend', '延长', '再放', '再放一会', '多放一会', '�
 MUSIC_CACHE = {"music_files": [], "music_file_names": [], "scan_time": 0.0}
 _NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 _ORIG_NO_PROXY_OPEN = _NO_PROXY_OPENER.open
-_LOCAL_HTTP_SESS = None
+_LOCAL_HTTP_TLS = threading.local()
 
 
 def initialize_music_handler(conn=None):
@@ -77,17 +78,17 @@ def initialize_music_handler(conn=None):
 
 
 def _api_post(path: str, payload: dict) -> dict:
-    global _LOCAL_HTTP_SESS
     if _NO_PROXY_OPENER.open is _ORIG_NO_PROXY_OPEN:
         try:
             import requests as _req_mod
-            if _LOCAL_HTTP_SESS is None:
-                s = _req_mod.Session()
-                s.trust_env = False
-                _LOCAL_HTTP_SESS = s
+            sess = getattr(_LOCAL_HTTP_TLS, "sess", None)
+            if sess is None:
+                sess = _req_mod.Session()
+                sess.trust_env = False
+                _LOCAL_HTTP_TLS.sess = sess
             t_sec = 4.0 if path in ("/api/music/control", "/api/music/volume", "/api/music/sleep") else 25.0
-            resp = _LOCAL_HTTP_SESS.post(f"http://127.0.0.1:8091{path}", json=payload, timeout=t_sec)
-            data = resp.json()
+            with sess.post(f"http://127.0.0.1:8091{path}", json=payload, timeout=t_sec) as resp:
+                data = resp.json()
             return data if isinstance(data, dict) else {}
         except ImportError:
             pass
@@ -117,7 +118,7 @@ def _api_post(path: str, payload: dict) -> dict:
 
 def _sleep_timer_args(sleep_minutes=None, sleep_until=None, all_night=None) -> dict:
     out = {}
-    if all_night is True:
+    if all_night is True or (isinstance(all_night, str) and all_night.strip().lower() in ("true", "1", "yes")):
         out["night"] = True
         return out
     if isinstance(sleep_until, str) and sleep_until.strip():
@@ -128,8 +129,8 @@ def _sleep_timer_args(sleep_minutes=None, sleep_until=None, all_night=None) -> d
             m = int(float(sleep_minutes))
         except (TypeError, ValueError, OverflowError):
             m = 0
-        if 1 <= m <= 240:
-            out["minutes"] = m
+        if m >= 1:
+            out["minutes"] = min(480, m)
     return out
 
 
@@ -146,12 +147,23 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
 
         # ---- bedtime (2026-11-12) ----
         q_clean = q_low.strip(' ，。！？,.!?《》"\'“”')
+        if q_clean in ("取消定时", "关闭定时", "取消定时关闭", "关闭定时关闭", "关掉定时", "不要定时", "不用定时", "cancel_timer") or (
+            q_clean in TIMER_WORDS
+            and sleep_minutes is not None
+            and not isinstance(sleep_minutes, bool)
+            and str(sleep_minutes).strip() in ("0", "0.0")
+        ):
+            res = await asyncio.to_thread(_api_post, "/api/music/sleep", {"cancel": True})
+            return _say(res.get("message") or "已取消定时关闭")
         if q_clean in SLEEP_STOP_WORDS:
             res = await asyncio.to_thread(_api_post, "/api/music/sleep_session", {"action": "stop"})
             return _say(res.get("message") or "好的，已停止")
         for sp in ("关闭", "关掉", "停止", "取消", "停掉", "别放"):
             if q_clean.startswith(sp):
                 tail = q_clean[len(sp):].strip()
+                if tail in ("定时", "定时关闭", "定时关"):
+                    res = await asyncio.to_thread(_api_post, "/api/music/sleep", {"cancel": True})
+                    return _say(res.get("message") or "已取消定时关闭")
                 if tail in ("睡眠", "睡眠模式", "助眠", "助眠模式") or tail in SLEEP_SOUND_WORDS or tail in SLEEP_COMBO_WORDS:
                     res = await asyncio.to_thread(_api_post, "/api/music/sleep_session", {"action": "stop"})
                     return _say(res.get("message") or "好的，已停止")
@@ -165,6 +177,9 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
             return _say(res.get("message") or res.get("error") or "睡眠模式没能开始")
         if timer and (q_clean in TIMER_WORDS or q_clean in ("random", "resume", "继续", "继续播放")):
             res = await asyncio.to_thread(_api_post, "/api/music/sleep", dict(timer, fade=300))
+            return _say(res.get("message") or res.get("error") or "没能设定定时")
+        if q_clean in TIMER_WORDS:
+            res = await asyncio.to_thread(_api_post, "/api/music/sleep", {"minutes": 30, "fade": 300})
             return _say(res.get("message") or res.get("error") or "没能设定定时")
         if timer:
             # a named sound with a timer: a sleep session when it is a bedtime sound, else play it and set the timer

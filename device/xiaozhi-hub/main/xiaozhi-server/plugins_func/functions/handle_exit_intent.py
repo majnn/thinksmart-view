@@ -33,7 +33,7 @@ handle_exit_intent_function_desc = {
 def handle_exit_intent(conn: "ConnectionHandler", say_goodbye: str | None = None):
     # 处理退出意图
     try:
-        say_goodbye = str(say_goodbye or "").strip() or "再见，祝您生活愉快！"
+        say_goodbye = (say_goodbye.strip() if isinstance(say_goodbye, str) else "") or "再见，祝您生活愉快！"
         if not conn.close_after_chat:
             conn.close_after_chat = True
         logger.bind(tag=TAG).info(f"退出意图已处理:{say_goodbye}")

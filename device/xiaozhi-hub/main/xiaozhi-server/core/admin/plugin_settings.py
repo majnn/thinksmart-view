@@ -20,6 +20,8 @@ def configured(merged: dict, settings_id: str) -> bool:
         raise KeyError(settings_id)
     saved = (merged.get("plugins") or {}).get(config_key(settings_id))
     saved = saved if isinstance(saved, dict) else {}
+    if settings_id == "web_search" and (_filled(saved.get("metaso_key")) or _filled(saved.get("amap_key"))):
+        return True
     legacy = any(k in saved for k in spec.get("legacy_keys", ()))
     for f in spec["fields"]:
         if not f.get("required"):

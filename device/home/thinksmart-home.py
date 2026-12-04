@@ -148,6 +148,7 @@ def _read_boot_id() -> str:
     return ''
 WEATHER_TTL = 900
 WEATHER_RETRY = 30             # a failed refresh (e.g. network still settling after boot) retries soon
+WEATHER_H24_RETRY = 300        # 2026-12-03 Claude: a detail saved without the 24h list is refreshed after 5 min, not 15
 QW_HOST_RE = re.compile(r'^(?:[a-z0-9-]+\.)*(?:qweatherapi\.com|qweather\.com)$')
 SOLAR_FEST_SKIP = {'万圣节', '万圣节前夜', '愚人节', '感恩节', '消费者权益日', '平安夜'}
 FEST_SHORT = {'元旦节': '元旦', '国庆节': '国庆', '劳动节': '劳动节'}
@@ -508,6 +509,124 @@ def remind_due(at=None, day=None, time_s=None, in_minutes=None, now=None, repeat
     return t if now + 30 <= t <= now + REMIND_AHEAD_MAX else None
 
 
+# ---- 2026-11-30 Claude：和风天气 JWT（和风从 2027 年起限制 API KEY 方式的每日请求量，推荐 JWT）----
+# 设备上的 Ed25519 私钥 + 和风控制台给的「凭据ID」(kid)、「项目ID」(sub) 和「开发者ID」(iss，控制台-设置里 Q 开头的
+# 10 位；11-30 晚核对官方文档补上，没有它和风一律 401) 写在 jwt.json 里。配好就用 JWT；
+# 没配、签名失败或者和风拒绝（401/403）时照旧用 API KEY。签名用系统 openssl（这个 venv 没有 cryptography）。
+QW_JWT_DIR = Path(os.environ.get('HOME_QW_JWT_DIR', '/home/ubuntu/.config/thinksmart-qweather'))
+QW_JWT_TTL = 900
+_QW_ID_RE = re.compile(r'[A-Za-z0-9_-]{4,64}')
+_QW_JWT = {'sig': None, 'cfg': None, 'token': None, 'exp_mono': 0.0, 'bad_until_mono': 0.0, 'wall_offset': None}
+_QW_JWT_LOCK = threading.Lock()
+
+
+def _b64url(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).rstrip(b'=').decode('ascii')
+
+
+def _qw_key_sig():
+    if QW_JWT_DIR.is_symlink():
+        return None
+    kp = QW_JWT_DIR / 'ed25519-private.pem'
+    try:
+        st = os.lstat(kp)
+        if stat.S_ISREG(st.st_mode) and 0 < st.st_size <= 4096:
+            return (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        pass
+    return None
+
+
+def _qw_jwt_cfg():
+    if QW_JWT_DIR.is_symlink():
+        _QW_JWT.update(sig=None, cfg=None, token=None)
+        return None
+    p = QW_JWT_DIR / 'jwt.json'
+    try:
+        st = os.lstat(p)
+        if not stat.S_ISREG(st.st_mode):
+            raise OSError('not regular')
+    except OSError:
+        _QW_JWT.update(sig=None, cfg=None, token=None)
+        return None
+    ksig = _qw_key_sig()
+    if ksig is None:
+        _QW_JWT.update(sig=None, cfg=None, token=None)
+        return None
+    sig = (st.st_ino, st.st_mtime_ns, st.st_size, ksig)
+    if _QW_JWT['sig'] != sig:
+        cfg = None
+        with contextlib.suppress(OSError, ValueError, TypeError, AttributeError, UnicodeDecodeError):
+            d = json.loads(_read_regular_bytes(p, 4096).decode('utf-8'))
+            kid, sub = str(d.get('kid') or '').strip(), str(d.get('sub') or '').strip()
+            iss = str(d.get('iss') or '').strip()
+            if _QW_ID_RE.fullmatch(kid) and _QW_ID_RE.fullmatch(sub) and _QW_ID_RE.fullmatch(iss):
+                cfg = {'kid': kid, 'sub': sub, 'iss': iss}
+        _QW_JWT.update(sig=sig, cfg=cfg, token=None, exp_mono=0.0, bad_until_mono=0.0, wall_offset=None)
+    return _QW_JWT['cfg']
+
+
+def qweather_jwt():
+    """A cached JWT for QWeather, or None (not configured / pre-NTP / signing failed / rejected in the last 10 min)."""
+    with _QW_JWT_LOCK:
+        cfg = _qw_jwt_cfg()
+        now = time.time()
+        mono = time.monotonic()
+        if not cfg:
+            return None
+        # Cold boot before NTP sync: avoid minting expired 1970 tokens that trigger 401 lockout
+        if now < 1700000000:
+            return None
+        cur_offset = now - mono
+        prev_offset = _QW_JWT.get('wall_offset')
+        if prev_offset is not None and abs(cur_offset - prev_offset) > 60.0:
+            # NTP stepped the wall clock significantly; invalidate cached token & stale lockout
+            _QW_JWT.update(token=None, exp_mono=0.0, bad_until_mono=0.0, wall_offset=cur_offset)
+        if mono < _QW_JWT['bad_until_mono']:
+            return None
+        if _QW_JWT['token'] and mono < _QW_JWT['exp_mono'] - 120:
+            return _QW_JWT['token']
+        head = _b64url(json.dumps({'alg': 'EdDSA', 'kid': cfg['kid']}, separators=(',', ':')).encode())
+        body = _b64url(json.dumps({'iss': cfg['iss'], 'sub': cfg['sub'], 'iat': int(now) - 30, 'exp': int(now) + QW_JWT_TTL},
+                                  separators=(',', ':')).encode())
+        signing = f'{head}.{body}'
+        sig = b''
+        try:
+            import tempfile
+            shm_dir = '/dev/shm' if os.path.isdir('/dev/shm') and not os.path.islink('/dev/shm') else None
+            with tempfile.NamedTemporaryFile(prefix='qwjwt-', dir=shm_dir) as tf:
+                tf.write(signing.encode('ascii'))
+                tf.flush()
+                r = subprocess.run(['openssl', 'pkeyutl', '-sign', '-rawin', '-inkey',
+                                    str(QW_JWT_DIR / 'ed25519-private.pem'), '-in', tf.name],
+                                   capture_output=True, timeout=5, check=False)
+                sig = r.stdout if r.returncode == 0 else b''
+        except (OSError, subprocess.SubprocessError):
+            sig = b''
+        if len(sig) != 64:
+            _QW_JWT.update(bad_until_mono=mono + 600.0, wall_offset=cur_offset)
+            LOG.warning('和风天气 JWT 签名失败，10 分钟内先用 API KEY')
+            return None
+        _QW_JWT.update(token=f'{signing}.{_b64url(sig)}', exp_mono=mono + QW_JWT_TTL, wall_offset=cur_offset)
+        return _QW_JWT['token']
+
+
+def qweather_jwt_rejected():
+    now = time.time()
+    mono = time.monotonic()
+    with _QW_JWT_LOCK:
+        _QW_JWT.update(token=None, exp_mono=0.0, bad_until_mono=mono + 600.0, wall_offset=now - mono)
+    LOG.warning('和风天气拒绝了 JWT（401/403），10 分钟内先用 API KEY')
+
+
+def qweather_headers(key):
+    """(headers, used_jwt): JWT when configured, otherwise the API KEY header."""
+    tok = qweather_jwt()
+    if tok:
+        return {'Authorization': f'Bearer {tok}'}, True
+    return ({'X-QW-Api-Key': key} if key else {}), False
+
+
 _WEATHER_CREDS_CACHE = {}
 
 
@@ -574,6 +693,27 @@ def weather_credentials(path=HUB_CONFIG):
 
 
 _WEATHER_UNAVAILABLE = {'ok': False, 'error': '天气暂时不可用'}
+
+
+def _carry_hourly(old, now_ts):
+    """2026-12-03 Claude：这次没取到逐小时预报时，沿用同一城市上次取到的那份（原始数据不超过 3 小时），
+    去掉已经过去的整点。返回 (列表, 那份数据最初取到的时间)；用不上时返回 ([], 0)。"""
+    if not isinstance(old, dict) or not old.get('ok'):
+        return [], 0
+    hourly = old.get('hourly')
+    try:
+        old_ts = int(old.get('updated') or 0)
+        src_ts = int(old.get('hourly_at') or old_ts)
+        now_i = int(now_ts)
+    except (TypeError, ValueError):
+        return [], 0
+    if not isinstance(hourly, list) or not hourly or not old_ts or not 0 <= now_i - src_ts <= 3 * 3600:
+        return [], 0
+    drop = now_i // 3600 - old_ts // 3600   # 中国时区整点和 UTC 整点对齐
+    if drop < 0:
+        return [], 0
+    rest = hourly[drop:]
+    return (rest, src_ts) if len(rest) >= 12 else ([], 0)
 
 
 _POLLUTANT_LABELS = {
@@ -697,7 +837,10 @@ class Weather:
         self.lock = asyncio.Lock()
 
     def _sync_creds(self):
-        cur = weather_credentials()
+        with _QW_JWT_LOCK:
+            jwt_ready = _qw_jwt_cfg() is not None
+            jwt_sig = _QW_JWT.get('sig')
+        cur = (*weather_credentials(), jwt_sig if jwt_ready else None)
         if self.cred_sig is not None and cur != self.cred_sig:
             if cur[0] != self.cred_sig[0]:
                 self.loc = None
@@ -725,20 +868,44 @@ class Weather:
         self.cfg_sig = cities_now
 
     async def _get(self, session, host, key, path, params=None):
-        async with session.get(f'https://{host}{path}', params=params or {}, headers={'X-QW-Api-Key': key},
-                               timeout=aiohttp.ClientTimeout(total=12, sock_connect=6), allow_redirects=False) as r:
-            raw = await _read_bounded(r.content, 512 * 1024)
-            if len(raw) > 512 * 1024 or r.status != 200:
-                raise ConnectionError(f'weather HTTP {r.status}')
-            data = json.loads(raw.decode('utf-8'))
-            if not isinstance(data, dict) or ('code' in data and str(data['code']) != '200'):
-                raise ConnectionError(f"weather code {data.get('code') if isinstance(data, dict) else '?'}")
-            return data
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        hdrs, used_jwt = qweather_headers(key)  # 2026-11-30 Claude：配了 JWT 就用 JWT
+        if not hdrs:
+            raise ConnectionError('weather credentials missing')
+        core_path = path in ('/geo/v2/city/lookup', '/v7/weather/now', '/v7/weather/3d')
+        for attempt in (0, 1):
+            async with session.get(f'https://{host}{path}', params=params or {}, headers=hdrs,
+                                   timeout=aiohttp.ClientTimeout(total=12, sock_connect=6), allow_redirects=False) as r:
+                if used_jwt and attempt == 0 and r.status in (401, 403):
+                    if r.status == 401 or (core_path and bool(key)):
+                        qweather_jwt_rejected()
+                    if not key:
+                        raise ConnectionError(f'weather HTTP {r.status}')
+                    hdrs, used_jwt = {'X-QW-Api-Key': key}, False
+                    continue
+                raw = await _read_bounded(r.content, 512 * 1024)
+                if len(raw) > 512 * 1024 or r.status != 200:
+                    raise ConnectionError(f'weather HTTP {r.status}')
+                data = json.loads(raw.decode('utf-8'))
+                code_s = str(data.get('code')) if isinstance(data, dict) and 'code' in data else ''
+                if used_jwt and attempt == 0 and code_s in ('401', '403'):
+                    if code_s == '401' or (core_path and bool(key)):
+                        qweather_jwt_rejected()
+                    if key:
+                        hdrs, used_jwt = {'X-QW-Api-Key': key}, False
+                        continue
+                if not isinstance(data, dict) or (code_s and code_s != '200'):
+                    raise ConnectionError(f"weather code {data.get('code') if isinstance(data, dict) else '?'}")
+                return data
+        raise ConnectionError('weather HTTP auth')
 
     async def _ensure_loc(self, session, host, key, city):
         cached = self.locs.get(city)
         if not cached and self.loc and self.loc.get('query') == city:
             cached = self.loc
+            if len(self.locs) >= 12:
+                self.locs.clear()
+            self.locs[city] = cached
         if not cached:
             geo = await self._get(session, host, key, '/geo/v2/city/lookup', {'location': city, 'number': 1, 'lang': 'zh'})
             first = (geo.get('location') or [None])[0]
@@ -763,55 +930,73 @@ class Weather:
         if not q:
             return []
         host, key = weather_credentials()
-        if host and key:
+        await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        hdrs, used_jwt = qweather_headers(key)  # 2026-11-30 Claude
+        if host and hdrs:
             try:
-                async with session.get(
-                    f'https://{host}/geo/v2/city/lookup',
-                    params={'location': q, 'number': 12, 'lang': 'zh'},
-                    headers={'X-QW-Api-Key': key},
-                    timeout=aiohttp.ClientTimeout(total=6, sock_connect=4),
-                    allow_redirects=False,
-                ) as r:
-                    raw = await _read_bounded(r.content, 256 * 1024)
-                    if r.status == 200 and len(raw) <= 256 * 1024:
-                        data = json.loads(raw.decode('utf-8'))
-                        code = str((data or {}).get('code') or '')
-                        if code == '200':
-                            seen = set()
-                            items = []
-                            for loc in (data.get('location') or []):
-                                if not isinstance(loc, dict) or not loc.get('id'):
+                for attempt in (0, 1):
+                    async with session.get(
+                        f'https://{host}/geo/v2/city/lookup',
+                        params={'location': q, 'number': 12, 'lang': 'zh'},
+                        headers=hdrs,
+                        timeout=aiohttp.ClientTimeout(total=6, sock_connect=4),
+                        allow_redirects=False,
+                    ) as r:
+                        if used_jwt and attempt == 0 and r.status in (401, 403):
+                            if r.status == 401 or bool(key):
+                                qweather_jwt_rejected()
+                            if key:
+                                hdrs, used_jwt = {'X-QW-Api-Key': key}, False
+                                continue
+                            break
+                        raw = await _read_bounded(r.content, 256 * 1024)
+                        if r.status == 200 and len(raw) <= 256 * 1024:
+                            data = json.loads(raw.decode('utf-8'))
+                            code = str((data or {}).get('code') or '')
+                            if used_jwt and attempt == 0 and code in ('401', '403'):
+                                if code == '401' or bool(key):
+                                    qweather_jwt_rejected()
+                                if key:
+                                    hdrs, used_jwt = {'X-QW-Api-Key': key}, False
                                     continue
-                                name = str(loc.get('name') or '').strip()[:20]
-                                if not name or name in seen:
-                                    continue
-                                seen.add(name)
-                                adm2 = str(loc.get('adm2') or '').strip()[:20]
-                                adm1 = str(loc.get('adm1') or '').strip()[:20]
-                                country = str(loc.get('country') or '').strip()[:20]
-                                if name not in self.locs:
-                                    if len(self.locs) >= 24:
-                                        self.locs.clear()
-                                    self.locs[name] = {
-                                        'query': name,
-                                        'id': str(loc['id']),
+                                break
+                            if code == '200':
+                                seen = set()
+                                items = []
+                                for loc in (data.get('location') or []):
+                                    if not isinstance(loc, dict) or not loc.get('id'):
+                                        continue
+                                    name = str(loc.get('name') or '').strip()[:20]
+                                    if not name or name in seen:
+                                        continue
+                                    seen.add(name)
+                                    adm2 = str(loc.get('adm2') or '').strip()[:20]
+                                    adm1 = str(loc.get('adm1') or '').strip()[:20]
+                                    country = str(loc.get('country') or '').strip()[:20]
+                                    if name not in self.locs:
+                                        if len(self.locs) >= 24:
+                                            self.locs.clear()
+                                        self.locs[name] = {
+                                            'query': name,
+                                            'id': str(loc['id']),
+                                            'name': name,
+                                            'adm1': adm1,
+                                            'adm2': adm2,
+                                            'lat': loc.get('lat'),
+                                            'lon': loc.get('lon'),
+                                        }
+                                    items.append({
                                         'name': name,
-                                        'adm1': adm1,
                                         'adm2': adm2,
-                                        'lat': loc.get('lat'),
-                                        'lon': loc.get('lon'),
-                                    }
-                                items.append({
-                                    'name': name,
-                                    'adm2': adm2,
-                                    'adm1': adm1,
-                                    'sub': _format_city_sub(name, adm2, adm1, country),
-                                })
-                                if len(items) >= 10:
-                                    break
-                            return items
-                        if code in ('404', '204'):
-                            return _builtin_city_search(q)
+                                        'adm1': adm1,
+                                        'sub': _format_city_sub(name, adm2, adm1, country),
+                                    })
+                                    if len(items) >= 10:
+                                        break
+                                return items
+                            if code in ('404', '204'):
+                                return _builtin_city_search(q)
+                        break
             except Exception:
                 pass
         return _builtin_city_search(q)
@@ -849,9 +1034,9 @@ class Weather:
                 self.failed_city = None
                 self.seq += 1
                 base_u = (self.data or {}).get('updated') or 0
-                for slot in (self.detail_map or {}).values():
-                    if isinstance(slot, dict) and slot.get('data') and ((slot['data'].get('updated') or 0) < base_u):
-                        slot['fetched'] = None
+                home_slot = (self.detail_map or {}).get(city)
+                if isinstance(home_slot, dict) and home_slot.get('data') and ((home_slot['data'].get('updated') or 0) < base_u):
+                    home_slot['fetched'] = None
             except Exception as exc:
                 self.failed = time.monotonic()
                 self.failed_city = city
@@ -887,7 +1072,7 @@ class Weather:
         lf = self.last_force if is_home else slot['last_force']
         allow_force = bool(force and (lf == 0.0 or now - lf >= 20.0))
         if not allow_force:
-            if slot['data'] and slot['fetched'] is not None and now - slot['fetched'] < WEATHER_TTL:
+            if slot['data'] and slot['fetched'] is not None and now - slot['fetched'] < slot.get('ttl', WEATHER_TTL):
                 return slot['data'], slot['seq']
             if slot['failed'] is not None and now - slot['failed'] < WEATHER_RETRY:
                 return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
@@ -898,7 +1083,7 @@ class Weather:
             lf = self.last_force if is_home else slot['last_force']
             allow_force = bool(force and (lf == 0.0 or now - lf >= 20.0))
             if not allow_force:
-                if slot['data'] and slot['fetched'] is not None and now - slot['fetched'] < WEATHER_TTL:
+                if slot['data'] and slot['fetched'] is not None and now - slot['fetched'] < slot.get('ttl', WEATHER_TTL):
                     return slot['data'], slot['seq']
                 if slot['failed'] is not None and now - slot['failed'] < WEATHER_RETRY:
                     return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
@@ -908,12 +1093,17 @@ class Weather:
                     self.last_force = now
             try:
                 base, det = await self._fetch_detail(session, city=target)
+                h24_missing = not det.get('hourly')
+                if h24_missing:
+                    # 2026-12-03 Claude：逐小时预报这次没取到：先沿用上次的，5 分钟后再取（原来空着缓存 15 分钟）
+                    det['hourly'], det['hourly_at'] = _carry_hourly(slot['data'], det.get('updated') or time.time())
                 t_mono = time.monotonic()
                 slot['data'] = det
                 slot['fetched'] = t_mono
+                slot['ttl'] = WEATHER_H24_RETRY if h24_missing else WEATHER_TTL
                 slot['failed'] = None
                 slot['seq'] += 1
-                if is_home:
+                if is_home and load_config()['city'] == target:
                     self.loc = self.locs.get(target)
                     self.data = base
                     self.fetched = t_mono
@@ -926,7 +1116,7 @@ class Weather:
                     self.detail_seq = slot['seq']
             except Exception as exc:
                 slot['failed'] = time.monotonic()
-                if is_home:
+                if is_home and load_config()['city'] == target:
                     self.detail_failed = slot['failed']
                 LOG.warning('weather detail refresh failed (%s): %s', target, type(exc).__name__)
             return (slot['data'], slot['seq']) if slot['data'] else (_WEATHER_UNAVAILABLE, 0)
@@ -1218,6 +1408,7 @@ class Weather:
                 dew='',
             ),
             'hourly': hourly,
+            'hourly_at': ts if hourly else 0,
             'daily': daily7,
             'air': air_short,
             'air_detail': air_detail,
@@ -1229,7 +1420,8 @@ class Weather:
 
     async def _fetch(self, session):
         host, key = weather_credentials()
-        if not host or not key:
+        has_jwt = await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        if not host or (not key and not has_jwt):
             base, _ = await self._fetch_open_meteo(session)
             return base
         try:
@@ -1241,9 +1433,17 @@ class Weather:
     async def _fetch_qweather(self, session, host, key):
         city = load_config()['city']
         loc = await self._ensure_loc(session, host, key, city)
-        now_r, d3_r = await asyncio.gather(
+        async def _safe_air_v1():
+            with contextlib.suppress(Exception):
+                lat, lon = float(loc['lat']), float(loc['lon'])
+                return await self._get(session, host, key, f'/airquality/v1/current/{lat:.2f}/{lon:.2f}')
+            return None
+
+        now_r, d3_r, aq_v1 = await asyncio.gather(
             self._get(session, host, key, '/v7/weather/now', {'location': loc['id']}),
-            self._get(session, host, key, '/v7/weather/3d', {'location': loc['id']}))
+            self._get(session, host, key, '/v7/weather/3d', {'location': loc['id']}),
+            _safe_air_v1(),
+        )
         n = now_r.get('now') or {}
         s = lambda v, lim=12: str(v)[:lim] if v is not None else ''
         daily = []
@@ -1255,10 +1455,8 @@ class Weather:
                               # 2026-11-12 Claude: sunrise / sunset for the home page's sun path (light theme)
                               'sunrise': s(d.get('sunrise'), 5), 'sunset': s(d.get('sunset'), 5)})
         air = None
-        with contextlib.suppress(Exception):
-            lat, lon = float(loc['lat']), float(loc['lon'])
-            aq = await self._get(session, host, key, f'/airquality/v1/current/{lat:.2f}/{lon:.2f}')
-            idx = [i for i in (aq.get('indexes') or []) if isinstance(i, dict)]
+        if isinstance(aq_v1, dict):
+            idx = [i for i in (aq_v1.get('indexes') or []) if isinstance(i, dict)]
             pick = next((i for i in idx if i.get('code') == 'cn-mee'), idx[0] if idx else None)
             if pick and pick.get('aqi') is not None:
                 air = {'aqi': s(pick.get('aqiDisplay') or pick.get('aqi'), 5), 'category': s(pick.get('category'), 8)}
@@ -1277,7 +1475,8 @@ class Weather:
 
     async def _fetch_detail(self, session, city=None):
         host, key = weather_credentials()
-        if not host or not key:
+        has_jwt = await asyncio.get_running_loop().run_in_executor(_IO_POOL, qweather_jwt)
+        if not host or (not key and not has_jwt):
             return await self._fetch_open_meteo(session, city=city)
         try:
             return await self._fetch_detail_qweather(session, host, key, city=city)
@@ -1309,7 +1508,17 @@ class Weather:
         d7_r = res[1] if not isinstance(res[1], Exception) and isinstance(res[1], dict) else None
         if d7_r is None:
             d7_r = await self._get(session, host, key, '/v7/weather/3d', {'location': loc['id']})
-        h24_r = res[2] if not isinstance(res[2], Exception) and isinstance(res[2], dict) else {}
+        h24_r = res[2] if not isinstance(res[2], Exception) and isinstance(res[2], dict) else None
+        if not (h24_r or {}).get('hourly'):
+            # 2026-12-03 Claude：逐小时预报偶尔一次取不到（12-03 14:00 就空了一次），马上再取一次
+            LOG.warning('weather 24h missing (%s): %s, retrying once', city, type(res[2]).__name__)
+            try:
+                h24_r = await self._get(session, host, key, '/v7/weather/24h', {'location': loc['id']})
+            except Exception as exc:  # noqa: BLE001
+                LOG.warning('weather 24h retry failed (%s): %s', city, type(exc).__name__)
+                h24_r = {}
+        if not isinstance(h24_r, dict):
+            h24_r = {}
         idx_r = res[3] if not isinstance(res[3], Exception) and isinstance(res[3], dict) else {}
         aq_r = res[4] if has_coord and not isinstance(res[4], Exception) and isinstance(res[4], dict) else None
         al_r = res[5] if has_coord and not isinstance(res[5], Exception) and isinstance(res[5], dict) else {}
@@ -1492,6 +1701,7 @@ class Weather:
                 'dew': s(n.get('dew'), 5),
             },
             'hourly': hourly,
+            'hourly_at': ts if hourly else 0,
             'daily': daily7,
             'air': air_detail,
             'indices': indices,

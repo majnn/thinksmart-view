@@ -99,14 +99,17 @@ class ServerPluginExecutor(ToolExecutor):
 
     def _get_plugin_description(self, func_name):
         """获取插件函数的描述，优先精确匹配函数名，其次匹配模块名。"""
-        plugins = self.config.get("plugins", {})
+        raw_plugins = self.config.get("plugins") if isinstance(self.config, dict) else None
+        plugins = raw_plugins if isinstance(raw_plugins, dict) else {}
         # 精确匹配函数名
-        if func_name in plugins:
-            return plugins[func_name].get("description", "")
+        if func_name in plugins and isinstance(plugins[func_name], dict):
+            desc = plugins[func_name].get("description", "")
+            return desc if isinstance(desc, str) else ""
         # 通过 module_func_map 反向查找模块名
         for module_name, func_names in module_func_map.items():
-            if func_name in func_names and module_name in plugins:
-                return plugins[module_name].get("description", "")
+            if func_name in func_names and module_name in plugins and isinstance(plugins[module_name], dict):
+                desc = plugins[module_name].get("description", "")
+                return desc if isinstance(desc, str) else ""
         return ""
 
     def get_tools(self) -> Dict[str, ToolDefinition]:
@@ -124,8 +127,8 @@ class ServerPluginExecutor(ToolExecutor):
         # 将模块级别的插件名展开为具体函数名（兜底机制）
         config_functions = self._expand_plugin_names(config_functions)
 
-        # 合并所有需要的函数
-        all_required_functions = list(set(necessary_functions + config_functions))
+        # 合并所有需要的函数（保持确定性顺序，避免跨轮次/重启打散工具前缀缓存）
+        all_required_functions = list(dict.fromkeys(necessary_functions + config_functions))
 
         for func_name in all_required_functions:
             func_item = all_function_registry.get(func_name)
@@ -155,11 +158,11 @@ class ServerPluginExecutor(ToolExecutor):
 
     def _init_news_source_description(self, desc_dict, func_name):
         """根据连接配置初始化新闻工具的参数描述"""
-        news_sources = (
-            self.config.get("plugins", {})
-            .get(func_name, {})
-            .get("news_sources", "")
-        )
+        raw_plugins = self.config.get("plugins") if isinstance(self.config, dict) else None
+        plugins = raw_plugins if isinstance(raw_plugins, dict) else {}
+        entry = plugins.get(func_name)
+        raw_sources = entry.get("news_sources") if isinstance(entry, dict) else ""
+        news_sources = raw_sources.strip() if isinstance(raw_sources, str) else ""
         if not news_sources:
             news_sources = "澎湃新闻;百度热搜;财联社"
         sources_str = news_sources.replace(";", "、")

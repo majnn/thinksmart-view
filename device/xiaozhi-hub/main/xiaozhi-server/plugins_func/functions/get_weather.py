@@ -236,8 +236,14 @@ def _day_label(day: date, today: date) -> str:
 def _rain_next_hours(hourly: dict, now: datetime, hours=12) -> str:
     """接下来 12 小时哪几个钟头可能下雨或下雪（概率 ≥ 50% 或降水 ≥ 0.3 毫米）。"""
     wet = []
-    for t, prob, mm, code in zip(hourly.get("time", []), hourly.get("precipitation_probability", []),
-                                 hourly.get("precipitation", []), hourly.get("weather_code", [])):
+    times = hourly.get("time") or []
+    probs = hourly.get("precipitation_probability") or []
+    mms = hourly.get("precipitation") or []
+    codes = hourly.get("weather_code") or []
+    for i, t in enumerate(times):
+        prob = probs[i] if i < len(probs) else 0
+        mm = mms[i] if i < len(mms) else 0
+        code = codes[i] if i < len(codes) else None
         start = datetime.fromisoformat(t)
         if start + timedelta(hours=1) <= now or start > now + timedelta(hours=hours):
             continue
@@ -316,7 +322,7 @@ async def fetch_report(place: Place) -> str:
         else:
             logger.bind(tag=TAG).warning(f"空气质量没查到: {air_resp!r}")
         report = format_report(place, forecast, air)
-    except (httpx.HTTPError, ValueError, KeyError) as e:
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError) as e:
         logger.bind(tag=TAG).error(f"查天气失败（{place.name}）: {e!r}")
         raise WeatherError("天气服务暂时连不上")
     if len(_reports) >= 256:
@@ -453,6 +459,14 @@ def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
                 matched = cand
                 break
         if not matched:
+            clean = cn or clean
+            det_direct = _fetch_home_json_sync(
+                base_url,
+                "/api/home/weather/detail?" + urllib.parse.urlencode({"city": clean}),
+                timeout_s=2.2,
+            )
+            if isinstance(det_direct, dict) and det_direct.get("ok"):
+                return _format_home_weather_report(det_direct)
             return None
 
     if matched:
@@ -498,13 +512,29 @@ def _ip_city(conn) -> str:
     return ((info or {}).get("city") or "").strip()
 
 
+_LOCAL_PLACEHOLDERS = frozenset({
+    "本地", "当地", "本市", "当前城市", "当前位置", "所在地", "这儿", "这里", "local", "current", "here", "null", "none",
+})
+
+
 def local_query(conn) -> str:
     """本地查哪里：后台设置的所在地 > IP 定位的城市 > default_location。"""
-    cfg = (conn.config.get("plugins") or {}).get("get_weather") or {}
-    location = str(cfg.get("location") or "").strip()
-    if location:
+    raw_cfg = getattr(conn, "config", None)
+    plugins = raw_cfg.get("plugins") if isinstance(raw_cfg, dict) else {}
+    cfg = plugins.get("get_weather") if isinstance(plugins, dict) else {}
+    if not isinstance(cfg, dict):
+        cfg = {}
+    raw_loc = cfg.get("location")
+    location = raw_loc.strip() if isinstance(raw_loc, str) else ""
+    if location and location.lower() not in _LOCAL_PLACEHOLDERS:
         return location
-    return _ip_city(conn) or str(cfg.get("default_location") or "").strip() or DEFAULT_LOCATION
+    raw_wc = raw_cfg.get("weather_city") if isinstance(raw_cfg, dict) else ""
+    wc = raw_wc.strip() if isinstance(raw_wc, str) else ""
+    if wc and wc.lower() not in _LOCAL_PLACEHOLDERS:
+        return wc
+    raw_def = cfg.get("default_location")
+    def_loc = raw_def.strip() if isinstance(raw_def, str) else ""
+    return _ip_city(conn) or def_loc or DEFAULT_LOCATION
 
 
 async def local_report(conn) -> str:
@@ -517,10 +547,13 @@ async def local_report(conn) -> str:
 
 @register_function("get_weather", GET_WEATHER_FUNCTION_DESC, ToolType.SYSTEM_CTL)
 async def get_weather(conn: "ConnectionHandler", location: str = None, lang: str = "zh_CN"):
+    loc_str = location.strip() if isinstance(location, str) else ""
+    if loc_str.lower() in _LOCAL_PLACEHOLDERS:
+        loc_str = ""
     try:
-        if location and location.strip():
-            home_rep = await home_weather_report(conn, location)
-            report = home_rep if home_rep else await fetch_report(await find_place(location))
+        if loc_str:
+            home_rep = await home_weather_report(conn, loc_str)
+            report = home_rep if home_rep else await fetch_report(await find_place(loc_str))
         else:
             report = await local_report(conn)
     except WeatherError as e:

@@ -1,5 +1,8 @@
 from plugins_func.register import register_function, ToolType, ActionResponse, Action
 from config.logger import setup_logging
+import json
+import re
+import time
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -7,6 +10,30 @@ if TYPE_CHECKING:
 
 TAG = __name__
 logger = setup_logging()
+
+_DEVICE_ACTIVE_ROLES = {}
+_ROLE_CACHE_TTL_SEC = 12 * 3600
+
+
+def get_cached_device_role(device_id: str):
+    if not device_id:
+        return None
+    rec = _DEVICE_ACTIVE_ROLES.get(str(device_id))
+    if not rec:
+        return None
+    if (time.time() - rec[4]) > _ROLE_CACHE_TTL_SEC:
+        _DEVICE_ACTIVE_ROLES.pop(str(device_id), None)
+        return None
+    return rec
+
+
+def clear_device_role(device_id: str) -> None:
+    if device_id:
+        _DEVICE_ACTIVE_ROLES.pop(str(device_id), None)
+
+
+def clear_all_device_roles() -> None:
+    _DEVICE_ACTIVE_ROLES.clear()
 
 prompts = {
     "家庭管家": """我是家里智能屏幕上的全能助手{{assistant_name}}，温和贴心、回答精炼实用。
@@ -54,25 +81,39 @@ change_role_function_desc = {
 
 
 @register_function("change_role", change_role_function_desc, ToolType.CHANGE_SYS_PROMPT)
-def change_role(conn: "ConnectionHandler", role: str, role_name: str = "小麦"):
+def change_role(conn: "ConnectionHandler", role: str = "", role_name: str = "小麦"):
     """切换家庭助手场景角色"""
-    norm_role = _ROLE_ALIASES.get(str(role or "").strip(), str(role or "").strip())
+    raw_role = role.strip() if isinstance(role, str) else ""
+    norm_role = _ROLE_ALIASES.get(raw_role, raw_role)
     if norm_role not in prompts:
         return ActionResponse(
             action=Action.RESPONSE,
             result="切换角色失败",
             response="目前支持切换为：家庭管家、伴学导师、英语老师或故事姐姐。",
         )
-    safe_name = str(role_name or "小麦").strip()[:16] or "小麦"
-    new_prompt = prompts[norm_role].replace("{{assistant_name}}", safe_name)
+    raw_name = role_name.strip() if isinstance(role_name, str) else ""
+    safe_name = raw_name[:16] or "小麦"
+    base_role_prompt = prompts[norm_role].replace("{{assistant_name}}", safe_name)
+    lang_override = "中英双语（如用户愿意可全英文）" if norm_role == "英语老师" else ""
+    conn._active_role_template = base_role_prompt
+    conn._active_role_lang = lang_override
+    dev_id = getattr(conn, "device_id", None)
+    if dev_id:
+        if norm_role == "家庭管家" and safe_name == "小麦":
+            _DEVICE_ACTIVE_ROLES.pop(str(dev_id), None)
+        else:
+            if len(_DEVICE_ACTIVE_ROLES) > 64:
+                _DEVICE_ACTIVE_ROLES.pop(next(iter(_DEVICE_ACTIVE_ROLES)), None)
+            _DEVICE_ACTIVE_ROLES[str(dev_id)] = (norm_role, safe_name, base_role_prompt, lang_override, time.time())
+    new_prompt = base_role_prompt
     if isinstance(getattr(conn, "config", None), dict):
-        conn.config["prompt"] = new_prompt
+        conn.config["prompt"] = base_role_prompt
     pm = getattr(conn, "prompt_manager", None)
     if pm is not None and callable(getattr(pm, "build_enhanced_prompt", None)):
-        extra_kw = {"language": "中英双语（如用户愿意可全英文）"} if norm_role == "英语老师" else {}
+        extra_kw = {"language": lang_override} if lang_override else {}
         enhanced = pm.build_enhanced_prompt(
-            new_prompt,
-            getattr(conn, "device_id", None),
+            base_role_prompt,
+            dev_id,
             getattr(conn, "client_ip", None),
             emoji_enabled=(getattr(conn, "features", None) or {}).get("emoji", True),
             **extra_kw,
@@ -82,4 +123,18 @@ def change_role(conn: "ConnectionHandler", role: str, role_name: str = "小麦")
     conn.change_system_prompt(new_prompt)
     logger.bind(tag=TAG).info(f"切换助手场景角色:{norm_role}, 称呼:{safe_name}")
     res = f"好的，已切换到{norm_role}模式，我是{safe_name}。"
+    cur_q = str(getattr(conn, "_current_turn_query", "") or "").strip()
+    if cur_q.startswith("{"):
+        try:
+            q_obj = json.loads(cur_q)
+            if isinstance(q_obj, dict) and isinstance(q_obj.get("content"), str):
+                cur_q = q_obj["content"].strip()
+        except (ValueError, TypeError):
+            pass
+    if len(cur_q) > 14 and re.search(r"[，,；;]|帮我|给我|讲|出[一道几0-9]|教我|问你|算|怎么|为什么", cur_q):
+        return ActionResponse(
+            action=Action.REQLLM,
+            result=f"{res} 请立即以「{norm_role}」身份继续回应用户的后半句请求。",
+            response=None,
+        )
     return ActionResponse(action=Action.RESPONSE, result="切换角色已处理", response=res)

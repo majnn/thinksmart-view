@@ -127,7 +127,7 @@ GET_NEWS_FROM_NEWSNOW_FUNCTION_DESC = {
                     "description": "返回用户使用的语言code，例如zh_CN/zh_HK/en_US/ja_JP等，默认zh_CN",
                 },
             },
-            "required": ["lang"],
+            "required": [],
         },
     },
 }
@@ -594,12 +594,22 @@ async def get_news_from_newsnow(
     return await _query_with_notice(conn, _get_news_impl(conn, source, detail, pick, more, lang, orig_sid=orig_sid, orig_gen=orig_gen))
 
 
+_DEVICE_LAST_BATCH: dict = {}
+_DEVICE_LAST_BATCH_TTL = 1800.0
+
+
 async def _get_news_impl(conn, source=None, detail=False, pick=None, more=False, lang="zh_CN", orig_sid=None, orig_gen=None):
     """列出一批带编号的新闻标题，或讲上一批里某一条的详细内容。"""
     try:
         batch_size = _cfg_int(conn, "batch_size", 3, 1, 8)
         detail_chars = _cfg_int(conn, "detail_chars", 2000, 300, 8000)
+        dev_key = str(getattr(conn, "device_id", "") or "default")
         last = getattr(conn, "newsnow_last_batch", None) or []
+        if not last:
+            cached_batch = _DEVICE_LAST_BATCH.get(dev_key)
+            if cached_batch and (time.time() - cached_batch[0]) <= _DEVICE_LAST_BATCH_TTL:
+                last = list(cached_batch[1])
+                conn.newsnow_last_batch = last
 
         if str(detail).lower() == "true":
             if not last:
@@ -635,19 +645,30 @@ async def _get_news_impl(conn, source=None, detail=False, pick=None, more=False,
                 f"讲完问用户要听这一批里的其他条，还是换下一批。)", None)
 
         news_sources = get_news_sources_from_config(conn)
+        if not isinstance(news_sources, str):
+            news_sources = ""
         sources_list = [x.strip() for x in news_sources.split(";") if x.strip()]
         state = getattr(conn, "newsnow_state", None)
         if state is None:
             state = conn.newsnow_state = {}
+        source = source.strip() if isinstance(source, str) else ""
         if str(more).lower() == "true" and not source and last:
-            source = last[0].get("source_name")
+            raw_prev = last[0].get("source_name") if isinstance(last[0], dict) else ""
+            source = raw_prev.strip() if isinstance(raw_prev, str) else ""
             if source in {n for n, _ in FINANCE_GROUP}:
                 source = "财联社"
-        source_id = CHANNEL_MAP.get(source) if source in sources_list else None
-        if not source_id:   # 没指定或不在列表里：默认财经快讯（用户以财经、股票、国际为主）
+        source_id = CHANNEL_MAP.get(source) if source else None
+        if not source_id:   # 没指定或不在列表里：优先采用 sources_list 首个有效频道（若含财联社则默认财经快讯）
             if source:
-                logger.bind(tag=TAG).warning(f"无效的新闻源: {source}，使用默认财经快讯")
-            source_id, source = "cls-telegraph", "财联社"
+                logger.bind(tag=TAG).warning(f"无效的新闻源: {source}，使用默认新闻源")
+            if sources_list and "财联社" not in sources_list:
+                first_valid = next(((s, CHANNEL_MAP[s]) for s in sources_list if s in CHANNEL_MAP), None)
+                if first_valid:
+                    source, source_id = first_valid
+                else:
+                    source_id, source = "cls-telegraph", "财联社"
+            else:
+                source_id, source = "cls-telegraph", "财联社"
 
         import asyncio
         keep_days = _cfg_int(conn, "seen_days", 3, 1, 30)
@@ -715,7 +736,7 @@ async def _get_news_impl(conn, source=None, detail=False, pick=None, more=False,
         new_keys = [_news_key(x) for x in pool]
 
         # 借鉴小白：顺带抓前几则的正文片段，让模型能讲背景和影响（抓完且确认本轮未被打断再记入已读池）
-        heads = [(k, x) for k, x in enumerate(pool) if _safe_public_http_url(x.get("url"))][:3]
+        heads = [(k, x) for k, x in enumerate(pool) if _safe_public_http_url(x.get("url"))][:max(3, min(batch_size, 5))]
         bodies = await asyncio.gather(*[asyncio.wait_for(fetch_news_detail(x["url"]), 4.0) for _, x in heads], return_exceptions=True)
         snippet = {k: " ".join(b.split())[:500] for (k, _), b in zip(heads, bodies)
                    if isinstance(b, str) and len(b.strip()) > 80 and not b.startswith("无法")}
@@ -744,6 +765,9 @@ async def _get_news_impl(conn, source=None, detail=False, pick=None, more=False,
             await asyncio.to_thread(_merge_save_seen)
             conn.newsnow_last_batch = [{"title": x.get("title", "未知标题"), "url": x.get("url", "#"),
                                         "source_id": x.get("_sid", source_id), "source_name": x.get("_src", source)} for x in pool]
+            while len(_DEVICE_LAST_BATCH) >= 16 and device not in _DEVICE_LAST_BATCH:
+                _DEVICE_LAST_BATCH.pop(next(iter(_DEVICE_LAST_BATCH)), None)
+            _DEVICE_LAST_BATCH[device] = (now, list(conn.newsnow_last_batch))
             conn.last_newsnow_link = {"url": pool[0].get("url", "#"), "title": pool[0].get("title", ""), "source_id": source_id}
         logger.bind(tag=TAG).info(f"获取新闻: {source} 候选 {len(pool)} 条（列表 {len(items)} 条，已讲过 {len(items) - len(fresh)} 条），正文片段 {len(snippet)} 则")
         lines = []
@@ -753,14 +777,16 @@ async def _get_news_impl(conn, source=None, detail=False, pick=None, more=False,
             if k in snippet:
                 line += f"\n   正文片段：{snippet[k]}"
             lines.append(line)
+        fmt_example = "".join(f"{i}，……。" for i in range(1, min(batch_size, 4) + 1))
+        char_cap = 400 if batch_size == 3 else max(180, batch_size * 130)
         return ActionResponse(Action.REQLLM,
             f"以下是{source}最新的、之前没给用户讲过的新闻候选（#号是候选号）：\n" + "\n".join(lines) +
-            "\n\n(请像一份为爸爸定制的简短财经内参那样播报：从候选里挑出最适合他的3条主线——先看标了【爸爸关注】的，"
+            f"\n\n(请像一份为爸爸定制的简短财经内参那样播报：从候选里挑出最适合他的{batch_size}条主线——先看标了【爸爸关注】的，"
             "再按对市场的重要性取舍；相关的几则合成一条主线、做个总结，而不是逐条念；"
             "优先大盘和宏观政策、央行和利率、大宗商品和汇率、龙头公司、牵动市场的国际局势，不要国内社会类新闻。"
-            "每条只用阿拉伯数字开头，格式「1，……。2，……。3，……。」，不要说「第一条」「第一是」；"
+            f"每条只用阿拉伯数字开头，格式「{fmt_example}」，不要说「第一条」「第一是」；"
             "每条先一句话说清发生了什么，再用一两句说背后的原因和对市场或股票的影响，不要干巴巴念标题，也不要编造候选里没有的数字；"
-            "三条加起来控制在四百字以内。最后用一句很短的话问想详细听哪一条，还是换下一批。"
+            f"全部加起来控制在{char_cap}字以内。最后用一句很短的话问想详细听哪一条，还是换下一批。"
             "之后用户说要详细听第几条，就用 detail=true、pick=你那条主线所依据的最主要那则新闻的候选号。)", None)
     except Exception as e:
         logger.bind(tag=TAG).error(f"获取新闻出错: {type(e).__name__}: {e}")

@@ -63,8 +63,9 @@ SNIPPET_LIMIT = 150  # 每条来源的原文片段最多多少字
 ANTHROPIC_VERSION = "2023-06-01"
 
 _DEFAULT_DESCRIPTION = (
-    "全网实时搜索、高德地图POI/路况、A股/港股/美股实时行情四合一查询工具。当用户查询本地商场新店、楼层餐厅美食（如朝阳大悦城韩餐）、"
-    "周边停车场及出入口、两地驾车距离与路线、实时股票价格/涨跌幅/市值、大盘指数、天气预报、公司财报、最新政策、新闻事件时，必须调用此工具。"
+    "全网实时搜索、高德地图POI/路况、A股/港股/美股实时行情四合一查询工具。当用户查询本地商场新店、楼层餐厅美食、"
+    "周边停车场及出入口、两地驾车距离与路线、实时股票价格/涨跌幅/市值、大盘指数、公司财报、最新政策或百科外实时信息时调用此工具"
+    "（查天气请用 get_weather，查热点新闻列表请用 get_news_from_newsnow）。"
 )
 
 WEB_SEARCH_FUNCTION_DESC = {
@@ -77,7 +78,7 @@ WEB_SEARCH_FUNCTION_DESC = {
             "properties": {
                 "query": {
                     "type": "string",
-                    "description": "搜索关键词或问题，写完整（若涉及本地商场/餐厅/停车场/路线且未提城市，请带上默认城市如“北京”；查股票请直接写股票名称或代码）",
+                    "description": "搜索关键词或问题，保持完整；若用户未提城市名，不要自行添加城市（系统会自动补全设备所在城市）；查股票请直接写股票名称或代码",
                 }
             },
             "required": ["query"],
@@ -268,6 +269,10 @@ async def search(settings: dict, query: str) -> SearchResult:
         "tools": [{"type": "web_search_20250305", "name": "web_search", "max_uses": settings["max_uses"]}],
         "messages": [{"role": "user", "content": query}],
     }
+    try:
+        settings["api_key"].encode("latin-1")
+    except UnicodeEncodeError:
+        raise SearchError("联网搜索的 API Key 含有中文或非 ASCII 字符", CONFIG, "联网搜索的密钥格式不对")
     headers = {"x-api-key": settings["api_key"], "anthropic-version": ANTHROPIC_VERSION,
                "content-type": "application/json"}
     started = time.monotonic()
@@ -336,27 +341,34 @@ def _say_searching(conn, expected_sid=None, expected_gen=None) -> None:
         logger.bind(tag=TAG).warning(f"播搜索提示失败: {e}")
 
 # ---- 本地高德地图 POI/路线 + 秘塔网页搜索 + 实时股票/大宗行情并行检索 ----
-_HOME_CFG_CACHE = {"mtime": -1.0, "city": ""}
+_HOME_CFG_CACHE = {"sig": None, "city": ""}
 
 
-def _default_local_city() -> str:
+def _default_local_city(conn=None) -> str:
     env_c = os.environ.get("THINKSMART_DEFAULT_CITY", "").strip()
     if env_c:
         return env_c
     p = "/var/lib/thinksmart-home/config.json"
     try:
         st = os.stat(p)
-        if st.st_mtime != _HOME_CFG_CACHE["mtime"]:
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        if sig != _HOME_CFG_CACHE["sig"]:
             import json as _json
             with open(p, "r", encoding="utf-8") as fh:
                 d = _json.load(fh)
             c = str((d or {}).get("city") or "").strip() if isinstance(d, dict) else ""
-            _HOME_CFG_CACHE["mtime"] = st.st_mtime
+            _HOME_CFG_CACHE["sig"] = sig
             _HOME_CFG_CACHE["city"] = c
         if _HOME_CFG_CACHE["city"]:
             return _HOME_CFG_CACHE["city"]
     except Exception:
         pass
+    if conn is not None:
+        cfg_c = getattr(conn, "config", None) or {}
+        gw_c = ((cfg_c.get("plugins") or {}).get("get_weather") or {})
+        loc_c = str(gw_c.get("location") or cfg_c.get("weather_city") or gw_c.get("default_location") or "").strip()
+        if loc_c:
+            return loc_c
     return "北京"
 
 
@@ -372,6 +384,31 @@ STOCK_CUE_RE = re.compile(
 OTHER_CITY_MALL_RE = re.compile(
     r"(天津|沈阳|烟台|成都|上海|苏州|杭州|深圳|广州|武汉|西安|重庆|大连|长春|厦门|济南|石家庄)"
 )
+EXPLICIT_CITY_RE = re.compile(
+    r"(北京|上海|广州|深圳|成都|杭州|武汉|西安|重庆|南京|天津|苏州|长沙|郑州|沈阳|青岛|宁波|东莞|无锡|佛山|合肥|福州|厦门|哈尔滨|济南|大连|昆明|长春|太原|石家庄|南宁|贵阳|南昌|海口|兰州|银川|西宁|呼和浩特|乌鲁木齐|拉萨|烟台|珠海|惠州|中山|三亚|洛阳|桂林|扬州|威海|秦皇岛|大理|丽江|敦煌)"
+)
+_NON_CITY_TAIL_CHARS = frozenset("门夜超菜股楼早集上开休入退本全外城都闹省地县车金汇债期牛熊黑书花鱼面救收闭后逆")
+BEIJING_ONLY_LANDMARKS = frozenset({"朝阳大悦城", "西单大悦城", "三里屯太古里", "朝阳合生汇", "SOLANA蓝色港湾"})
+GENERIC_LANDMARK_PATTERNS: List[Tuple[re.Pattern, str]] = [
+    (re.compile(r"(大悦城)"), "大悦城"),
+    (re.compile(r"(太古里)"), "太古里"),
+    (re.compile(r"(合生汇)"), "合生汇"),
+    (re.compile(r"(蓝色港湾)"), "蓝色港湾"),
+]
+
+
+def _find_explicit_cities(text: str) -> List[str]:
+    s = str(text or "")
+    found: List[str] = []
+    for m in EXPLICIT_CITY_RE.finditer(s):
+        c = m.group(1)
+        if c not in found:
+            found.append(c)
+    for m2 in re.finditer(r"(?:^|[在去到从离往回\s])([\u4e00-\u9fa5]{2,4})(?:市|自治州)(?![场值民政盈占])", s):
+        cand = m2.group(1)
+        if cand[-1] not in _NON_CITY_TAIL_CHARS and cand not in found:
+            found.append(cand)
+    return found
 LANDMARK_PATTERNS: List[Tuple[re.Pattern, str]] = [
     (re.compile(r"(朝阳大悦城|青年路大悦城)"), "朝阳大悦城"),
     (re.compile(r"(西单大悦城)"), "西单大悦城"),
@@ -393,7 +430,7 @@ ROUTE_RE = re.compile(
     r"从?(?P<orig>[^到去离]+?)(?:到|去|离)(?P<dest>[^多远怎么走开车多久需要]+?)(?:多远|怎么走|开车|多久|距离|路线)"
 )
 STOCK_CLEAN_STOPWORDS = re.compile(
-    r"(今天|今日|现在|目前|最新|实时|查询|查一下|看看|帮我查|请问|股票|股价|行情|走势|涨跌幅|涨跌|多少钱|多少|怎么样|如何|分析|投研|研判|市值|市盈率|换手率|成交额|收盘|开盘|业务|逻辑|基本面|主营|的|了|吗|呢|呀|啊)"
+    r"(今天|今日|现在|目前|最新|实时|帮我查一下|帮我看一下|帮我搜一下|查一下|看一下|搜一下|问一下|查下|看下|搜下|查询|看看|帮我查|帮我看|帮我搜|请问|股票|股价|行情|走势|涨跌幅|涨跌|多少钱|多少|怎么样|如何|分析|投研|研判|市值|市盈率|换手率|成交额|收盘|开盘|业务|逻辑|基本面|主营|的|了|吗|呢|呀|啊)"
 )
 DEEP_WEB_CUE_RE = re.compile(
     r"(为什么|为何|原因|怎么回事|新闻|消息|快讯|利好|利空|财报|业绩|研报|分析|投研|研判|预测|展望|政策|公告|事件|动态|逻辑|业务|主营|基本面|题材|概念|赛道|核心|催化|估值|订单|产能|看点|前景|龙头|份额|壁垒|竞争力|仔细|详细|深度|全面|怎么看|能不能买|建仓|调仓|评价|口碑|推荐|好吃|哪家|排行|攻略|楼层|新开|电话|营业时间)"
@@ -419,9 +456,12 @@ def _get_shared_http_client() -> httpx.AsyncClient:
 
 
 
-def _enrich_local_query(query: str) -> str:
+def _enrich_local_query(query: str, conn=None) -> str:
     q = (query or "").strip()
-    city = _default_local_city()
+    city = _default_local_city(conn)
+    exp_cities = _find_explicit_cities(q)
+    if any(c != city for c in exp_cities):
+        return q
     if LOCAL_CUE_RE.search(q) and not STOCK_CUE_RE.search(q) and not COMMODITY_CUE_RE.search(q) and (city not in q):
         return f"{city} {q}"
     return q
@@ -564,13 +604,27 @@ async def _search_realtime_stock(query: str) -> str:
         req_timeout = httpx.Timeout(4.0, connect=1.8)
         # 1. Extract candidate stock keywords from query
         candidate_kw = STOCK_CLEAN_STOPWORDS.sub(" ", norm_query).strip()
-        tokens = [t.strip() for t in re.split(r"[\s,，、/和与及]+", candidate_kw) if len(t.strip()) >= 2]
+        tokens = [
+            re.sub(r"^(?:一下|下)+", "", t.strip())
+            for t in re.split(r"[\s,，、/和与及]+", candidate_kw)
+            if len(re.sub(r"^(?:一下|下)+", "", t.strip())) >= 2
+        ]
         if "紫光" in norm_query and "紫光股份" not in tokens and "紫光国微" not in tokens:
             tokens.extend(["紫光股份", "紫光国微"])
 
         quote_codes = ["sh000001", "sz399001", "sz399006", "hkHSI"]
+        for kw_tup, pre_code in (
+            (("纳斯达克", "纳指"), "us.IXIC"),
+            (("道琼斯", "道指"), "us.DJI"),
+            (("标普500", "标普"), "us.INX"),
+            (("科创50", "科创板指"), "sh000688"),
+            (("沪深300",), "sh000300"),
+            (("北证50",), "bj899050"),
+        ):
+            if any(k in norm_query for k in kw_tup) and pre_code not in quote_codes:
+                quote_codes.append(pre_code)
         for tok in tokens[:5]:
-            if tok in ("大盘", "指数", "上证", "上证指数", "深证", "创业板", "恒生", "A股", "港股", "美股"):
+            if tok in ("大盘", "指数", "上证", "上证指数", "沪指", "深证", "深成指", "深证成指", "创业板", "创业板指", "恒生", "恒指", "恒生指数", "A股", "港股", "美股"):
                 continue
             try:
                 sr = await client.get(
@@ -583,7 +637,10 @@ async def _search_realtime_stock(query: str) -> str:
                 raw = re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m.group(1), 16)), sr.text)
                 matches = re.findall(r"(sh|sz|bj|hk|us)~([A-Za-z0-9._]+)~([^~]+)~", raw)
                 for mkt, code, _ in matches[:2]:
-                    clean_code = code.split(".")[0].upper() if mkt == "us" else code
+                    if mkt == "us":
+                        clean_code = ("." + code[1:].split(".")[0].upper()) if code.startswith(".") else code.split(".")[0].upper()
+                    else:
+                        clean_code = code
                     qcode = f"{mkt}{clean_code}"
                     if qcode not in quote_codes:
                         quote_codes.append(qcode)
@@ -698,9 +755,9 @@ def _format_amap_pois(pois: list, limit: int = 10, title: str = "【高德地图
 
 
 async def _amap_geocode_poi(
-    client: httpx.AsyncClient, amap_key: str, place_name: str, city: str = ""
+    client: httpx.AsyncClient, amap_key: str, place_name: str, city: str = "", conn=None
 ) -> Optional[Tuple[str, str]]:
-    city = city or _default_local_city()
+    city = city or _default_local_city(conn)
     resp = await client.get(
         "https://restapi.amap.com/v3/place/text",
         params={"key": amap_key, "keywords": place_name, "city": city, "citylimit": "true", "offset": 1},
@@ -717,10 +774,14 @@ async def _amap_geocode_poi(
     return None
 
 
-async def _search_amap_poi(amap_key: str, query: str, max_results: int = 10) -> str:
+async def _search_amap_poi(amap_key: str, query: str, max_results: int = 10, conn=None) -> str:
     if not amap_key:
         return ""
-    local_city = _default_local_city()
+    default_city = _default_local_city(conn)
+    exp_cities = _find_explicit_cities(query)
+    non_local = [c for c in exp_cities if c != default_city]
+    local_city = non_local[0] if (non_local and default_city not in exp_cities) else default_city
+    is_other_city = (local_city != default_city)
     clean_kw = re.sub(rf"^{re.escape(local_city)}市?\s*", "", query).strip() or query
     sections = []
     try:
@@ -739,9 +800,11 @@ async def _search_amap_poi(amap_key: str, query: str, max_results: int = 10) -> 
                 orig_name = route_m.group("orig").strip()
                 dest_name = route_m.group("dest").strip()
                 if orig_name and dest_name:
+                    orig_city = (_find_explicit_cities(orig_name) or [local_city])[0]
+                    dest_city = (_find_explicit_cities(dest_name) or [local_city])[0]
                     orig_geo, dest_geo = await asyncio.gather(
-                        _amap_geocode_poi(client, amap_key, orig_name),
-                        _amap_geocode_poi(client, amap_key, dest_name),
+                        _amap_geocode_poi(client, amap_key, orig_name, city=orig_city, conn=conn),
+                        _amap_geocode_poi(client, amap_key, dest_name, city=dest_city, conn=conn),
                     )
                 else:
                     orig_geo, dest_geo = None, None
@@ -784,9 +847,16 @@ async def _search_amap_poi(amap_key: str, query: str, max_results: int = 10) -> 
         # 2. Detect landmark + around search (e.g. 朝阳大悦城 + 韩餐/停车场)
         landmark_target = None
         for pat, std_name in LANDMARK_PATTERNS:
+            if is_other_city and std_name in BEIJING_ONLY_LANDMARKS:
+                continue
             if pat.search(clean_kw):
                 landmark_target = std_name
                 break
+        if landmark_target is None and is_other_city:
+            for pat, std_name in GENERIC_LANDMARK_PATTERNS:
+                if pat.search(clean_kw):
+                    landmark_target = std_name
+                    break
 
         around_keywords = ""
         around_types = ""
@@ -798,7 +868,7 @@ async def _search_amap_poi(amap_key: str, query: str, max_results: int = 10) -> 
 
         if landmark_target and (around_keywords or around_types):
             try:
-                lm_geo = await _amap_geocode_poi(client, amap_key, landmark_target, city=local_city)
+                lm_geo = await _amap_geocode_poi(client, amap_key, landmark_target, city=local_city, conn=conn)
                 if lm_geo:
                     around_params = {
                         "key": amap_key,
@@ -861,7 +931,7 @@ async def _search_amap_poi(amap_key: str, query: str, max_results: int = 10) -> 
         return ""
 
 
-async def _search_metaso(api_key: str, query: str, max_results: int) -> str:
+async def _search_metaso(api_key: str, query: str, max_results: int, conn=None) -> str:
     """调用秘塔搜索API（修复snippet丢失Bug并过滤异地同名商圈干扰）"""
     url = "https://metaso.cn/api/v1/search"
     headers = {
@@ -894,7 +964,7 @@ async def _search_metaso(api_key: str, query: str, max_results: int) -> str:
     if not isinstance(webpages, list) or not webpages:
         return ""
 
-    local_city = _default_local_city()
+    local_city = _default_local_city(conn)
     is_local_city_query = local_city in query
     lines = ["【秘塔网页搜索结果】"]
     kept = 0
@@ -977,7 +1047,7 @@ async def _web_search_impl(conn: "ConnectionHandler", query: str = None):
     if not query:
         return ActionResponse(Action.REQLLM, "请提供搜索关键词。", None)
     started = time.monotonic()
-    effective_query = _enrich_local_query(query)
+    effective_query = _enrich_local_query(query, conn)
     cfg = ((conn.config or {}).get("plugins") or {}).get("web_search") or {}
     from core.admin import config_store
     raw_mk = str(cfg.get("metaso_key") or "").strip()
@@ -1014,12 +1084,22 @@ async def _web_search_impl(conn: "ConnectionHandler", query: str = None):
         fast = await asyncio.gather(*([_search_realtime_commodities(query)] if is_commodity else []),
                                     *([_search_realtime_stock(query)] if is_stock else []), return_exceptions=True)
         joined = "\n\n".join(r.strip() for r in fast if isinstance(r, str) and r.strip())
-        if joined and ("最新价:" in joined or (PURE_INDEX_CUE_RE.search(query) and "大盘参考：" in joined)):
+        _def_idx_toks = frozenset({
+            "大盘", "指数", "上证", "上证指数", "沪指", "深证", "深成指", "深证成指",
+            "创业板", "创业板指", "恒生", "恒指", "恒生指数", "A股", "港股", "股市",
+        })
+        _q_toks = [
+            re.sub(r"^(?:一下|下)+", "", t.strip())
+            for t in re.split(r"[\s,，、/和与及]+", STOCK_CLEAN_STOPWORDS.sub(" ", (query or "").strip()).strip())
+            if len(re.sub(r"^(?:一下|下)+", "", t.strip())) >= 2
+        ]
+        _is_default_idx_only = bool(PURE_INDEX_CUE_RE.search(query) and all(t in _def_idx_toks for t in _q_toks))
+        if joined and ("最新价:" in joined or (_is_default_idx_only and "大盘参考：" in joined)):
             return done(joined, "实时行情快返")
 
     # 快返 2：同城两地驾车距离/路线，高德算路
     if amap_key and not is_stock and not is_commodity and not needs_deep_web and ROUTE_RE.search(effective_query):
-        route = await _search_amap_poi(amap_key, effective_query, max_results=6)
+        route = await _search_amap_poi(amap_key, effective_query, max_results=6, conn=conn)
         if route and "【高德地图实时驾车路线】" in route:
             return done(route, "高德路线快返")
 
@@ -1032,12 +1112,12 @@ async def _web_search_impl(conn: "ConnectionHandler", query: str = None):
     if is_stock:
         tasks.append(_search_realtime_stock(query))
     if amap_key and LOCAL_CUE_RE.search(effective_query) and not is_stock and not is_commodity:
-        tasks.append(_search_amap_poi(amap_key, effective_query, max_results=10))
+        tasks.append(_search_amap_poi(amap_key, effective_query, max_results=10, conn=conn))
 
     async def metaso():
         try:
             q = _build_deep_stock_metaso_query(effective_query) if (is_stock and needs_deep_web) else effective_query
-            return await _search_metaso(metaso_key, q, max_results)
+            return await _search_metaso(metaso_key, q, max_results, conn=conn)
         except Exception as e:
             logger.bind(tag=TAG).warning(f"秘塔搜索失败: {type(e).__name__}")
             return ""

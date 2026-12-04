@@ -2989,7 +2989,7 @@ function renderWeatherPage() {
   const windLbl = n.wind_dir || '风向风力';
   const windVal = n.wind_scale ? `${n.wind_scale} 级` : '--';
   const precipVal = n.precip != null && n.precip !== '' ? `${n.precip} mm` : (d0.precip ? `${d0.precip} mm` : '0.0 mm');
-  const dewCloud = `${n.dew != null && n.dew !== '' ? n.dew + '°' : '--'} / ${n.cloud != null && n.cloud !== '' ? n.cloud + '%' : '--'}`;
+  const dewCloud = `${n.dew != null && n.dew !== '' ? n.dew + '°' : '--'}/${n.cloud != null && n.cloud !== '' ? n.cloud + '%' : '--'}`;
   const stats = [
     ['体感温度', n.feels != null && n.feels !== '' ? `${n.feels}°` : '--'],
     ['相对湿度', n.humidity != null && n.humidity !== '' ? `${n.humidity}%` : '--'],
@@ -3003,8 +3003,10 @@ function renderWeatherPage() {
   $('wpStats').innerHTML = stats.map(([k, v]) => `<div class="wp-st"><span>${esc(k)}</span><b>${esc(v)}</b></div>`).join('');
 
   $('wpAirPill').innerHTML = airBadge;
-  setText($('wpAirPri'), air && air.primary ? `首要污染物 ${air.primary}` : (air && air.aqi ? '国标实时监测' : ''));
+  setText($('wpAirPri'), air && air.primary ? `${matchMedia('(orientation: portrait)').matches ? '首要' : '首要污染物'} ${air.primary}` : (air && air.aqi ? '国标实时监测' : ''));
   setText($('wpAirAdv'), airAdviceText(air) || (air && air.aqi ? `当前空气质量${air.category || ''}（AQI ${air.aqi}），适宜日常起居与出行。` : '正在获取空气质量与污染物分项…'));
+  { const adv = $('wpAirAdv'), only = air && air.advice ? airAdviceText({ advice: air.advice }) : '';   // 2026-11-29：放不下就只写建议
+    if (only && adv.scrollHeight > adv.clientHeight + 1) setText(adv, only); }
   const defPols = [['PM2.5', '--', 'μg/m³'], ['PM10', '--', 'μg/m³'], ['NO₂', '--', 'μg/m³'], ['O₃', '--', 'μg/m³'], ['SO₂', '--', 'μg/m³'], ['CO', '--', 'mg/m³']];
   const pols = air && Array.isArray(air.pollutants) && air.pollutants.length
     ? air.pollutants.slice(0, 6).map(p => [p.name, p.value || '--', p.unit || 'μg/m³'])
@@ -3031,16 +3033,17 @@ function renderWeatherPage() {
     $('wpIdxs').innerHTML = ['穿衣', '感冒', '运动', '紫外线', '舒适度', '洗车'].map(nm => `<div class="wp-idx"><span>${nm}</span><b>--</b></div>`).join('');
   }
 
-  renderWpHourly(Array.isArray(d.hourly) ? d.hourly : []);
+  renderWpHourly(Array.isArray(d.hourly) ? d.hourly : [], Array.isArray(d.hourly));
   renderWpDays(daily, n.temp);
 }
 
-function renderWpHourly(hourly) {
+function renderWpHourly(hourly, loaded) {
   const tr = $('wpHTrack');
   if (!hourly.length) {
-    setText($('wpH24Sub'), '正在加载 24 小时逐时预报…');
+    // 2026-12-03 Claude：详情到了但这次没带逐小时预报（服务端 5 分钟内会重取），不再一直显示「正在加载」
+    setText($('wpH24Sub'), loaded ? '逐小时预报这次没取到' : '正在加载 24 小时逐时预报…');
     tr.style.width = '100%';
-    tr.innerHTML = '<div style="margin:auto;color:var(--t3);font-size:18px">正在获取逐小时天气趋势…</div>';
+    tr.innerHTML = `<div style="margin:auto;color:var(--t3);font-size:18px">${loaded ? '过几分钟再打开，或点右上角刷新' : '正在获取逐小时天气趋势…'}</div>`;
     return;
   }
   const colW = 76, W = hourly.length * colW;
@@ -3063,8 +3066,8 @@ function renderWpHourly(hourly) {
     const pop = parseInt(h.pop, 10) || 0;
     const sub = pop >= 10 ? `<span class="wp-hpop wet">降水 ${pop}%</span>` : `<span class="wp-hpop">${esc(h.text || '')}</span>`;
     const wdShort = h.wind_dir ? (h.wind_dir.length > 2 ? h.wind_dir.replace(/风$/, '') : h.wind_dir) : '';  // 3 字方位去掉「风」
-    const wnd = wdShort ? `${wdShort}${h.wind_scale ? ' ' + h.wind_scale + '级' : ''}` : '';
-    return `<div class="wp-hcol"><div class="wp-htop"><span class="wp-hhm num">${esc(i === 0 ? '接下来' : h.time)}</span>${wIcon(h.icon)}${sub}</div><span class="wp-hwind">${esc(wnd)}</span></div>`;
+    const wnd = wdShort ? `${esc(wdShort)}${h.wind_scale ? '<br>' + esc(h.wind_scale) + '级' : ''}` : '';   // 2026-11-29：方向、风力分两行
+    return `<div class="wp-hcol"><div class="wp-htop"><span class="wp-hhm num">${esc(i === 0 ? '接下来' : h.time)}</span>${wIcon(h.icon)}${sub}</div><span class="wp-hwind">${wnd}</span></div>`;
   }).join('');
   tr.style.width = `${W}px`;
   tr.innerHTML = svgHtml + colsHtml;
