@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" id="metaTheme" content="#0a101c">
+<meta name="theme-color" id="metaTheme" content="#120d2a">
 <meta name="referrer" content="no-referrer">
 <title>管理后台 · 联想 View</title>
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
@@ -12,36 +12,36 @@
 <style>
 /* ===== 2026-11-20 Claude：联想 View 管理后台。颜色、圆角、图标和手机页（对讲、拍题、学习陪伴）一套 ===== */
 :root {
-  --bg: #0a101c; --surface: #121a2b; --surface-2: #1d2840; --line: #232e45;
-  --text: #f2f5fb; --muted: #b4bfd4; --dim: #8a96ad;
-  --ok: #3ddc97; --warn: #f5c04a; --danger: #ff6b6b; --accent: #5ab8ff;
-  --on-fill: #0a101c; --edge: transparent;
-  --ok-soft: #14291f; --ok-ink: #8ff0c4; --acc-soft: #17243a; --acc-ink: #a9dcff;
-  --warn-soft: #2f2814; --warn-ink: #f5d27a; --bad-soft: #33201f; --bad-ink: #ffb3b3; --bad-line: #6a3036;
-  --toast-bg: #1b2538; --toast-fg: #f2f5fb; --shade: rgba(4, 7, 13, .62);
+  --bg: #120d2a; --surface: #1b1538; --surface-2: #261e4b; --line: #342960;
+  --text: #f5f2ff; --muted: #c5bce0; --dim: #9186b5;
+  --ok: #46e0a8; --warn: #f5c458; --danger: #ff7582; --accent: #b388ff;
+  --on-fill: #120d2a; --edge: transparent;
+  --ok-soft: #162b30; --ok-ink: #8ef2cc; --acc-soft: #2b2054; --acc-ink: #e4d4ff;
+  --warn-soft: #34271e; --warn-ink: #f7d683; --bad-soft: #3f1d2e; --bad-ink: #ffb3bd; --bad-line: #733248;
+  --toast-bg: #241b47; --toast-fg: #f5f2ff; --shade: rgba(8, 5, 20, .64);
   --tb: 112px;
   color-scheme: dark;
 }
 @media (prefers-color-scheme: light) {
   :root:not([data-theme="dark"]) {
-    --bg: #e3dbce; --surface: #f6f2ea; --surface-2: #e8e1d5; --line: #d6cdbf;
-    --text: #18191b; --muted: #46484d; --dim: #5a5c61;
-    --ok: #216e37; --warn: #926400; --danger: #bf2a2a; --accent: #0b7470;
-    --on-fill: #faf8f4; --edge: #d6cdbf;
-    --ok-soft: #d2e6d6; --ok-ink: #216e37; --acc-soft: #c7dfda; --acc-ink: #0b6864;
-    --warn-soft: #eed9b6; --warn-ink: #84510a; --bad-soft: #efc9c9; --bad-ink: #a82626; --bad-line: #dfa6a6;
-    --toast-bg: #18191b; --toast-fg: #f8f6f2; --shade: rgba(24, 25, 27, .38);
+    --bg: #e5edf8; --surface: #f7f9fd; --surface-2: #e6edf7; --line: #cfdcef;
+    --text: #131c33; --muted: #43506c; --dim: #677594;
+    --ok: #1f7a4c; --warn: #9c6a00; --danger: #c4313b; --accent: #3568d4;
+    --on-fill: #f7f9fd; --edge: #cfdcef;
+    --ok-soft: #d4eee4; --ok-ink: #1f7a4c; --acc-soft: #dce9fc; --acc-ink: #1f48a3;
+    --warn-soft: #f7e8cc; --warn-ink: #8a5409; --bad-soft: #f8d8df; --bad-ink: #a82842; --bad-line: #e8adb6;
+    --toast-bg: #131c33; --toast-fg: #f7f9fd; --shade: rgba(19, 28, 51, .38);
     color-scheme: light;
   }
 }
 :root[data-theme="light"] {
-  --bg: #e3dbce; --surface: #f6f2ea; --surface-2: #e8e1d5; --line: #d6cdbf;
-  --text: #18191b; --muted: #46484d; --dim: #5a5c61;
-  --ok: #216e37; --warn: #926400; --danger: #bf2a2a; --accent: #0b7470;
-  --on-fill: #faf8f4; --edge: #d6cdbf;
-  --ok-soft: #d2e6d6; --ok-ink: #216e37; --acc-soft: #c7dfda; --acc-ink: #0b6864;
-  --warn-soft: #eed9b6; --warn-ink: #84510a; --bad-soft: #efc9c9; --bad-ink: #a82626; --bad-line: #dfa6a6;
-  --toast-bg: #18191b; --toast-fg: #f8f6f2; --shade: rgba(24, 25, 27, .38);
+  --bg: #e5edf8; --surface: #f7f9fd; --surface-2: #e6edf7; --line: #cfdcef;
+  --text: #131c33; --muted: #43506c; --dim: #677594;
+  --ok: #1f7a4c; --warn: #9c6a00; --danger: #c4313b; --accent: #3568d4;
+  --on-fill: #f7f9fd; --edge: #cfdcef;
+  --ok-soft: #d4eee4; --ok-ink: #1f7a4c; --acc-soft: #dce9fc; --acc-ink: #1f48a3;
+  --warn-soft: #f7e8cc; --warn-ink: #8a5409; --bad-soft: #f8d8df; --bad-ink: #a82842; --bad-line: #e8adb6;
+  --toast-bg: #131c33; --toast-fg: #f7f9fd; --shade: rgba(19, 28, 51, .38);
   color-scheme: light;
 }
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -2046,7 +2046,7 @@ function applyTheme(pref) {
     localStorage.setItem('tutor-mob-theme', pref);
   } catch (e) {}
   const dark = pref === 'dark' || (pref === 'auto' && darkMq.matches);
-  $('metaTheme').content = dark ? '#0a101c' : '#e3dbce';
+  $('metaTheme').content = dark ? '#120d2a' : '#e5edf8';
   const icon = pref === 'light' ? 'sun' : pref === 'dark' ? 'moon' : 'auto';
   const lbl = '深浅色：' + (pref === 'light' ? '浅色' : pref === 'dark' ? '深色' : '跟随系统');
   for (const id of ['themeBtn', 'themeBtnSide']) { const b = $(id); b.innerHTML = ico(icon); b.setAttribute('aria-label', lbl); b.title = lbl; }

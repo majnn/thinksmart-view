@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="theme-color" content="#e3dbce" id="metaThemeColor">
+<meta name="theme-color" content="#e5edf8" id="metaThemeColor">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="AI拍题">
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
@@ -22,40 +22,40 @@ try { if (window.parent !== window && new URLSearchParams(location.search).get('
     var dark = saved === 'dark' || (saved === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
     var m = document.getElementById('metaThemeColor');
-    if (m) m.setAttribute('content', dark ? '#0a101c' : '#e3dbce');
+    if (m) m.setAttribute('content', dark ? '#120d2a' : '#e5edf8');
   } catch (e) {}
 })();
 </script>
 <style>
 :root, html[data-theme="light"] {
-  --bg: #e3dbce;
-  --panel: #f6f2ea;
-  --panel-2: #e8e1d5;
-  --line: #d4cab9;
-  --text: #18191b;
-  --muted: #4a4d55;
-  --dim: #6e727b;
-  --accent: #0b7470;
-  --accent-ink: #faf8f4;
-  --amber: #9c5b08;
-  --amber-bg: #fdf4e2;
-  --aux: #d63336;
-  --ok-bg: #d4eae3;
+  --bg: #e5edf8;
+  --panel: #f7f9fd;
+  --panel-2: #e6edf7;
+  --line: #cfdcef;
+  --text: #131c33;
+  --muted: #43506c;
+  --dim: #677594;
+  --accent: #3568d4;
+  --accent-ink: #f7f9fd;
+  --amber: #8a5409;
+  --amber-bg: #f7e8cc;
+  --aux: #c4313b;
+  --ok-bg: #dce9fc;
 }
 html[data-theme="dark"] {
-  --bg: #0b1322;
-  --panel: #131e33;
-  --panel-2: #1b2944;
-  --line: #283a5a;
-  --text: #eef3fb;
-  --muted: #a6b4cc;
-  --dim: #7686a3;
-  --accent: #22d68a;
-  --accent-ink: #062115;
-  --amber: #f5c04a;
-  --amber-bg: #241d10;
-  --aux: #ff6b6b;
-  --ok-bg: #142c22;
+  --bg: #120d2a;
+  --panel: #1b1538;
+  --panel-2: #261e4b;
+  --line: #342960;
+  --text: #f5f2ff;
+  --muted: #c5bce0;
+  --dim: #9186b5;
+  --accent: #b388ff;
+  --accent-ink: #120d2a;
+  --amber: #f5c458;
+  --amber-bg: #34271e;
+  --aux: #ff7582;
+  --ok-bg: #271d4d;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 html, body {
@@ -162,7 +162,7 @@ html[data-theme="light"] .stage-box { background: #dad2c4; }
 .c-hdl.sw { left: -16px; bottom: -16px; }
 .c-hdl.se { right: -16px; bottom: -16px; }
 .done-mark {
-  position: absolute; border: 1px dashed #0b7470; border-radius: 5px;
+  position: absolute; border: 1px dashed #3568d4; border-radius: 5px;
   background: rgba(11, 116, 112, 0.12); pointer-events: none;
 }
 html[data-theme="dark"] .done-mark { border-color: #22d68a; background: rgba(34, 214, 138, 0.12); }
@@ -237,8 +237,8 @@ html[data-theme="dark"] .done-mark { border-color: #22d68a; background: rgba(34,
 .toast.show { opacity: 1; }
 
 /* ===== 2026-11-18 Claude：和手机对讲页一套样子——深色用主页的底色和蓝色强调，顶栏同样的图标按钮，图标代替表情，字不小于 13px ===== */
-html[data-theme="dark"] { --bg: #0a101c; --panel: #121a2b; --panel-2: #1d2840; --line: #232e45; --text: #f2f5fb; --muted: #b4bfd4; --dim: #8a96ad;
-  --accent: #5ab8ff; --accent-ink: #0a101c; --ok-bg: #17243a; }
+html[data-theme="dark"] { --bg: #120d2a; --panel: #1b1538; --panel-2: #261e4b; --line: #342960; --text: #f5f2ff; --muted: #c5bce0; --dim: #9186b5;
+  --accent: #b388ff; --accent-ink: #120d2a; --ok-bg: #271d4d; }
 svg.mi { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex-shrink: 0; vertical-align: -4px; }
 .logo-badge { display: none; }
 .hdr-title { font-size: 20px; line-height: 26px; }
@@ -283,7 +283,7 @@ html[data-theme="dark"] .done-mark span { background: #22d68a; color: #062115; }
   color: var(--accent); font-size: 15px; line-height: 20px; font-weight: 700; cursor: pointer;
   display: flex; align-items: center; justify-content: center; gap: 6px;
 }
-html[data-theme="light"] .btn-draft { color: #07524e; border-color: #0b7470; background: #e6f4f1; }
+html[data-theme="light"] .btn-draft { color: #1f48a3; border-color: #3568d4; background: #e8f1fd; }
 .btn-draft:disabled { opacity: 0.52; cursor: default; }
 .cand-mark {
   position: absolute; border: 2px dashed rgba(245, 166, 35, 0.82); border-radius: 7px;
@@ -326,12 +326,12 @@ html[data-theme="light"] .btn-draft { color: #07524e; border-color: #0b7470; bac
   position: absolute; border: 2px solid #22d68a; border-radius: 6px;
   background: rgba(34, 214, 138, 0.09); pointer-events: none;
 }
-html[data-theme="light"] .chk-ok-mark { border-color: #0b7470; background: rgba(11, 116, 112, 0.08); }
+html[data-theme="light"] .chk-ok-mark { border-color: #3568d4; background: rgba(53, 104, 212, 0.08); }
 .chk-ok-mark span {
   position: absolute; right: 2px; top: -20px; height: 19px; padding: 0 6px; border-radius: 5px;
   background: #22d68a; color: #062115; font-size: 11px; line-height: 19px; font-weight: 700; white-space: nowrap;
 }
-html[data-theme="light"] .chk-ok-mark span { background: #0b7470; color: #ffffff; }
+html[data-theme="light"] .chk-ok-mark span { background: #3568d4; color: #ffffff; }
 .chk-fix-mark {
   position: absolute; border: 2px solid #ff6b6b; border-radius: 6px;
   background: rgba(255, 107, 107, 0.12); pointer-events: none;
@@ -344,7 +344,7 @@ html[data-theme="light"] .chk-fix-mark { border-color: #d63336; background: rgba
 }
 html[data-theme="light"] .chk-pill { background: #d63336; color: #ffffff; }
 #liveStageActs #btnPrintSheet { grid-column: 1 / -1; background: var(--panel-2); border-color: var(--accent); color: var(--accent); }
-html[data-theme="light"] #liveStageActs #btnPrintSheet { color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] #liveStageActs #btnPrintSheet { color: #1f48a3; border-color: #3568d4; }
 .print-modal {
   position: fixed; inset: 0; background: rgba(10, 16, 28, 0.78); z-index: 55;
   display: none; align-items: center; justify-content: center; padding: 14px; overflow-y: auto;
@@ -363,7 +363,7 @@ html[data-theme="light"] #liveStageActs #btnPrintSheet { color: #07524e; border-
   color: var(--text); font-size: 14px; font-weight: 700; cursor: pointer;
 }
 .pm-btn.on { border-color: var(--accent); background: var(--ok-bg); color: var(--accent); }
-html[data-theme="light"] .pm-btn.on { color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .pm-btn.on { color: #1f48a3; border-color: #3568d4; }
 .print-list { max-height: 176px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
 .print-item {
   padding: 8px 10px; border-radius: 10px; background: var(--panel-2); border: 1px solid var(--line);
@@ -385,7 +385,7 @@ html[data-theme="light"] .pm-btn.on { color: #07524e; border-color: #0b7470; }
   color: var(--accent); font-size: 14px; line-height: 40px; font-weight: 700;
   text-align: center; text-decoration: none; cursor: pointer;
 }
-html[data-theme="light"] .print-dl-btn { color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .print-dl-btn { color: #1f48a3; border-color: #3568d4; }
 @media print {
   body.print-sheet-ready > *:not(#printModal) { display: none !important; }
   body.print-sheet-ready #printModal { position: static !important; display: block !important; background: #ffffff !important; padding: 0 !important; }
@@ -422,7 +422,7 @@ html[data-embed] #btnTheme { display: none; }
   color: var(--text); font-size: 13px; line-height: 34px; font-weight: 700; cursor: pointer;
 }
 .mob-cw-btn.on { border-color: var(--accent); background: var(--ok-bg); color: var(--accent); }
-html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .mob-cw-btn.on { color: #1f48a3; border-color: #3568d4; }
 .mob-cw-chips { display: flex; flex-direction: column; gap: 6px; }
 .mob-cw-chip {
   width: 100%; text-align: left; padding: 8px 10px; border-radius: 10px; border: 1px solid var(--line);
@@ -787,7 +787,7 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
   function applyTheme() {
     const dark = themePref === 'dark' || (themePref === 'auto' && window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches);
     document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
-    $('metaThemeColor').setAttribute('content', dark ? '#0a101c' : '#e3dbce');
+    $('metaThemeColor').setAttribute('content', dark ? '#120d2a' : '#e5edf8');
     $('btnTheme').innerHTML = `<svg class="mi"><use href="#mi-${themePref === 'light' ? 'sun' : (themePref === 'dark' ? 'moon' : 'auto')}"/></svg>`;
     $('btnTheme').setAttribute('aria-label', '深浅色：' + (themePref === 'light' ? '浅色' : (themePref === 'dark' ? '深色' : '自动')));
   }
@@ -2503,7 +2503,7 @@ html[data-theme="light"] .mob-cw-btn.on { color: #07524e; border-color: #0b7470;
       const maxQLines = items.length >= 6 ? 3 : 4;
       items.forEach((it, idx) => {
         const y0 = topY + idx * slotH;
-        ctx.fillStyle = '#0b7470';
+        ctx.fillStyle = '#3568d4';
         ctx.font = `700 ${denseSheet ? 22 : 24}px "PingFang SC", "Noto Sans CJK SC", sans-serif`;
         ctx.fillText(`【第 ${idx + 1} 题 · ${it.tag || '靶向巩固'}】`, 72, y0 + 26);
 

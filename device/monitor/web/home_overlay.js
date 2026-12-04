@@ -34,27 +34,27 @@
 
   const style = document.createElement('style');
   style.textContent = `
-  #tsHomeLayer{position:fixed;inset:0;z-index:9000;background:#0a111e;display:block;opacity:0;visibility:hidden;pointer-events:none;contain:strict;transform:translate3d(0,0,0);backface-visibility:hidden;transition:opacity .12s cubic-bezier(.4,0,.2,1),visibility 0s linear .12s}
-  #tsHomeLayer iframe{border:0;width:100%;height:100%;display:block;background:#0a111e;backface-visibility:hidden}
+  #tsHomeLayer{position:fixed;inset:0;z-index:9000;background:#120d2a;display:block;opacity:0;visibility:hidden;pointer-events:none;contain:strict;transform:translate3d(0,0,0);backface-visibility:hidden;transition:opacity .12s cubic-bezier(.4,0,.2,1),visibility 0s linear .12s}
+  #tsHomeLayer iframe{border:0;width:100%;height:100%;display:block;background:#120d2a;backface-visibility:hidden}
   html.ts-homeload #tsHomeLayer{opacity:1;visibility:visible;pointer-events:auto;transition:none}
   html.ts-homeload #tsHomeLayer iframe{opacity:0;pointer-events:none}
   html.ts-home #tsHomeLayer{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .135s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
   html.ts-sub-opaque #tsHomeLayer{visibility:hidden!important;pointer-events:none!important;transition:none!important}
-  #tsSubLayer{position:fixed;inset:0;z-index:9100;background:#0a111e;display:block;opacity:0;visibility:hidden;pointer-events:none;contain:strict;transform:translate3d(0,0,0);backface-visibility:hidden;transition:opacity .115s cubic-bezier(.4,0,.2,1),visibility 0s linear .115s}
-  #tsSubLayer iframe{position:absolute;inset:0;border:0;width:100%;height:100%;display:block;visibility:hidden;pointer-events:none;z-index:0;background:#0a111e;backface-visibility:hidden}
+  #tsSubLayer{position:fixed;inset:0;z-index:9100;background:#120d2a;display:block;opacity:0;visibility:hidden;pointer-events:none;contain:strict;transform:translate3d(0,0,0);backface-visibility:hidden;transition:opacity .115s cubic-bezier(.4,0,.2,1),visibility 0s linear .115s}
+  #tsSubLayer iframe{position:absolute;inset:0;border:0;width:100%;height:100%;display:block;visibility:hidden;pointer-events:none;z-index:0;background:#120d2a;backface-visibility:hidden}
   #tsSubLayer.ready iframe.active,#tsSubLayer iframe.leaving{visibility:visible;z-index:1}
   html.ts-sub #tsSubLayer.ready iframe.active{pointer-events:auto}
-  #tsSubLoading{position:absolute;inset:0;z-index:2;display:none;align-items:center;justify-content:center;flex-direction:column;gap:20px;background:radial-gradient(500px 350px at 50% 45%,#1b3154,#0a111e);color:#b8cee9;font:700 23px -apple-system,"Noto Sans CJK SC",sans-serif;pointer-events:none}
+  #tsSubLoading{position:absolute;inset:0;z-index:2;display:none;align-items:center;justify-content:center;flex-direction:column;gap:20px;background:radial-gradient(500px 350px at 50% 45%,#352154,#120d2a);color:#d0c4ed;font:700 23px -apple-system,"Noto Sans CJK SC",sans-serif;pointer-events:none}
   html.ts-sub #tsSubLayer:not(.ready) #tsSubLoading{display:flex}
-  #tsSubLoading .ts-dots{display:flex;gap:10px}#tsSubLoading i{width:9px;height:9px;border-radius:50%;background:#81cefc}
+  #tsSubLoading .ts-dots{display:flex;gap:10px}#tsSubLoading i{width:9px;height:9px;border-radius:50%;background:#c49bff}
   html.ts-sub #tsSubLayer:not(.ready) #tsSubLoading i{animation:tsLoad 1.2s steps(8) infinite alternate}
   #tsSubLoading i:nth-child(2){animation-delay:.2s}#tsSubLoading i:nth-child(3){animation-delay:.4s}
   @keyframes tsLoad{from{opacity:.25;transform:translateY(0)}to{opacity:1;transform:translateY(-5px)}}
   html.ts-sub #tsSubLayer{opacity:1;visibility:visible;pointer-events:auto;transition:opacity .135s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}
-  #tsSubErr{position:absolute;inset:0;z-index:3;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#0a111e;color:#e8f0fc;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif}
+  #tsSubErr{position:absolute;inset:0;z-index:3;display:none;flex-direction:column;align-items:center;justify-content:center;gap:18px;background:#120d2a;color:#f5f2ff;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif}
   #tsSubErr.show{display:flex}
-  #tsSubErr p{margin:0;font-size:22px;font-weight:700;color:#9fb2cd}
-  #tsSubErr button{height:54px;padding:0 28px;border:1px solid #8cb4ff40;border-radius:16px;background:#1b2b45;color:#eef4ff;font:700 18px -apple-system,"Noto Sans CJK SC",sans-serif;cursor:pointer;touch-action:manipulation}
+  #tsSubErr p{margin:0;font-size:22px;font-weight:700;color:#c5bce0}
+  #tsSubErr button{height:54px;padding:0 28px;border:1px solid #b58cff40;border-radius:16px;background:#261e4b;color:#f5f2ff;font:700 18px -apple-system,"Noto Sans CJK SC",sans-serif;cursor:pointer;touch-action:manipulation}
   .app{contain:layout style paint;transition:visibility 0s linear 0s}
   html.ts-homeload .app{visibility:hidden!important;pointer-events:none!important;transition:none!important}
   html.ts-xz-covered .app{visibility:hidden!important;pointer-events:none!important;transition:visibility 0s linear .14s}
@@ -69,36 +69,36 @@
   html.ts-home #settings.on,html.ts-home #wifi.on,html.ts-sub #settings.on,html.ts-sub #wifi.on{transition:opacity .14s cubic-bezier(.22,1,.36,1)!important}
   html.ts-sub #settings,html.ts-sub #wifi{transform:none;transition:none!important}
   html.ts-home #settings .sheet-bar,html.ts-home #settings .grid,html.ts-home #settings .panel,html.ts-home #wifi .sheet-bar,html.ts-home #wifi .panel,html.ts-sub #settings .sheet-bar,html.ts-sub #settings .grid,html.ts-sub #settings .panel,html.ts-sub #wifi .sheet-bar,html.ts-sub #wifi .panel{transform:none!important;transition:none!important}
-  #tsBrightness{height:48px;padding:0 19px;display:flex;align-items:center;gap:9px;border:1px solid #9ec2ff29;border-radius:15px;background:#19253a;color:#eaf2ff;font:700 19px -apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;-webkit-tap-highlight-color:transparent;touch-action:manipulation;cursor:pointer;flex-shrink:0;box-shadow:0 8px 22px rgba(0,0,0,.28);transition:transform .14s cubic-bezier(.22,1,.36,1),background-color .14s ease}
-  #tsBrightness:active{background:#263d5b;transform:scale(.95);transition:transform .05s ease-out,background-color .05s ease}#tsBrightness svg{width:22px;height:22px;color:#81cefc;flex-shrink:0}
-  #tsBrightness.monitor-brightness{height:48px;border-radius:13px;font-size:19px;font-weight:700;padding:0 19px;gap:9px;border:1px solid #9ec2ff29;background:#1a2840;color:#eaf2ff;box-shadow:none}
+  #tsBrightness{height:48px;padding:0 19px;display:flex;align-items:center;gap:9px;border:1px solid #c8a8ff2e;border-radius:15px;background:#241b47;color:#f5f2ff;font:700 19px -apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;-webkit-tap-highlight-color:transparent;touch-action:manipulation;cursor:pointer;flex-shrink:0;box-shadow:0 8px 22px rgba(6,3,18,.34);transition:transform .14s cubic-bezier(.22,1,.36,1),background-color .14s ease}
+  #tsBrightness:active{background:#342863;transform:scale(.95);transition:transform .05s ease-out,background-color .05s ease}#tsBrightness svg{width:22px;height:22px;color:#c49bff;flex-shrink:0}
+  #tsBrightness.monitor-brightness{height:48px;border-radius:13px;font-size:19px;font-weight:700;padding:0 19px;gap:9px;border:1px solid #c8a8ff2e;background:#241b47;color:#f5f2ff;box-shadow:none}
   #tsBrightness.monitor-brightness svg{width:22px;height:22px}
   @keyframes tsMsgDrop{from{opacity:0;transform:translate(-50%,-14px)}to{opacity:1;transform:translate(-50%,0)}}
   @keyframes tsAckRing{from{opacity:.85;transform:scale(.96)}to{opacity:0;transform:scale(1.14)}}
-  #tsMsgCard{position:fixed;z-index:9500;top:22px;left:50%;transform:translateX(-50%);width:800px;max-width:calc(100% - 40px);display:none;gap:20px;align-items:center;padding:20px 24px 20px 28px;border-radius:24px;background:#1b2436;border:1px solid #ffc85766;box-shadow:0 10px 26px #0008;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;color:#eef3fb;-webkit-user-select:none;user-select:none;contain:layout paint}
+  #tsMsgCard{position:fixed;z-index:9500;top:22px;left:50%;transform:translateX(-50%);width:800px;max-width:calc(100% - 40px);display:none;gap:20px;align-items:center;padding:20px 24px 20px 28px;border-radius:24px;background:#221942;border:1px solid #ffc85766;box-shadow:0 10px 26px #06031488;font-family:-apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;color:#f5f2ff;-webkit-user-select:none;user-select:none;contain:layout paint}
   #tsMsgCard.show{display:flex;animation:tsMsgDrop .26s cubic-bezier(.22,1,.36,1) backwards}
   #tsMsgCard .tm-b{flex:1;min-width:0}
   #tsMsgCard .tm-h{font-size:18px;font-weight:700;color:#ffd98a;display:flex;gap:8px;align-items:center}
   #tsMsgCard .tm-tag{display:inline-flex;align-items:center;gap:7px}
   #tsMsgCard .tm-tag svg{width:20px;height:20px;flex-shrink:0}
   #tsMsgCard .tm-t{font-size:28px;font-weight:700;line-height:1.42;margin-top:8px;word-break:break-all;max-height:162px;overflow:hidden;white-space:pre-line}
-  #tsMsgCard button{position:relative;height:70px;min-width:132px;padding:0 26px;border:0;border-radius:18px;background:#f5c04a;color:#0a101c;font:700 22px -apple-system,"Noto Sans CJK SC",sans-serif;cursor:pointer;touch-action:manipulation;flex-shrink:0;-webkit-tap-highlight-color:transparent;transition:transform .14s cubic-bezier(.22,1,.36,1),opacity .14s ease}
+  #tsMsgCard button{position:relative;height:70px;min-width:132px;padding:0 26px;border:0;border-radius:18px;background:#f5c458;color:#120d2a;font:700 22px -apple-system,"Noto Sans CJK SC",sans-serif;cursor:pointer;touch-action:manipulation;flex-shrink:0;-webkit-tap-highlight-color:transparent;transition:transform .14s cubic-bezier(.22,1,.36,1),opacity .14s ease}
   #tsMsgCard.show button::after{display:none}
   #tsMsgCard.settled button::after{animation:none;will-change:auto}
   #tsMsgCard button:active{opacity:.9;transform:scale(.95);transition:transform .05s ease-out}
   #tsMsgCard button:disabled{opacity:.6}
   @media(prefers-reduced-motion:reduce){#tsHomeLayer,#tsSubLayer,#tsSubLayer *,#tsMsgCard *,#tsMsgCard *::after{animation:none!important;transition:none!important}}
   /* 2026-11-12: brightness panel taller for the 深色 / 浅色 row and in the home page's colours; light versions of the overlay layers */
-  html.ts-light #tsHomeLayer,html.ts-light #tsHomeLayer iframe,html.ts-light #tsSubLayer,html.ts-light #tsSubLayer iframe,html.ts-light #tsSubErr{background:#e3dbce}
-  html.ts-light #tsSubLoading{background:#e3dbce;color:#424449}
-  html.ts-light #tsSubLoading i{background:#0f6d63}
-  html.ts-light #tsSubErr{color:#18191b}html.ts-light #tsSubErr p{color:#424449}
-  html.ts-light #tsSubErr button,html.ts-light #tsBrightFallback button{background:#f6f2ea;border-color:#d6cdbf;color:#18191b}
-  html.ts-light #tsBrightness,html.ts-light #tsBrightness.monitor-brightness{background:#f6f2ea;border-color:#d6cdbf;color:#18191b;box-shadow:0 6px 16px rgba(28,24,18,.12)}
-  html.ts-light #tsBrightness svg{color:#0f6d63}
-  html.ts-light #tsMsgCard{background:#f6f2ea;border-color:#dab984;color:#18191b;box-shadow:0 0 0 1px #dab984,0 10px 24px rgba(28,24,18,.18)}
-  html.ts-light #tsMsgCard .tm-h{color:#84510a}
-  html.ts-light #tsMsgCard button{background:#a26008;color:#faf8f4}
+  html.ts-light #tsHomeLayer,html.ts-light #tsHomeLayer iframe,html.ts-light #tsSubLayer,html.ts-light #tsSubLayer iframe,html.ts-light #tsSubErr{background:#e5edf8}
+  html.ts-light #tsSubLoading{background:#e5edf8;color:#43506c}
+  html.ts-light #tsSubLoading i{background:#3568d4}
+  html.ts-light #tsSubErr{color:#131c33}html.ts-light #tsSubErr p{color:#43506c}
+  html.ts-light #tsSubErr button,html.ts-light #tsBrightFallback button{background:#f7f9fd;border-color:#cfdcef;color:#131c33}
+  html.ts-light #tsBrightness,html.ts-light #tsBrightness.monitor-brightness{background:#f7f9fd;border-color:#cfdcef;color:#131c33;box-shadow:0 6px 16px rgba(25,42,86,.14)}
+  html.ts-light #tsBrightness svg{color:#3568d4}
+  html.ts-light #tsMsgCard{background:#f7f9fd;border-color:#e2c38d;color:#131c33;box-shadow:0 0 0 1px #e2c38d,0 10px 24px rgba(25,42,86,.16)}
+  html.ts-light #tsMsgCard .tm-h{color:#8a5409}
+  html.ts-light #tsMsgCard button{background:#b57418;color:#f7f9fd}
 
   /* ===== 2026-11-20 Claude：机器竖起来时整套页面转成竖屏（8090 底页和设置在 app.css 里自己转）=====
      主页、音乐、服务器的页面框转 90°（页面里拿到 800×1280，按各自的竖版排）；AI 讲题自己转，这里不转它的框；
@@ -113,18 +113,18 @@
   html.ts-portrait.ts-rot270 #tsMsgCard.show{animation-name:tsMsgDropQ}
   html.ts-portrait #tsMsgCard .tm-t{max-height:200px}
   /* 第二轮：转的时候先用底色盖住，新的排版画好再淡出，看不到半截的页面 */
-  #tsRotCover{position:fixed;inset:0;z-index:9990;background:#0a111e;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .13s ease,visibility 0s linear .13s}
+  #tsRotCover{position:fixed;inset:0;z-index:9990;background:#120d2a;opacity:0;visibility:hidden;pointer-events:none;transition:opacity .13s ease,visibility 0s linear .13s}
   #tsRotCover.on{opacity:1;visibility:visible;transition:none}
-  html.ts-light #tsRotCover{background:#e3dbce}
+  html.ts-light #tsRotCover{background:#e5edf8}
   /* 方向锁住后机器转了：按机器现在的方向摆一个提示，点一下改成跟随机器 */
-  #tsOrHint{position:fixed;z-index:9800;display:none;height:58px;padding:0 24px;border:1px solid #9ec2ff40;border-radius:999px;background:#19253a;color:#eaf2ff;font:700 19px/24px -apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;box-shadow:0 8px 22px rgba(0,0,0,.32);align-items:center;gap:10px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
-  #tsOrHint svg{width:24px;height:24px;color:#81cefc;flex:none}
+  #tsOrHint{position:fixed;z-index:9800;display:none;height:58px;padding:0 24px;border:1px solid #c8a8ff40;border-radius:999px;background:#241b47;color:#f5f2ff;font:700 19px/24px -apple-system,BlinkMacSystemFont,"Noto Sans CJK SC",sans-serif;box-shadow:0 8px 22px rgba(6,3,18,.36);align-items:center;gap:10px;white-space:nowrap;cursor:pointer;touch-action:manipulation}
+  #tsOrHint svg{width:24px;height:24px;color:#c49bff;flex:none}
   #tsOrHint.show{display:flex}
   #tsOrHint[data-phys="l"]{top:84px;left:50%;transform:translateX(-50%)}
   #tsOrHint[data-phys="p90"]{top:50%;left:100%;transform-origin:0 0;transform:rotate(90deg) translate(-50%,84px)}
   #tsOrHint[data-phys="p270"]{top:50%;left:0;transform-origin:0 0;transform:rotate(-90deg) translate(-50%,84px)}
-  html.ts-light #tsOrHint{background:#f6f2ea;border-color:#d6cdbf;color:#18191b;box-shadow:0 6px 16px rgba(28,24,18,.16)}
-  html.ts-light #tsOrHint svg{color:#0f6d63}
+  html.ts-light #tsOrHint{background:#f7f9fd;border-color:#cfdcef;color:#131c33;box-shadow:0 6px 16px rgba(25,42,86,.16)}
+  html.ts-light #tsOrHint svg{color:#3568d4}
   /* 小麦的闹钟、提示条、音量条、关机提示盖在我们的页面上时，竖屏也转正 */
   #ring,html.ts-xz-covered #ring{z-index:9700}
   html.ts-portrait #ring,html.ts-portrait #powerOff{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
@@ -147,8 +147,8 @@
   /* ===== 2026-11-25 Claude：灵动胶囊 + 富媒体卡片 =====
      叫醒小麦时在当前画面顶上出现一颗胶囊；听到话就长成一张卡片（同一块面，不叠层、不透明），里面是问题、回答和这件事的卡片。
      颜色全用 8090 底页的变量（app.css），跟着深浅色走；只动 transform / opacity。竖屏按机器的方向转过来。 */
-  html{--isl-line:#2c3a57}
-  html.ts-light{--isl-line:#d6cdbf}
+  html{--isl-line:#3b2e6e}
+  html.ts-light{--isl-line:#cfdcef}
   #tsVoicePill,#tsVoiceCard,#tsNotice{font-family:"Noto Sans CJK SC","PingFang SC",sans-serif;color:var(--t1);background:var(--card);box-shadow:0 0 0 1px var(--isl-line),var(--shadow);-webkit-user-select:none;user-select:none;opacity:0;visibility:hidden;pointer-events:none}
   #tsVoicePill{position:fixed;top:16px;left:50%;z-index:9450;display:flex;align-items:center;gap:12px;height:60px;padding:0 9px;border-radius:30px;white-space:nowrap;cursor:pointer;touch-action:manipulation;transform:translate3d(-50%,-20px,0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear .22s}
   #tsVoicePill.show{opacity:1;visibility:visible;pointer-events:auto;transform:translate3d(-50%,var(--isl-y,0px),0);transition:opacity .15s ease,transform .22s cubic-bezier(.22,1,.36,1),visibility 0s linear 0s}

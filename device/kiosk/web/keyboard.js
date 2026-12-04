@@ -52,12 +52,12 @@
 
   // 2026-11-25 Claude：和主页同一套颜色，跟着深浅色走（8090 用 html.ts-light，其它页面用 html[data-theme="light"]）
   const CSS = `
-  .tskb { --k-bg: #121a2b; --k-line: #2c3a57; --k-key: #1d2840; --k-fn: #172136; --k-hit: #2c3a5c; --k-t: #f2f5fb; --k-t2: #b4bfd4;
-          --k-on: #20264a; --k-on-ink: #cfd6ff; --k-on-ring: #7c8cff; --k-go: #7c8cff; --k-go-ink: #0a101c;
+  .tskb { --k-bg: #1b1538; --k-line: #3b2e6e; --k-key: #261e4b; --k-fn: #201840; --k-hit: #382c69; --k-t: #f5f2ff; --k-t2: #c5bce0;
+          --k-on: #302460; --k-on-ink: #e4d4ff; --k-on-ring: #b388ff; --k-go: #a78bfa; --k-go-ink: #120d2a;
           display: flex; flex-direction: column; gap: 10px; padding: 14px; border-radius: 28px;
           background: var(--k-bg); box-shadow: 0 0 0 1px var(--k-line); user-select: none; -webkit-user-select: none; }
-  html.ts-light .tskb, html[data-theme="light"] .tskb { --k-bg: #f6f2ea; --k-line: #d6cdbf; --k-key: #e8e1d5; --k-fn: #dbd3c6; --k-hit: #cfc5b4;
-          --k-t: #18191b; --k-t2: #46484d; --k-on: #d5dae8; --k-on-ink: #2f3f69; --k-on-ring: #3b4c77; --k-go: #3b4c77; --k-go-ink: #faf8f4; }
+  html.ts-light .tskb, html[data-theme="light"] .tskb { --k-bg: #f7f9fd; --k-line: #cfdcef; --k-key: #e6edf7; --k-fn: #d7e2f2; --k-hit: #c7d6ec;
+          --k-t: #131c33; --k-t2: #43506c; --k-on: #dce9fc; --k-on-ink: #1f48a3; --k-on-ring: #3568d4; --k-go: #1c3566; --k-go-ink: #f7f9fd; }
   .tskb-row { display: flex; gap: 8px; justify-content: center; }
   .tskb-key { flex: 1 1 0; max-width: 96px; height: 62px; border: 0; border-radius: 16px; background: var(--k-key); padding: 0; margin: 0;
               color: var(--k-t); font: 400 26px/1 "Noto Sans CJK SC", sans-serif; display: grid; place-items: center; touch-action: manipulation;
@@ -75,7 +75,7 @@
   .tskb-dock.open { opacity: 1; visibility: visible; transform: none;
                     transition: transform .18s ease-out, opacity .15s ease-out, visibility 0s linear 0s; pointer-events: auto; }
   .tskb-dock .tskb { max-width: 1180px; margin: 0 auto; box-shadow: 0 0 0 1px var(--k-line), 0 -10px 36px rgba(0, 0, 0, .32); }
-  html.ts-light .tskb-dock .tskb, html[data-theme="light"] .tskb-dock .tskb { box-shadow: 0 0 0 1px var(--k-line), 0 -8px 28px rgba(28, 24, 18, .16); }
+  html.ts-light .tskb-dock .tskb, html[data-theme="light"] .tskb-dock .tskb { box-shadow: 0 0 0 1px var(--k-line), 0 -8px 28px rgba(25, 42, 86, .14); }
   `;
 
   function create(parent, opts) {

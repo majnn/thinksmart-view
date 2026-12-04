@@ -25,44 +25,45 @@ try {
 </script>
 <style>
 :root {
-  --bg: #0b1322;
-  --panel: #131e33;
-  --panel-2: #1b2944;
-  --board-bg: #10241d;
-  --board-line: #234539;
-  --line: #263654;
-  --text: #eef3fb;
-  --muted: #a6b4cc;
-  --dim: #7686a3;
-  --accent: #22d68a;
-  --accent-ink: #062115;
-  --aux: #ff6b6b;
-  --amber: #f5c04a;
-  --purple: #b392ff;
+  --bg: #120d2a;
+  --panel: #1b1538;
+  --panel-2: #261e4b;
+  --board-bg: #141a32;
+  --board-line: #342960;
+  --line: #342960;
+  --text: #f5f2ff;
+  --muted: #c5bce0;
+  --dim: #9186b5;
+  --accent: #b388ff;
+  --accent-ink: #120d2a;
+  --aux: #ff7582;
+  --amber: #f5c458;
+  --purple: #d0a8ff;
 }
 html[data-theme="light"] {
-  --bg: #e3dbce;
-  --panel: #f6f2ea;
-  --panel-2: #e8e1d5;
-  --board-bg: #fcf9f2;
-  --board-line: #d4cab9;
-  --line: #d6cdbf;
-  --text: #18191b;
-  --muted: #45484f;
-  --dim: #686b73;
-  --accent: #0b7470;
-  --accent-ink: #faf8f4;
-  --aux: #d63336;
-  --amber: #945808;
-  --purple: #5b3884;
+  --bg: #e5edf8;
+  --panel: #f7f9fd;
+  --panel-2: #e6edf7;
+  --board-bg: #fbfdff;
+  --board-line: #cfdcef;
+  --line: #cfdcef;
+  --text: #131c33;
+  --muted: #43506c;
+  --dim: #677594;
+  --accent: #3568d4;
+  --accent-ink: #f7f9fd;
+  --aux: #c4313b;
+  --amber: #8a5409;
+  --purple: #5f358d;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; user-select: none; }
 html, body {
   width: 1280px; height: 800px; overflow: hidden;
-  background: var(--bg); color: var(--text);
+  background: linear-gradient(180deg, #2f1e4d 0%, #201642 42%, #120d2a 100%); color: var(--text);
   font-family: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", sans-serif;
   font-weight: 400; -webkit-font-smoothing: antialiased;
 }
+html[data-theme="light"] body { background: linear-gradient(165deg, #dceff9 0%, #e4ecfb 52%, #f0e4f4 100%); }
 button, input { font-family: inherit; touch-action: manipulation; }
 input { user-select: text; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
@@ -97,7 +98,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
   background: #142c22; border-color: var(--accent); color: #eafff5;
 }
 html[data-theme="light"] .nav-tab.active {
-  background: #cbe3dd; border-color: #0b7470; color: #07524e;
+  background: #dce9fc; border-color: #3568d4; color: #1f48a3;
 }
 .cam-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--dim); display: inline-block; }
 .cam-dot.ok { background: var(--accent); }
@@ -146,7 +147,7 @@ html[data-theme="light"] .mode-pill.deep { background: #e5dcf2; color: #4d2c75; 
 .btn-outline:active { background: var(--line); }
 .btn-outline.rec-on { border-color: var(--aux); color: var(--aux); }
 .btn-outline.on { border-color: var(--accent); background: #142c22; color: #eafff5; }
-html[data-theme="light"] .btn-outline.on { border-color: #0b7470; background: #d4eae3; color: #07524e; }
+html[data-theme="light"] .btn-outline.on { border-color: #3568d4; background: #dce9fc; color: #1f48a3; }
 
 /* Touch Math & Number Keypad Drawer */
 .math-pad {
@@ -225,7 +226,7 @@ html[data-theme="light"] .btn-outline.on { border-color: #0b7470; background: #d
 }
 .cam-img { width: 100%; height: 100%; object-fit: contain; display: none; background: #0d121b; }
 #camPreviewImg { position: absolute; left: 50%; top: 50%; object-fit: fill; transform: translate(-50%, -50%); pointer-events: none; }
-html[data-theme="light"] .cam-img { background: #dad2c4; }
+html[data-theme="light"] .cam-img { background: #d7e2f2; }
 .cam-stage.live .cam-img { display: block; }
 .crop-overlay { position: absolute; inset: 0; display: none; touch-action: none; contain: layout; }
 .cam-stage.live .crop-overlay { display: block; }
@@ -263,7 +264,7 @@ html[data-theme="light"] .ph-done-box {
   pointer-events: auto; cursor: pointer;
 }
 html[data-theme="light"] .ph-done-badge {
-  border-color: #0b7470; background: #fcf9f2; color: #07524e;
+  border-color: #3568d4; background: #fbfdff; color: #1f48a3;
 }
 .cam-placeholder {
   max-width: 560px; padding: 28px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 12px;
@@ -280,7 +281,7 @@ html[data-theme="light"] .ph-done-badge {
 }
 .ph-qr-card img { width: 204px; height: 204px; display: block; }
 .ph-qr-cap {
-  font-size: 13px; line-height: 18px; font-weight: 700; color: #0b7470; text-align: center;
+  font-size: 13px; line-height: 18px; font-weight: 700; color: #3568d4; text-align: center;
 }
 .ph-guide-col { display: flex; flex-direction: column; gap: 12px; flex: 1; min-width: 0; }
 .ph-guide-col h3 { font-size: 22px; line-height: 30px; font-weight: 700; color: var(--text); }
@@ -305,7 +306,7 @@ html[data-theme="light"] .ph-done-badge {
   border-color: var(--accent); background: #142c22; color: #eafff5;
 }
 html[data-theme="light"] .ph-page-tab.active {
-  border-color: #0b7470; background: #d4eae3; color: #07524e;
+  border-color: #3568d4; background: #dce9fc; color: #1f48a3;
 }
 .cam-ico-ring {
   width: 68px; height: 68px; border-radius: 22px; background: var(--panel-2); border: 2px solid var(--line);
@@ -396,7 +397,7 @@ html[data-theme="light"] .ph-page-tab.active {
   height: 30px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--accent);
   background: #142c22; color: #eafff5; font-size: 12px; line-height: 28px; font-weight: 700; cursor: pointer;
 }
-html[data-theme="light"] .guided-pill { background: #cbe3dd; border-color: #0b7470; color: #07524e; }
+html[data-theme="light"] .guided-pill { background: #dce9fc; border-color: #3568d4; color: #1f48a3; }
 .guided-pill.free { border-color: var(--amber); background: var(--panel-2); color: var(--amber); }
 
 .notes-list {
@@ -409,7 +410,7 @@ html[data-theme="light"] .guided-pill { background: #cbe3dd; border-color: #0b74
   cursor: pointer; display: flex; flex-direction: column; gap: 5px; flex-shrink: 0;
 }
 .step-card.active { border-color: var(--accent); background: #132c22; }
-html[data-theme="light"] .step-card.active { background: #d4eae3; border-color: #0b7470; }
+html[data-theme="light"] .step-card.active { background: #dce9fc; border-color: #3568d4; }
 .step-card.compact { padding: 7px 12px; gap: 0; opacity: 0.92; }
 .step-card.compact .sc-title { font-size: 14px; line-height: 18px; }
 .step-card.locked { padding: 7px 12px; gap: 0; opacity: 0.56; border-style: dashed; border-color: var(--line); }
@@ -530,7 +531,7 @@ html[data-theme="light"] .quiz-tag { color: #fffaf0; }
   padding: 11px 12px; border-radius: 14px; border: 2px solid var(--accent);
   background: #132c22; display: flex; flex-direction: column; gap: 7px; flex-shrink: 0;
 }
-html[data-theme="light"] .summary-card { background: #e3f3ee; border-color: #0b7470; }
+html[data-theme="light"] .summary-card { background: #e8f1fd; border-color: #3568d4; }
 .sum-title { font-size: 15px; line-height: 20px; font-weight: 700; color: var(--accent); }
 .sum-desc { font-size: 13px; line-height: 19px; font-weight: 700; color: var(--text); }
 .sum-ph-row { display: flex; align-items: center; gap: 6px; }
@@ -621,7 +622,7 @@ html[data-theme="light"] .summary-card { background: #e3f3ee; border-color: #0b7
 }
 .step-dot-btn.done { color: var(--text); }
 .step-dot-btn.cur { border-color: var(--accent); color: var(--accent); background: #142c22; }
-html[data-theme="light"] .step-dot-btn.cur { background: #cbe3dd; border-color: #0b7470; color: #07524e; }
+html[data-theme="light"] .step-dot-btn.cur { background: #dce9fc; border-color: #3568d4; color: #1f48a3; }
 .step-dot-btn.locked-dot { opacity: 0.56; border-style: dashed; color: var(--dim); }
 
 .toast {
@@ -630,12 +631,12 @@ html[data-theme="light"] .step-dot-btn.cur { background: #cbe3dd; border-color: 
   font-size: 15px; line-height: 22px; font-weight: 700; text-align: center;
   opacity: 0; pointer-events: none; transition: opacity .15s ease; z-index: 50;
 }
-html[data-theme="light"] .toast { background: #18191b; color: #faf8f4; border-color: #18191b; }
+html[data-theme="light"] .toast { background: #131c33; color: #f7f9fd; border-color: #131c33; }
 .toast.show { opacity: 1; }
 
 /* ===== 2026-11-17 Claude：AI 讲题细节打磨（字号不小于 14px、孩子手指够得着的按钮、一页一个主按钮、等待状态） ===== */
 :root { --acc-soft: #142c22; --acc-text: #b9f5d9; --amb-soft: #261f12; }
-html[data-theme="light"] { --acc-soft: #d4eae3; --acc-text: #07524e; --amb-soft: #fbf1dc; }
+html[data-theme="light"] { --acc-soft: #dce9fc; --acc-text: #1f48a3; --amb-soft: #f7e8cc; }
 svg.i use { pointer-events: none; }
 .mode-pill svg.i, .btn-solid svg.i, .btn-outline svg.i, .c-btn svg.i { width: 20px; height: 20px; }
 .qa-chip svg.i, .quiz-mini-btn svg.i, .btn-feyn svg.i, .sum-acts svg.i, .sum-ph-row svg.i { width: 18px; height: 18px; }
@@ -652,7 +653,7 @@ svg.i use { pointer-events: none; }
 .sp-tag { height: 26px; font-size: 14px; line-height: 26px; }
 .sp-acts .btn-solid, .sp-acts .btn-outline { height: 44px; font-size: 15px; border-radius: 13px; }
 .sp-acts .btn-solid { background: var(--acc-soft); color: var(--acc-text); box-shadow: inset 0 0 0 1px rgba(34, 214, 138, 0.38); }
-html[data-theme="light"] .sp-acts .btn-solid { box-shadow: inset 0 0 0 1px rgba(11, 116, 112, 0.38); }
+html[data-theme="light"] .sp-acts .btn-solid { box-shadow: inset 0 0 0 1px rgba(53, 104, 212, 0.38); }
 .sp-acts .btn-outline { color: var(--muted); }
 .side-hist-hd b { font-size: 17px; }
 .hist-clr-btn { height: 34px; padding: 0 12px; border-radius: 10px; font-size: 14px; line-height: 32px; }
@@ -823,7 +824,7 @@ html:not([data-theme="light"]) .quiz-box { background: var(--amb-soft); }
 .step-dot-btn { height: 44px; padding: 0 12px; font-size: 15px; flex-shrink: 0; white-space: nowrap; }
 
 /* ===== 2026-11-18 Claude：深色底和卡片换成主页的同一组颜色；顶栏「主页」按钮和时钟与主页子页面同样大小 ===== */
-:root { --bg: #0a101c; --panel: #121a2b; --panel-2: #1d2840; --line: #232e45; --text: #f2f5fb; --muted: #b4bfd4; --dim: #8a96ad; }
+:root { --bg: #120d2a; --panel: #1b1538; --panel-2: #261e4b; --line: #342960; --text: #f5f2ff; --muted: #c5bce0; --dim: #9186b5; }
 .page { padding-top: 15px; }
 .top-bar { height: 56px; }
 .home-btn { height: 56px; padding: 0 24px; border: none; border-radius: 18px; font-size: 22px; gap: 8px; }
@@ -834,7 +835,7 @@ html:not([data-theme="light"]) .quiz-box { background: var(--amb-soft); }
 .icon-btn { width: 56px; height: 56px; border: none; border-radius: 18px; }
 .mode-pill { height: 48px; }
 .clock-lbl { font-size: 30px; line-height: 40px; min-width: 82px; }
-html[data-theme="light"] .sp-tag { color: #07524e; }
+html[data-theme="light"] .sp-tag { color: #1f48a3; }
 /* ===== 2026-11-18 Claude 第二轮：原题照片弹窗和板书「启发引导」按钮上的表情换成线条图标 ===== */
 .hist-clr-btn, .guided-pill, #btnRecropFromSnap { display: inline-flex; align-items: center; justify-content: center; gap: 5px; }
 .hist-clr-btn svg.i, .guided-pill svg.i { width: 18px; height: 18px; }
@@ -844,7 +845,7 @@ html[data-theme="light"] .hist-list.edit .hist-del { color: #b42326; border-colo
 .side-tabs { display: inline-flex; align-items: center; gap: 4px; background: var(--panel-2); padding: 3px; border-radius: 10px; border: 1px solid var(--line); }
 .side-tab { height: 32px; padding: 0 11px; border: none; border-radius: 8px; background: transparent; color: var(--muted); font-size: 14px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 5px; }
 .side-tab.on { background: var(--accent); color: var(--accent-ink, #071917); }
-html[data-theme="light"] .side-tab.on { background: #0b7470; color: #ffffff; }
+html[data-theme="light"] .side-tab.on { background: #3568d4; color: #ffffff; }
 .mb-badge-cnt { padding: 0 6px; height: 18px; line-height: 18px; border-radius: 9px; font-size: 12px; font-weight: 700; background: rgba(255, 107, 107, 0.22); color: var(--aux); }
 .side-tab.on .mb-badge-cnt { background: rgba(0, 0, 0, 0.22); color: inherit; }
 .mb-row { padding: 10px 12px; border-radius: 12px; background: var(--panel-2); border: 1px solid var(--line); display: flex; flex-direction: column; gap: 7px; cursor: pointer; }
@@ -855,20 +856,20 @@ html[data-theme="light"] .side-tab.on { background: #0b7470; color: #ffffff; }
 .mb-tag.s1 { background: rgba(245, 166, 35, 0.18); color: var(--amber, #f5a623); }
 html[data-theme="light"] .mb-tag.s1 { background: #fff3db; color: #8a4f00; border: 1px solid #d48308; }
 .mb-tag.grad { background: rgba(56, 226, 157, 0.16); color: var(--accent); }
-html[data-theme="light"] .mb-tag.grad { color: #07524e; }
+html[data-theme="light"] .mb-tag.grad { color: #1f48a3; }
 .mb-acts { display: flex; align-items: center; gap: 6px; }
 .mb-retest-btn { height: 32px; padding: 0 11px; border-radius: 8px; border: 1px solid var(--accent); background: rgba(56, 226, 157, 0.14); color: var(--accent); font-size: 13px; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 4px; }
-html[data-theme="light"] .mb-retest-btn { background: #e6f4f1; color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .mb-retest-btn { background: #e8f1fd; color: #1f48a3; border-color: #3568d4; }
 .mb-del-btn { height: 32px; padding: 0 9px; border-radius: 8px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; cursor: pointer; }
 .ph-cand-box { position: absolute; border: 2px dashed rgba(245, 166, 35, 0.78); border-radius: 8px; background: rgba(245, 166, 35, 0.06); pointer-events: none; }
 .ph-cand-pill { position: absolute; left: -2px; top: -24px; height: 22px; padding: 0 8px; border-radius: 6px; border: none; background: #f5a623; color: #1b1302; font-size: 12px; line-height: 22px; font-weight: 700; cursor: pointer; pointer-events: auto; white-space: nowrap; }
 .btn-outline.draft-on { border-color: #f5a623; background: rgba(245, 166, 35, 0.18); color: #f5a623; }
 html[data-theme="light"] .btn-outline.draft-on { background: #fff3db; color: #945900; border-color: #d48308; }
 .quiz-tap-hint { padding: 6px 10px; border-radius: 9px; background: rgba(56, 226, 157, 0.12); border: 1px dashed var(--accent); color: var(--accent); font-size: 13px; line-height: 18px; font-weight: 700; }
-html[data-theme="light"] .quiz-tap-hint { background: #eaf6f3; color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .quiz-tap-hint { background: #e8f1fd; color: #1f48a3; border-color: #3568d4; }
 .alt-method-box { margin-top: 4px; padding: 10px 12px; border-radius: 11px; background: var(--panel); border: 1px solid var(--accent); display: flex; flex-direction: column; gap: 5px; }
 .alt-hd { display: flex; align-items: center; justify-content: space-between; gap: 8px; font-size: 14px; font-weight: 700; color: var(--accent); }
-html[data-theme="light"] .alt-hd { color: #07524e; }
+html[data-theme="light"] .alt-hd { color: #1f48a3; }
 .alt-badge { padding: 2px 8px; border-radius: 7px; font-size: 12px; font-weight: 700; background: var(--panel-2); color: var(--text); }
 .alt-steps { font-size: 14px; line-height: 20px; color: var(--text); font-weight: 400; }
 .alt-cmp { font-size: 13px; line-height: 18px; color: var(--muted); font-weight: 400; }
@@ -904,12 +905,12 @@ html[data-theme="light"] .radar-banner { background: #fff0f1; border-color: #d63
   background: var(--panel); color: var(--aux); font-size: 13px; font-weight: 700; cursor: pointer; flex-shrink: 0;
 }
 .ph-chk-ok { position: absolute; border: 2px solid #22d68a; border-radius: 8px; background: rgba(34, 214, 138, 0.08); pointer-events: none; }
-html[data-theme="light"] .ph-chk-ok { border-color: #0b7470; background: rgba(11, 116, 112, 0.08); }
+html[data-theme="light"] .ph-chk-ok { border-color: #3568d4; background: rgba(53, 104, 212, 0.08); }
 .ph-chk-ok span {
   position: absolute; right: 2px; top: -22px; height: 20px; padding: 0 7px; border-radius: 6px;
   background: #22d68a; color: #062115; font-size: 12px; line-height: 20px; font-weight: 700; white-space: nowrap;
 }
-html[data-theme="light"] .ph-chk-ok span { background: #0b7470; color: #ffffff; }
+html[data-theme="light"] .ph-chk-ok span { background: #3568d4; color: #ffffff; }
 .ph-chk-fix { position: absolute; border: 2px solid #ff6b6b; border-radius: 8px; background: rgba(255, 107, 107, 0.12); pointer-events: none; }
 html[data-theme="light"] .ph-chk-fix { border-color: #d63336; background: rgba(214, 51, 54, 0.09); }
 .ph-chk-pill {
@@ -922,20 +923,20 @@ html[data-theme="light"] .ph-chk-pill { background: #d63336; color: #ffffff; }
   padding: 9px 11px; border-radius: 12px; background: rgba(56, 226, 157, 0.12); border: 1px solid var(--accent);
   display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 4px;
 }
-html[data-theme="light"] .sprint-bar { background: #e8f5f1; border-color: #0b7470; }
+html[data-theme="light"] .sprint-bar { background: #e8f1fd; border-color: #3568d4; }
 .sprint-bar-txt { font-size: 13px; line-height: 18px; font-weight: 700; color: var(--text); }
 .sprint-go-btn {
   height: 34px; padding: 0 12px; border-radius: 9px; border: none; background: var(--accent);
   color: var(--accent-ink, #071917); font-size: 13px; font-weight: 700; cursor: pointer;
   display: inline-flex; align-items: center; gap: 4px; flex-shrink: 0;
 }
-html[data-theme="light"] .sprint-go-btn { background: #0b7470; color: #ffffff; }
+html[data-theme="light"] .sprint-go-btn { background: #3568d4; color: #ffffff; }
 .sprint-report-box {
   padding: 11px 12px; border-radius: 12px; background: var(--panel); border: 2px solid var(--accent);
   display: flex; flex-direction: column; gap: 6px;
 }
 .sprint-rep-hd { font-size: 15px; line-height: 21px; font-weight: 700; color: var(--accent); }
-html[data-theme="light"] .sprint-rep-hd { color: #07524e; }
+html[data-theme="light"] .sprint-rep-hd { color: #1f48a3; }
 .sprint-rep-row { font-size: 13px; line-height: 19px; font-weight: 700; color: var(--text); display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sprint-rep-adv { font-size: 13px; line-height: 19px; font-weight: 400; color: var(--muted); }
 /* ===== 2026-11-18 R26：动态推演滑块、手写草稿AI瞄一眼、60秒补地基微课、压轴大题拆小问接力、巧算点金术与九科全覆盖 ===== */
@@ -950,7 +951,7 @@ html[data-theme="light"] .sprint-rep-hd { color: #07524e; }
   background: var(--panel); color: var(--muted); font-size: 12px; line-height: 24px; font-weight: 700; cursor: pointer; white-space: nowrap;
 }
 .subq-pill.cur { border-color: var(--accent); background: rgba(56, 226, 157, 0.16); color: var(--accent); }
-html[data-theme="light"] .subq-pill.cur { background: #dff2ec; border-color: #0b7470; color: #07524e; }
+html[data-theme="light"] .subq-pill.cur { background: #dce9fc; border-color: #3568d4; color: #1f48a3; }
 .subq-pill.done { border-color: var(--accent); color: var(--text); }
 .subq-proven { font-size: 12px; line-height: 18px; font-weight: 700; color: var(--amber, #f5a623); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 html[data-theme="light"] .subq-proven { color: #945900; }
@@ -967,10 +968,10 @@ html[data-theme="light"] .msim-lbl { color: #07524e; }
   background: var(--panel-2); color: var(--text); font-size: 12px; line-height: 24px; font-weight: 700; cursor: pointer; white-space: nowrap;
 }
 .msim-range { flex: 1; height: 22px; accent-color: #38e29d; cursor: pointer; }
-html[data-theme="light"] .msim-range { accent-color: #0b7470; }
+html[data-theme="light"] .msim-range { accent-color: #3568d4; }
 .msim-pct { width: 38px; text-align: right; font-size: 12px; font-weight: 700; color: var(--text); }
 .scratch-sub.ai-look { border-color: var(--accent); color: var(--accent); }
-html[data-theme="light"] .scratch-sub.ai-look { border-color: #0b7470; color: #07524e; }
+html[data-theme="light"] .scratch-sub.ai-look { border-color: #3568d4; color: #1f48a3; }
 .found-modal {
   position: absolute; inset: 10px; background: var(--panel); border: 2px solid var(--accent); border-radius: 14px;
   display: none; flex-direction: column; justify-content: space-between; gap: 8px; padding: 12px 14px; z-index: 9;
@@ -1000,7 +1001,7 @@ html[data-theme="light"] .clever-chip { background: #fff7e6; border-color: #d483
   color: var(--accent); font-size: 13px; line-height: 19px; font-weight: 700; cursor: pointer;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-html[data-theme="light"] .polya-banner { background: #eaf6f3; color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .polya-banner { background: #e8f1fd; color: #1f48a3; border-color: #3568d4; }
 .exam-rubric-box {
   margin-top: 4px; padding: 11px 12px; border-radius: 12px; background: var(--panel); border: 1px solid var(--accent);
   display: flex; flex-direction: column; gap: 6px;
@@ -1041,13 +1042,13 @@ html[data-theme="light"] .solo-badge { background: #fff3db; color: #945900; }
   height: 38px; padding: 0 12px; border-radius: 10px; border: 1px dashed var(--accent);
   background: rgba(56, 226, 157, 0.10); color: var(--accent); font-size: 14px; font-weight: 700; cursor: pointer;
 }
-html[data-theme="light"] .solo-exit-btn { background: #eaf6f3; color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .solo-exit-btn { background: #e8f1fd; color: #1f48a3; border-color: #3568d4; }
 .geo-model-chip {
   padding: 7px 10px; border-radius: 9px; background: rgba(56, 226, 157, 0.12); border: 1px solid var(--accent);
   color: var(--accent); font-size: 13px; line-height: 19px; font-weight: 700; cursor: pointer;
   display: flex; align-items: center; justify-content: space-between; gap: 8px;
 }
-html[data-theme="light"] .geo-model-chip { background: #eaf6f3; color: #07524e; border-color: #0b7470; }
+html[data-theme="light"] .geo-model-chip { background: #e8f1fd; color: #1f48a3; border-color: #3568d4; }
 .arch-map-box {
   margin-top: 4px; padding: 10px 12px; border-radius: 12px; background: var(--panel); border: 1px solid #f5a623;
   display: flex; flex-direction: column; gap: 6px;
@@ -1151,7 +1152,7 @@ html.portrait-ui .tset-sheet.show {
   font-size: 18px; line-height: 24px; font-weight: 700; cursor: pointer;
 }
 .tset-seg button.on { background: var(--acc-soft); border-color: var(--accent); color: var(--acc-text); }
-html[data-theme="light"] .tset-seg button.on { border-color: #0b7470; }
+html[data-theme="light"] .tset-seg button.on { border-color: #3568d4; }
 .tset-wide {
   height: 56px; border-radius: 16px; border: 2px solid var(--line); background: var(--panel-2); color: var(--text);
   font-size: 18px; line-height: 24px; font-weight: 700; display: inline-flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer;
@@ -1277,7 +1278,7 @@ html.portrait-ui .q-tools { grid-column: 2; grid-row: 1; align-self: center; dis
 }
 .q-tool svg.i { width: 22px; height: 22px; }
 .q-tool.read { border-color: var(--accent); color: var(--acc-text); background: var(--acc-soft); }
-html[data-theme="light"] .q-tool.read { border-color: #0b7470; }
+html[data-theme="light"] .q-tool.read { border-color: #3568d4; }
 .q-tool.read.on { background: var(--accent); color: var(--accent-ink); }
 .q-tool.erase, .q-tool.more { display: none; }
 .q-tool.erase.show, .q-tool.more.show { display: inline-flex; }
@@ -1289,7 +1290,7 @@ mark.qhl {
 html[data-theme="light"] mark.qhl { background: linear-gradient(transparent 56%, rgba(240, 178, 40, 0.62) 56%); }
 mark.qhl.pend { background: linear-gradient(transparent 58%, rgba(245, 192, 74, 0.36) 58%); }
 .dd-on { outline: 3px solid var(--accent); outline-offset: 3px; border-radius: 8px; }
-html[data-theme="light"] .dd-on { outline-color: #0b7470; }
+html[data-theme="light"] .dd-on { outline-color: #3568d4; }
 
 /* 黑板：700×440 按 1:1 显示，不缩放，字和线最清楚 */
 html.portrait-ui .canvas-wrap { flex: none; height: 448px; }
@@ -1457,7 +1458,7 @@ html.portrait-ui .arch-tbl { font-size: 15px; line-height: 22px; }
 html.portrait-ui .arch-tbl th, html.portrait-ui .arch-tbl td { padding: 7px 8px; }
 /* 选中的标签和别处一样是「浅底 + 描边 + 深色字」，一页只留一个实心按钮 */
 html.portrait-ui .side-tab.on { background: var(--acc-soft); color: var(--acc-text); box-shadow: inset 0 0 0 2px var(--accent); }
-html[data-theme="light"].portrait-ui .side-tab.on { box-shadow: inset 0 0 0 2px #0b7470; }
+html[data-theme="light"].portrait-ui .side-tab.on { box-shadow: inset 0 0 0 2px #3568d4; }
 /* 整页作业上自动圈出的题块：「题1·点我框选」和批改标签在竖版放大，手指好点 */
 html.portrait-ui .ph-cand-pill { top: -32px; height: 30px; padding: 0 11px; border-radius: 9px; font-size: 15px; line-height: 30px; }
 html.portrait-ui .ph-cand-pill::after { content: ""; position: absolute; left: -6px; right: -6px; top: -6px; bottom: -6px; }
@@ -1472,8 +1473,8 @@ html.portrait-ui #camStatusKv, html.portrait-ui #camResBadge { display: none !im
 .cam-cand.on .ph-cand-pill { background: var(--accent); color: var(--accent-ink); }
 /* 标签在题块左上角（右上角会被「放大 / 定格」按钮挡住）；框好一题后绿框上的「拖动四角…」提示收起，免得和「已框好」叠在一起 */
 #cropOverlay:has(.cam-cand.on) .crop-tag { display: none; }
-html[data-theme="light"] .cam-cand.on { border-color: #0b7470; background: rgba(11, 116, 112, 0.08); }
-html[data-theme="light"] .cam-cand.on .ph-cand-pill { background: #0b7470; color: #ffffff; }
+html[data-theme="light"] .cam-cand.on { border-color: #3568d4; background: rgba(53, 104, 212, 0.08); }
+html[data-theme="light"] .cam-cand.on .ph-cand-pill { background: #3568d4; color: #ffffff; }
 /* 手机还没传页面时，只留扫码说明和主按钮，用不上的按钮先收起来 */
 html.portrait-ui #viewPhone:has(#phoneStage:not(.live)) .ph-btn-row,
 html.portrait-ui #viewPhone:has(#phoneStage:not(.live)) .ph-note-row,
@@ -1550,7 +1551,7 @@ html.portrait-ui #viewBoard.board-more .ctrl-left { grid-template-columns: repea
 .cam-mode-tab.on {
   background: var(--acc-soft); border-color: var(--accent); color: var(--acc-text);
 }
-html[data-theme="light"] .cam-mode-tab.on { border-color: #0b7470; }
+html[data-theme="light"] .cam-mode-tab.on { border-color: #3568d4; }
 .cw-tab-badge {
   height: 22px; padding: 0 7px; border-radius: 11px; background: var(--amber); color: #161105;
   font-size: 14px; line-height: 22px; font-weight: 700; display: none;
@@ -10070,13 +10071,13 @@ html:not(.portrait-ui) .side-tab, html:not(.portrait-ui) .hist-clr-btn { flex: n
       grid: 'rgba(120, 110, 92, 0.10)',
       main: '#1c1e22',
       aux: '#d63336',
-      teal: '#0b7470',
+      teal: '#3568d4',
       fillAccent: 'rgba(214, 51, 54, 0.11)',
       fillSolve: 'rgba(11, 116, 112, 0.14)',
       pillBg: 'rgba(252, 249, 242, 0.94)',
       pillBorder: '#cfc4b2',
       noteBg: '#e9f4f1',
-      noteBorder: '#0b7470',
+      noteBorder: '#3568d4',
       noteText: '#07524e',
     } : {
       bg: '#10241d',

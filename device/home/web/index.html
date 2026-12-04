@@ -7,22 +7,20 @@
 <title>主页</title>
 <script>try{if(localStorage.getItem('ts.theme')==='light')document.documentElement.setAttribute('data-theme','light')}catch(e){}</script>
 <style>
-/* 2026-11-11 redesign (Claude): solid cards, one accent per function, line icons, no idle animation.
-   Tokens: bg #0a101c, card #121a2b, control #1d2840, line #232e45; text #f2f5fb / #b4bfd4 / #8a96ad.
-   小麦 #7c8cff · 音乐 #3ddc97 · 计时 #ff8a5c · 留言 #f5c04a · 服务器 #5ab8ff · ok/warn/bad #3ddc97/#f5c04a/#ff6b6b */
+/* Orion Nebula · 猎户星云 dark theme (#5C3976 → #4E2F6A → #2A1E56 → #1D164D) */
 :root {
-  --bg: #0a101c; --card: #121a2b; --ctl: #1d2840; --ctl2: #24314d; --line: #232e45; --inset: #0d1524;
-  --t1: #f2f5fb; --t2: #b4bfd4; --t3: #8a96ad;
-  --xz: #7c8cff; --mu: #3ddc97; --fo: #ff8a5c; --ms: #f5c04a; --sv: #5ab8ff;
-  --ok: #3ddc97; --warn: #f5c04a; --bad: #ff6b6b; --today: #3b6df0;
+  --bg: #120d2a; --card: #1b1538; --ctl: #261e4b; --ctl2: #32275f; --line: #342960; --inset: #151030;
+  --t1: #f5f2ff; --t2: #c5bce0; --t3: #9186b5;
+  --xz: #a78bfa; --mu: #46e0a8; --fo: #ff8e66; --ms: #f5c458; --sv: #76bfff;
+  --ok: #46e0a8; --warn: #f5c458; --bad: #ff7582; --today: #b388ff;
   /* state tints and small accents (dark values; the light theme below swaps them) */
-  --mu-soft: #14291f; --mu-ink: #8ff0c4; --mu-line: #2f6e55; --mu-line-dim: #1c3b30;
-  --sv-soft: #17243a; --sv-ink: #a9dcff; --fo-soft: #2b1f1c; --fo-ink: #ffb394; --ms-soft: #2f2814; --ms-ink: #f5d27a;
-  --info: #7fd4ff; --info-soft: #16283d; --fest-soft: #33201f; --fest-ink: #ffb3a8; --off-soft: #10221b; --wkend: #ff9a9a;
-  --bad-ink: #ffb3b3; --bad-line: #6a3036; --line2: #3a465e; --t4: #7f8ba3; --amb-art: #13253d;
-  --shade: rgba(3,6,12,.72); --run-bg: #070b14; --toast-bg: #1b2538; --toast-fg: #f2f5fb;
-  --aq1-bg: #14291f; --aq1-fg: #8ff0c4; --aq2-bg: #2f2814; --aq2-fg: #f5d27a; --aq3-bg: #33231a; --aq3-fg: #ffc49a;
-  --aq4-bg: #3a1d20; --aq4-fg: #ffb3b3; --aq5-bg: #3a1d2c; --aq5-fg: #ffb8d8; --aq6-bg: #3a1d2c; --aq6-fg: #ffb8d8;
+  --mu-soft: #162b30; --mu-ink: #8ef2cc; --mu-line: #2d6e66; --mu-line-dim: #1d4042;
+  --sv-soft: #1c244a; --sv-ink: #b2d8ff; --fo-soft: #331e2c; --fo-ink: #ffb599; --ms-soft: #34271e; --ms-ink: #f7d683;
+  --info: #8fd2ff; --info-soft: #1c244a; --fest-soft: #3b1e32; --fest-ink: #ffb3c4; --off-soft: #162b30; --wkend: #ff9eb5;
+  --bad-ink: #ffb3bd; --bad-line: #733248; --line2: #46387a; --t4: #7f73a6; --amb-art: #231947;
+  --shade: rgba(8,5,20,.74); --run-bg: #0e0922; --toast-bg: #241b47; --toast-fg: #f5f2ff;
+  --aq1-bg: #162b30; --aq1-fg: #8ef2cc; --aq2-bg: #34271e; --aq2-fg: #f7d683; --aq3-bg: #382228; --aq3-fg: #ffc4a0;
+  --aq4-bg: #3f1d2e; --aq4-fg: #ffb3bd; --aq5-bg: #3c1e42; --aq5-fg: #f5b8ff; --aq6-bg: #3f1c38; --aq6-fg: #ffb8d8;
 }
 * { box-sizing: border-box; margin: 0; padding: 0; -webkit-tap-highlight-color: transparent; }
 html, body { width: 100%; height: 100%; overflow: hidden; background: var(--bg); }
@@ -701,78 +699,77 @@ body.enter .dock > * { animation-delay: .06s; }
 .w-air.aq3 { background: var(--aq3-bg); color: var(--aq3-fg); } .w-air.aq4 { background: var(--aq4-bg); color: var(--aq4-fg); }
 .w-air.aq5 { background: var(--aq5-bg); color: var(--aq5-fg); } .w-air.aq6 { background: var(--aq6-bg); color: var(--aq6-fg); }
 
-/* ===== 浅色主题 (2026-11-12): warm beige light palette — warm beige page, white cards with a hairline,
-   青城 teal as the main accent, soft tinted tiles. Switched in the brightness panel; the overlay sends it here. ===== */
+/* ===== 浅色主题 (Cloud Line · 云境): #B7E3FB → #ABE0FD → #B7CAFA → #E4C3EA,
+   cloud-white cards with cool sky hairline, cobalt-sky accent (#3568d4), deep ink (#131c33). ===== */
 html[data-theme="light"] {
-  --bg: #d5ccc0; --card: #e7e0d5; --ctl: #dad2c6; --ctl2: #cec5b8; --line: #ccc3b6; --inset: #dfd8cc;
-  --sky: #cde0dc; --sky-warm: #eedbc2; --land: #d9d1c5; --ridge-far: rgba(42,34,24,.06); --arc: rgba(23,25,28,.30); --sun: #e08316; --sun-halo: rgba(224,131,22,.24);
-  --t1: #18191b; --t2: #46484d; --t3: #63656a; --t4: #85868a;
-  --xz: #3b4c77; --mu: #0b7470; --fo: #c05518; --ms: #a26008; --sv: #2b65bf;
-  --ok: #216e37; --warn: #926400; --bad: #bf2a2a; --today: #0b7470;
-  --mu-soft: #c7dfda; --mu-ink: #0b6864; --mu-line: #93c8bd; --mu-line-dim: #bfd9d2;
-  --sv-soft: #cedbf0; --sv-ink: #285498; --fo-soft: #f2d1b6; --fo-ink: #9c4606; --ms-soft: #eed9b6; --ms-ink: #84510a;
-  --info: #286698; --info-soft: #cde0ea; --fest-soft: #efc9c9; --fest-ink: #a82626; --off-soft: #d2e6d6; --wkend: #bd4136;
-  --bad-ink: #a82626; --bad-line: #dfa6a6; --line2: #b8ae9f; --amb-art: #c7dfda;
-  --shade: rgba(24,22,19,.42); --run-bg: #d5ccc0; --toast-bg: #18191b; --toast-fg: #f8f6f2;
-  --aq1-bg: #d2e6d6; --aq1-fg: #216e37; --aq2-bg: #eddcb2; --aq2-fg: #725400; --aq3-bg: #f2d1b6; --aq3-fg: #9c4606;
-  --aq4-bg: #efc9c9; --aq4-fg: #a82626; --aq5-bg: #e3c8ec; --aq5-fg: #722884; --aq6-bg: #e8c0ca; --aq6-fg: #741b2c;
+  --bg: #e5edf8; --card: #f7f9fd; --ctl: #e6edf7; --ctl2: #d7e2f2; --line: #cfdcef; --inset: #edf2fa;
+  --sky: #b7e3fb; --sky-warm: #e4c3ea; --land: #edf2fa; --ridge-far: rgba(19,28,51,.06); --arc: rgba(19,28,51,.28); --sun: #e68a24; --sun-halo: rgba(230,138,36,.24);
+  --t1: #131c33; --t2: #43506c; --t3: #677594; --t4: #8d99b3;
+  --xz: #5264c9; --mu: #0f828c; --fo: #d4633a; --ms: #b57418; --sv: #2472cc;
+  --ok: #1f7a4c; --warn: #9c6a00; --bad: #c4313b; --today: #3568d4;
+  --mu-soft: #d0eef2; --mu-ink: #0b666e; --mu-line: #8fd0d9; --mu-line-dim: #bce2e8;
+  --sv-soft: #d6e9fc; --sv-ink: #1a559c; --fo-soft: #fae1d6; --fo-ink: #9e4120; --ms-soft: #f7e8cc; --ms-ink: #8a5409;
+  --info: #2468b8; --info-soft: #d6e9fc; --fest-soft: #f8d8df; --fest-ink: #a82842; --off-soft: #d4eee4; --wkend: #c43c52;
+  --bad-ink: #a82838; --bad-line: #e8adb6; --line2: #bdcce3; --amb-art: #d6e9fc;
+  --shade: rgba(19,28,51,.40); --run-bg: #e5edf8; --toast-bg: #131c33; --toast-fg: #f7f9fd;
+  --aq1-bg: #d4eee4; --aq1-fg: #1f7a4c; --aq2-bg: #f5e6bf; --aq2-fg: #7a5800; --aq3-bg: #fae1d6; --aq3-fg: #9e4120;
+  --aq4-bg: #f8d8df; --aq4-fg: #a82842; --aq5-bg: #ebd8f5; --aq5-fg: #6b3296; --aq6-bg: #f2cfd9; --aq6-fg: #7a1f38;
 }
-html[data-theme="light"] button:focus-visible, html[data-theme="light"] [tabindex]:focus-visible { outline-color: var(--mu); }
-html[data-theme="light"] .vol-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--mu) 0 var(--fill), var(--line) var(--fill) 100%); }
-html[data-theme="light"] .vol-range::-webkit-slider-thumb { background: var(--t1); border-color: #faf8f4; box-shadow: 0 2px 6px rgba(28,24,18,.22); }
+html[data-theme="light"] button:focus-visible, html[data-theme="light"] [tabindex]:focus-visible { outline-color: var(--today); }
+html[data-theme="light"] .vol-range::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--today) 0 var(--fill), var(--line) var(--fill) 100%); }
+html[data-theme="light"] .vol-range::-webkit-slider-thumb { background: var(--t1); border-color: #f7f9fd; box-shadow: 0 2px 6px rgba(19,28,51,.22); }
 html[data-theme="light"] .ta-pill.on, html[data-theme="light"] .amb-head-pill.on { border-color: var(--mu); color: var(--mu-ink); background: var(--mu-soft); }
 html[data-theme="light"] .ta-sc.pick { border-color: var(--mu); }
 html[data-theme="light"] .ta-sc.on, html[data-theme="light"] .amb-rec.on, html[data-theme="light"] .amb-card.on { border-color: var(--mu); background: var(--mu-soft); }
 html[data-theme="light"] .ta-sc.pick svg, html[data-theme="light"] .ta-sc.on svg, html[data-theme="light"] .amb-rec svg, html[data-theme="light"] .amb-card.on b svg { color: var(--mu); }
 html[data-theme="light"] .amb-rec.on small { color: var(--mu-ink); }
-html[data-theme="light"] .ta-play:not(.stop) { background: var(--mu); color: #faf8f4; }
-/* the 09:14 warm beige & corner-glow palette, deepened and warmed for Lenovo IPS (linear-gradient & crisp hairline for CPU Skia smoothness) */
-html[data-theme="light"] body { background: linear-gradient(150deg, #cfd9d4 0%, var(--bg) 38%, #dbd0c1 100%); }
+html[data-theme="light"] .ta-play:not(.stop) { background: var(--mu); color: #f7f9fd; }
+/* Cloud Line 180° misty gradient */
+html[data-theme="light"] body { background: linear-gradient(165deg, #dceff9 0%, #e4ecfb 52%, #f0e4f4 100%); }
 html[data-theme="light"] .tpage, html[data-theme="light"] .tp-run, html[data-theme="light"] .wpage { background: var(--bg); }
-/* warm cream cards above warm sand-beige bg: crisp hairline without blur raster cost */
+/* cloud-white cards above sky-mist bg: crisp hairline without blur raster cost */
 html[data-theme="light"] .card, html[data-theme="light"] .tp-card, html[data-theme="light"] .wp-card, html[data-theme="light"] .wp-cities, html[data-theme="light"] .wp-ref, html[data-theme="light"] .app, html[data-theme="light"] .tr-row, html[data-theme="light"] .tp-home, html[data-theme="light"] .tr-btn:not(.stop):not(.act) { box-shadow: 0 0 0 1px var(--line); }
-html[data-theme="light"] .wp-ctab.on { background: #f4efe6; color: var(--t1); box-shadow: inset 0 0 0 2px #0b7470; }
-html[data-theme="light"] .wp-ctab.on em { color: #0b6864; }
-html[data-theme="light"] .wp-dbar i { background: linear-gradient(90deg, #e0822a, #2f7bd1); }
-html[data-theme="light"] .wp-hline, html[data-theme="light"] .wp-hdot { stroke: #0b7470; }
-html[data-theme="light"] .wp-drow.on { box-shadow: inset 0 0 0 2px #0b7470; }
-html[data-theme="light"] .qk { background: #ddd5c8; border-color: var(--line); }
-html[data-theme="light"] .m-btn.main, html[data-theme="light"] .s-btn.y, html[data-theme="light"] .s-btn.play, html[data-theme="light"] .s-btn.playing, html[data-theme="light"] .btn.primary, html[data-theme="light"] .btn.sky, html[data-theme="light"] .btn.green, html[data-theme="light"] .mlist .msg .ack, html[data-theme="light"] .v-play-btn.playing, html[data-theme="light"] .reply-mic, html[data-theme="light"] .tp-tab.on, html[data-theme="light"] .tp-go, html[data-theme="light"] .ta-play, html[data-theme="light"] .tp-run[data-kind="done"] .tr-btn.act { color: #faf8f4; }
-html[data-theme="light"] .modal { border-color: var(--line); box-shadow: 0 0 0 1px var(--line), 0 8px 20px rgba(28,24,18,.16); }
+html[data-theme="light"] .wp-ctab.on { background: #f7f9fd; color: var(--t1); box-shadow: inset 0 0 0 2px #3568d4; }
+html[data-theme="light"] .wp-ctab.on em { color: #1f48a3; }
+html[data-theme="light"] .wp-dbar i { background: linear-gradient(90deg, #e68a24, #3568d4); }
+html[data-theme="light"] .wp-hline, html[data-theme="light"] .wp-hdot { stroke: #3568d4; }
+html[data-theme="light"] .wp-drow.on { box-shadow: inset 0 0 0 2px #3568d4; }
+html[data-theme="light"] .qk { background: #e8eff9; border-color: var(--line); }
+html[data-theme="light"] .m-btn.main, html[data-theme="light"] .s-btn.y, html[data-theme="light"] .s-btn.play, html[data-theme="light"] .s-btn.playing, html[data-theme="light"] .btn.primary, html[data-theme="light"] .btn.sky, html[data-theme="light"] .btn.green, html[data-theme="light"] .mlist .msg .ack, html[data-theme="light"] .v-play-btn.playing, html[data-theme="light"] .reply-mic, html[data-theme="light"] .tp-tab.on, html[data-theme="light"] .tp-go, html[data-theme="light"] .ta-play, html[data-theme="light"] .tp-run[data-kind="done"] .tr-btn.act { color: #f7f9fd; }
+html[data-theme="light"] .modal { border-color: var(--line); box-shadow: 0 0 0 1px var(--line), 0 8px 20px rgba(19,28,51,.14); }
 html[data-theme="light"] .tr-btn.act { box-shadow: 0 0 0 1px var(--line); }
-/* dock icons: soft tinted squares like the site's service cards (beat the inline apps.json colour) */
+/* dock icons: pastel cloud-tinted squares matching Cloud Line */
 html[data-theme="light"] .app .ai { background: var(--ctl) !important; color: var(--t1); }
-html[data-theme="light"] .app[data-app="xiaozhi"] .ai { background: #d5dae8 !important; color: #364770; }
-html[data-theme="light"] .app[data-app="music"] .ai { background: #c7dfda !important; color: #0b6864; }
-html[data-theme="light"] .app[data-app="focus"] .ai { background: #f2d1b6 !important; color: #9c4606; }
-html[data-theme="light"] .app[data-app="messages"] .ai { background: #eed9b6 !important; color: #84510a; }
-html[data-theme="light"] .app[data-app="server"] .ai { background: #cedbf0 !important; color: #285498; }
+html[data-theme="light"] .app[data-app="xiaozhi"] .ai { background: #dfe5fb !important; color: #3343a0; }
+html[data-theme="light"] .app[data-app="music"] .ai { background: #d0eef2 !important; color: #0b666e; }
+html[data-theme="light"] .app[data-app="focus"] .ai { background: #fae1d6 !important; color: #9e4120; }
+html[data-theme="light"] .app[data-app="messages"] .ai { background: #f7e8cc !important; color: #8a5409; }
+html[data-theme="light"] .app[data-app="server"] .ai { background: #d6e9fc !important; color: #1a559c; }
 html[data-theme="light"] .app .ab { color: #ffffff; }
 /* rings: the scripts write dark-theme stroke colours; map each to its light twin */
-html[data-theme="light"] circle[stroke="#1a2438"] { stroke: #dad2c6; }
-html[data-theme="light"] circle[stroke="#ff8a5c"] { stroke: #e0762a; }
+html[data-theme="light"] circle[stroke="#1a2438"] { stroke: #d3e0f2; }
+html[data-theme="light"] circle[stroke="#ff8a5c"] { stroke: #d4633a; }
 html[data-theme="light"] circle[stroke="#3ddc97"] { stroke: #1f9d6b; }
-html[data-theme="light"] circle[stroke="#2ec4b6"] { stroke: #0b7470; }
-html[data-theme="light"] circle[stroke="#5ab8ff"] { stroke: #2f6bc8; }
+html[data-theme="light"] circle[stroke="#2ec4b6"] { stroke: #0f828c; }
+html[data-theme="light"] circle[stroke="#5ab8ff"] { stroke: #3568d4; }
 html[data-theme="light"] circle[stroke="#f5c04a"] { stroke: #d9a400; }
-html[data-theme="light"] circle[stroke="#8a96ad"] { stroke: #a3a6ab; }
-/* weather icons: white clouds and pale moon need more body on a white card */
-html[data-theme="light"] #wg-cloud stop:nth-child(1) { stop-color: #e6ecf4; } html[data-theme="light"] #wg-cloud stop:nth-child(2) { stop-color: #cdd7e4; } html[data-theme="light"] #wg-cloud stop:nth-child(3) { stop-color: #aebdd1; }
-html[data-theme="light"] #wg-cloud-back stop:nth-child(1) { stop-color: #c3cfde; } html[data-theme="light"] #wg-cloud-back stop:nth-child(2) { stop-color: #98a9c0; }
-html[data-theme="light"] #wg-cloud-dark stop:nth-child(1) { stop-color: #b7c4d6; } html[data-theme="light"] #wg-cloud-dark stop:nth-child(2) { stop-color: #8395b1; }
+html[data-theme="light"] circle[stroke="#8a96ad"] { stroke: #9aa7bf; }
+/* weather icons: white clouds and pale moon need more body on a cloud-white card */
+html[data-theme="light"] #wg-cloud stop:nth-child(1) { stop-color: #ebf2fa; } html[data-theme="light"] #wg-cloud stop:nth-child(2) { stop-color: #d1dfef; } html[data-theme="light"] #wg-cloud stop:nth-child(3) { stop-color: #b1c4dc; }
+html[data-theme="light"] #wg-cloud-back stop:nth-child(1) { stop-color: #c5d4e8; } html[data-theme="light"] #wg-cloud-back stop:nth-child(2) { stop-color: #9bb1cc; }
+html[data-theme="light"] #wg-cloud-dark stop:nth-child(1) { stop-color: #b8c8de; } html[data-theme="light"] #wg-cloud-dark stop:nth-child(2) { stop-color: #8499b8; }
 html[data-theme="light"] #wg-moon stop:nth-child(1) { stop-color: #f2d27a; } html[data-theme="light"] #wg-moon stop:nth-child(2) { stop-color: #d9a02b; }
 html[data-theme="light"] g[fill="#ebf6ff"] { fill: #9fc3e6; }
 html[data-theme="light"] g[stroke="#c6d4ea"] { stroke: #9fb0c6; }
 html[data-theme="light"] circle[fill="#fff2bd"], html[data-theme="light"] circle[fill="#ffe494"] { fill: #e2b23e; }
 /* pressed controls */
 html[data-theme="light"] .w-upd:active { background: var(--ctl); }
-html[data-theme="light"] .m-seek-tip { background: var(--t1); color: #faf8f4; border-color: var(--t1); }
+html[data-theme="light"] .m-seek-tip { background: var(--t1); color: #f7f9fd; border-color: var(--t1); }
 
-/* ===== 浅色主页的时间区 (2026-11-12): the clock card of 付总's site — greeting, light digits, a sky that follows the time of day,
-   and the dotted sun path over the hills with 日出 / 距日落 / 日落. Same weather sizes; the column is only packed tighter. ===== */
-html[data-theme="light"] .hero[data-sky="dawn"] { --sky: #edd1be; }
-html[data-theme="light"] .hero[data-sky="dusk"] { --sky: #eac8b9; }
-html[data-theme="light"] .hero[data-sky="night"] { --sky: #cfd3e0; }
+/* ===== 浅色主页的时间区: Cloud Line sky that follows time of day ===== */
+html[data-theme="light"] .hero[data-sky="dawn"] { --sky: #e4c3ea; }
+html[data-theme="light"] .hero[data-sky="dusk"] { --sky: #e4c3ea; }
+html[data-theme="light"] .hero[data-sky="night"] { --sky: #b7cafa; }
 html[data-theme="light"] .hero { padding: 14px 30px 16px; justify-content: flex-start; gap: 6px;
   background: linear-gradient(180deg, var(--sky) 0%, var(--card) 58%, var(--card) 308px, var(--land) 308px); }
 html[data-theme="light"] .h-top { height: 224px; flex: none; }
@@ -811,15 +808,15 @@ html[data-theme="light"] .sunband { display: block; position: relative; height: 
 html[data-theme="light"] .w-days .w-day { height: 74px; background: rgba(252,249,244,.56); box-shadow: 0 0 0 1px rgba(23,25,28,.05); }
 html[data-theme="light"] .lunar .ly { display: none; }
 /* ===== 2026-11-13 polish (Claude; 付总: 按建议全部都做). One layer at the end, so the rules above stay as they were. ===== */
-/* lighter 浅色: warm-white cards above a sand page, so page / card / control separate */
-html[data-theme="light"] { --bg: #e3dbce; --card: #f6f2ea; --ctl: #e8e1d5; --ctl2: #dbd3c6; --line: #d6cdbf; --inset: #eee8de; --land: #e6dfd3; --run-bg: #e3dbce; --line2: #c3b9aa; --t3: #5a5c61; --t4: #77787c; }
-html[data-theme="light"] body { background: linear-gradient(150deg, #dbe3de 0%, var(--bg) 38%, #e6dccd 100%); }
-html[data-theme="light"] .qk { background: #ece5da; }
-html[data-theme="light"] circle[stroke="#1a2438"] { stroke: #d3cabc; }
+/* Cloud Line light tokens */
+html[data-theme="light"] { --bg: #e5edf8; --card: #f7f9fd; --ctl: #e6edf7; --ctl2: #d7e2f2; --line: #cfdcef; --inset: #edf2fa; --land: #edf2fa; --run-bg: #e5edf8; --line2: #bdcce3; --t3: #677594; --t4: #8d99b3; }
+html[data-theme="light"] body { background: linear-gradient(165deg, #dceff9 0%, #e4ecfb 52%, #f0e4f4 100%); }
+html[data-theme="light"] .qk { background: #e8eff9; }
+html[data-theme="light"] circle[stroke="#1a2438"] { stroke: #d3e0f2; }
 html[data-theme="light"] .ta-play.stop { color: var(--t1); }
 /* one meaning, one colour: 今天 = the theme's selected colour; 叠加层 = amber in both themes; 专注 page selections = orange */
-:root { --today: #5ab8ff; }
-.cd.today b, .cd.today small, .cd.today i { color: #0a101c !important; }
+:root { --today: #b388ff; }
+.cd.today b, .cd.today small, .cd.today i { color: #ffffff !important; }
 html[data-theme="light"] .cd.today b, html[data-theme="light"] .cd.today small, html[data-theme="light"] .cd.today i { color: #fff !important; }
 .sp-sc.lay, .ta-sc.lay { border-color: var(--ms); background: var(--ms-soft); }
 .sp-sc.lay svg, .ta-sc.lay svg { color: var(--ms); }
@@ -836,7 +833,7 @@ html[data-theme="light"] .cd.today b, html[data-theme="light"] .cd.today small, 
 .ta-play.stop { background: var(--ctl); color: var(--t1); box-shadow: none; }
 html[data-theme="light"] .ta-play:not(.stop) { background: var(--mu-soft); color: var(--mu-ink); box-shadow: inset 0 0 0 2px var(--mu-line); }
 /* 专注计时｜睡眠: the chosen tab is the brighter one and carries the page colour */
-.tp-md.on { background: #33425f; color: var(--t1); box-shadow: none; }
+.tp-md.on { background: #362a66; color: var(--t1); box-shadow: none; }
 #mdFocus.on { color: var(--fo-ink); }
 html[data-theme="light"] .tp-md.on { background: var(--card); box-shadow: 0 0 0 1px var(--line); }
 /* home: song title on its own line, artist under it */
@@ -1259,8 +1256,8 @@ html[data-theme="light"] .cal-now { border-color: var(--line); }
 /* ===== 2026-11-16: 6+3 Home Dock with AI讲题 after 服务器 (integer-px, 400/700) ===== */
 .dock { gap: 8px; }
 .app { flex: 0 1 143px; min-width: 110px; }
-html[data-theme="light"] .app[data-app="tutor"] .ai { background: #dfd4ec !important; color: #5b3884; }
-html[data-theme="light"] .app[data-app="settings"] .ai { background: #dcd9d3 !important; color: #474c55; }
+html[data-theme="light"] .app[data-app="tutor"] .ai { background: #eeddf5 !important; color: #5f358d; }
+html[data-theme="light"] .app[data-app="settings"] .ai { background: #e2e8f4 !important; color: #43506c; }
 
 /* ===== 2026-11-18 Claude：选中态统一成「浅底 + 描边 + 深色字」，留言板只留一个实心主按钮 ===== */
 .tp-tab.on { background: var(--fo-soft); color: var(--fo-ink); box-shadow: inset 0 0 0 2px var(--fo); }
@@ -1279,7 +1276,7 @@ html[data-theme="light"] .mlist .msg .v-play-btn.pri { color: var(--ms-ink); }
 .tr-clock { top: 18px; right: 18px; height: 56px; line-height: 56px; }
 /* ===== 2026-11-18 Claude 第三轮：倒数日侧卡「今天」深色下改深字（白字配橙底对比度只有 2.3）；浅色「学习陪伴 陪伴中」用深一点的青；
    天气预警弹窗每条一块：等级颜色圆点 + 加粗标题 + 正文 ===== */
-html:not([data-theme="light"]) .s-cd-r.is-today em { color: #0a101c; }
+html:not([data-theme="light"]) .s-cd-r.is-today em { color: #120d2a; }
 html[data-theme="light"] .qk.on svg, html[data-theme="light"] .qk.on small { color: var(--mu-ink); }
 .wp-al-list { display: flex; flex-direction: column; gap: 12px; margin-top: 14px; max-height: 470px; overflow-y: auto; -webkit-overflow-scrolling: touch; }
 .wp-al { padding: 14px 18px; border-radius: 16px; background: var(--inset); }
@@ -1692,13 +1689,13 @@ body {
   font-family: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
 }
 
-/* Deep midnight aurora backdrop (calibrated for Lenovo IPS gamma so glass cards float cleanly) */
+/* Orion Nebula · 猎户星云 backdrop (#5C3976 → #4E2F6A → #2A1E56 → #1D164D, deepened for night IPS comfort) */
 html, body {
   background:
-    radial-gradient(ellipse 52% 48% at 18% 20%, rgba(48, 108, 240, 0.34) 0%, transparent 64%),
-    radial-gradient(ellipse 46% 46% at 86% 16%, rgba(24, 178, 160, 0.22) 0%, transparent 60%),
-    radial-gradient(ellipse 52% 48% at 68% 92%, rgba(98, 72, 232, 0.24) 0%, transparent 64%),
-    linear-gradient(155deg, #040812 0%, #070e1e 52%, #050812 100%) !important;
+    radial-gradient(ellipse 56% 48% at 22% 16%, rgba(92, 57, 118, 0.56) 0%, transparent 66%),
+    radial-gradient(ellipse 48% 42% at 78% 36%, rgba(224, 110, 186, 0.18) 0%, transparent 62%),
+    radial-gradient(ellipse 58% 50% at 62% 90%, rgba(78, 47, 106, 0.36) 0%, transparent 66%),
+    linear-gradient(180deg, #352154 0%, #26194a 36%, #1b133e 70%, #120d2c 100%) !important;
 }
 
 /* Spatial layout proportions: spacious floating hero, sleeker music pill, floating Apple Dock */
@@ -1709,21 +1706,21 @@ html, body {
 }
 .top { grid-template-columns: 1fr 430px; gap: 18px; }
 
-/* Base Liquid Glass Card (soft dark-tinted glass, subtle rim, crisp top specular highlight) */
+/* Base Liquid Glass Card (Orion Nebula deep violet-indigo glass, subtle starlight rim) */
 .card, body.dock-one #upNext {
-  background: linear-gradient(152deg, rgba(255, 255, 255, 0.11) 0%, rgba(15, 24, 44, 0.56) 46%, rgba(12, 20, 38, 0.66) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  background: linear-gradient(152deg, rgba(255, 255, 255, 0.11) 0%, rgba(27, 21, 56, 0.62) 46%, rgba(18, 13, 42, 0.72) 100%);
+  border: 1px solid rgba(218, 198, 255, 0.16);
   border-radius: 30px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.34),
-    inset 1px 0 0 rgba(255, 255, 255, 0.10),
-    0 16px 36px -14px rgba(0, 0, 0, 0.62);
+    inset 0 1px 0 rgba(242, 232, 255, 0.34),
+    inset 1px 0 0 rgba(230, 214, 255, 0.10),
+    0 16px 36px -14px rgba(8, 4, 22, 0.66);
 }
 .card::before {
   content: "";
   position: absolute;
   inset: 0;
-  background: radial-gradient(ellipse 80% 34% at 24% 0%, rgba(255, 255, 255, 0.08) 0%, transparent 65%);
+  background: radial-gradient(ellipse 80% 34% at 24% 0%, rgba(235, 214, 255, 0.09) 0%, transparent 65%);
   pointer-events: none;
 }
 
@@ -1744,13 +1741,13 @@ html, body {
   width: 440px;
   height: 260px;
   border-radius: 50%;
-  background: radial-gradient(circle, rgba(96, 168, 255, 0.20) 0%, rgba(64, 120, 245, 0.06) 48%, transparent 72%);
+  background: radial-gradient(circle, rgba(186, 132, 255, 0.22) 0%, rgba(128, 76, 196, 0.08) 48%, transparent 72%);
   pointer-events: none;
 }
 .hero > * { position: relative; z-index: 1; }
 .h-line { display: none; }
 
-/* Clean Rounded Modern Glass Clock (stroke-free to prevent Skia variable-font overlap lines) */
+/* Clean Rounded Modern Glass Clock (starlight lavender-white gradient) */
 .time {
   font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
   font-weight: 800;
@@ -1759,7 +1756,7 @@ html, body {
   height: 162px;
   letter-spacing: -5px;
   margin: -2px 0 0 -4px;
-  background: linear-gradient(180deg, #ffffff 0%, rgba(232, 244, 255, 0.88) 48%, rgba(154, 202, 255, 0.56) 100%);
+  background: linear-gradient(180deg, #ffffff 0%, rgba(240, 232, 255, 0.90) 50%, rgba(202, 178, 252, 0.64) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -1768,22 +1765,22 @@ html, body {
   font-family: "HarmonyOS Sans SC", sans-serif;
   font-weight: 700;
   letter-spacing: 0.3px;
-  color: rgba(244, 248, 255, 0.96);
+  color: rgba(246, 242, 255, 0.96);
 }
 .lunar {
   font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif;
   font-size: 22px;
-  color: rgba(212, 226, 250, 0.86);
+  color: rgba(214, 202, 242, 0.86);
 }
 .tag, .w-air {
   background: rgba(255, 255, 255, 0.10);
-  border: 1px solid rgba(255, 255, 255, 0.18);
+  border: 1px solid rgba(226, 206, 255, 0.20);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.26);
 }
 .w-temp {
   font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
   font-weight: 800;
-  background: linear-gradient(180deg, #ffffff 0%, rgba(210, 232, 255, 0.78) 100%);
+  background: linear-gradient(180deg, #ffffff 0%, rgba(226, 208, 255, 0.80) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -1791,14 +1788,14 @@ html, body {
 .w-dl2, .cd b {
   font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
 }
-.w-sep { background: rgba(255, 255, 255, 0.16); }
+.w-sep { background: rgba(226, 208, 255, 0.18); }
 .w-days { gap: 12px; margin-top: 8px; }
 .w-day {
   height: 76px;
   border-radius: 22px;
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(14, 24, 44, 0.52) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 10px 22px -10px rgba(0, 0, 0, 0.45);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(24, 18, 52, 0.58) 100%);
+  border: 1px solid rgba(220, 200, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(244, 234, 255, 0.28), 0 10px 22px -10px rgba(8, 4, 22, 0.50);
 }
 
 /* ===== CALENDAR: Deep Frosted Liquid Glass Card + WenKai Lunar ===== */
@@ -1806,53 +1803,53 @@ html, body {
 .cal-head b { font-family: "HarmonyOS Sans SC", sans-serif; font-weight: 700; letter-spacing: 0.4px; }
 .cal-now, .cal-arw {
   background: rgba(255, 255, 255, 0.10);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(224, 204, 255, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
 }
-.cal-week { color: rgba(216, 228, 252, 0.58); font-weight: 500; }
+.cal-week { color: rgba(214, 202, 242, 0.60); font-weight: 500; }
 .cd { border-radius: 16px; }
-.cd small { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 13.5px; color: rgba(196, 210, 236, 0.64); }
-.cd.h-off { background: rgba(61, 220, 151, 0.13); border: 1px solid rgba(61, 220, 151, 0.22); }
+.cd small { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 13.5px; color: rgba(202, 190, 232, 0.66); }
+.cd.h-off { background: rgba(70, 224, 168, 0.13); border: 1px solid rgba(70, 224, 168, 0.24); }
 .cd.today {
-  background: linear-gradient(135deg, #4b8bff 0%, #3b6df0 58%, #6d5cff 100%);
+  background: linear-gradient(135deg, #9b6dff 0%, #b568e8 56%, #d96ec7 100%);
   border: 1px solid rgba(255, 255, 255, 0.48);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.52), 0 6px 16px rgba(59, 109, 240, 0.46);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.52), 0 6px 16px rgba(173, 102, 230, 0.46);
 }
 
 /* ===== MUSIC BAR: Sleeker Floating Liquid Glass Pill + WenKai Lyrics ===== */
 .music { padding: 16px 22px; gap: 20px; }
 .m-art, .m-cover { width: 164px; height: 164px; border-radius: 22px; }
 .m-art {
-  border: 1px solid rgba(255, 255, 255, 0.24);
-  box-shadow: 0 12px 26px rgba(0, 0, 0, 0.48);
+  border: 1px solid rgba(230, 214, 255, 0.24);
+  box-shadow: 0 12px 26px rgba(8, 4, 22, 0.52);
 }
 .m-title { font-family: "HarmonyOS Sans SC", sans-serif; font-size: 30px; line-height: 40px; }
 .m-lyric { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 27px; line-height: 38px; }
 .m-lyric2 { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 20px; }
-.m-rail { background: rgba(255, 255, 255, 0.14); }
-.m-fill { background: linear-gradient(90deg, #3ddc97 0%, #6ee7ff 100%); }
+.m-rail { background: rgba(226, 208, 255, 0.16); }
+.m-fill { background: linear-gradient(90deg, #b388ff 0%, #f08ad0 100%); }
 .m-btn, .m-qbtn, .m-sleep {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(226, 208, 255, 0.18);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
 }
 .m-btn.main {
-  background: linear-gradient(160deg, #ffffff 0%, #dceaff 100%);
-  color: #091224;
+  background: linear-gradient(160deg, #ffffff 0%, #eadfff 100%);
+  color: #160f36;
   border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 1px 1px #ffffff, 0 8px 20px rgba(0, 0, 0, 0.36);
+  box-shadow: inset 0 1px 1px #ffffff, 0 8px 20px rgba(10, 4, 26, 0.40);
 }
 
 /* ===== BOTTOM DOCK: Single Unified Apple-Style Floating Liquid Glass Capsule ===== */
 .dock {
-  background: linear-gradient(160deg, rgba(255, 255, 255, 0.13) 0%, rgba(16, 26, 48, 0.58) 54%, rgba(12, 20, 38, 0.68) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(160deg, rgba(255, 255, 255, 0.13) 0%, rgba(27, 21, 56, 0.64) 54%, rgba(18, 13, 42, 0.74) 100%);
+  border: 1px solid rgba(222, 202, 255, 0.18);
   border-radius: 34px;
   padding: 6px 14px;
   gap: 6px;
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.38),
-    0 14px 30px -10px rgba(0, 0, 0, 0.56);
+    inset 0 1px 0 rgba(244, 234, 255, 0.38),
+    0 14px 30px -10px rgba(8, 4, 22, 0.60);
 }
 .dock .app, .dock .qk {
   background: transparent !important;
@@ -1879,22 +1876,21 @@ html, body {
   color: rgba(240, 246, 255, 0.90);
 }
 
-/* ===== LIGHT THEME: Frosted Daylight Liquid Glass (100% layout parity with Dark Mode + Sunrise/Sunset Arc) ===== */
+/* ===== LIGHT THEME: Cloud Line · 云境 (180° #B7E3FB → #ABE0FD → #B7CAFA → #E4C3EA + Frosted Cloud Cards) ===== */
 html[data-theme="light"], html[data-theme="light"] body {
   background:
-    radial-gradient(ellipse 64% 56% at 14% 16%, rgba(164, 212, 224, 0.56) 0%, transparent 64%),
-    radial-gradient(ellipse 54% 52% at 86% 18%, rgba(246, 210, 174, 0.54) 0%, transparent 62%),
-    radial-gradient(ellipse 60% 56% at 54% 92%, rgba(196, 218, 236, 0.46) 0%, transparent 66%),
-    linear-gradient(150deg, #d7e2e4 0%, #e4dfd5 52%, #e6d9c9 100%) !important;
+    radial-gradient(ellipse 68% 52% at 24% 18%, rgba(255, 255, 255, 0.36) 0%, transparent 66%),
+    radial-gradient(ellipse 56% 48% at 84% 88%, rgba(228, 195, 234, 0.48) 0%, transparent 64%),
+    linear-gradient(180deg, #c6e8fc 0%, #bce5fe 33%, #c9d8fc 67%, #ead2ef 100%) !important;
 }
 html[data-theme="light"] .card,
 html[data-theme="light"] .dock,
 html[data-theme="light"] body.dock-one #upNext {
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.72) 0%, rgba(250, 247, 241, 0.52) 56%, rgba(255, 255, 255, 0.64) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.80);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.80) 0%, rgba(247, 250, 255, 0.62) 56%, rgba(252, 249, 255, 0.72) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.86);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.94),
-    0 12px 28px -12px rgba(42, 36, 26, 0.16);
+    inset 0 1px 0 rgba(255, 255, 255, 0.96),
+    0 12px 28px -12px rgba(25, 42, 86, 0.14);
 }
 html[data-theme="light"] .hero {
   background: transparent !important;
@@ -1928,20 +1924,20 @@ html[data-theme="light"] .time {
   height: 162px;
   letter-spacing: -5px;
   margin: -2px 0 0 -4px;
-  background: linear-gradient(180deg, rgba(22, 26, 32, 0.94) 0%, rgba(36, 48, 58, 0.70) 100%);
+  background: linear-gradient(180deg, #101930 0%, rgba(30, 48, 86, 0.78) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
 }
-html[data-theme="light"] .date { grid-area: auto; color: #181c20; }
-html[data-theme="light"] .lunar { grid-area: auto; font-size: 22px; line-height: normal; color: #464c54; }
+html[data-theme="light"] .date { grid-area: auto; color: #131c33; }
+html[data-theme="light"] .lunar { grid-area: auto; font-size: 22px; line-height: normal; color: #43506c; }
 html[data-theme="light"] .w-now { height: 102px; margin-top: 2px; }
 html[data-theme="light"] .w-ico, html[data-theme="light"] .w-ico svg { width: 104px; height: 104px; }
 html[data-theme="light"] .w-temp {
   font-size: 104px;
   line-height: 102px;
   font-weight: 800;
-  background: linear-gradient(180deg, #181c20 0%, rgba(28, 36, 44, 0.74) 100%);
+  background: linear-gradient(180deg, #101930 0%, rgba(30, 48, 86, 0.78) 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -1950,11 +1946,11 @@ html[data-theme="light"] .w-foot { margin-top: 12px; gap: 18px; }
 html[data-theme="light"] .w-sub { gap: 8px; }
 html[data-theme="light"] .w-text { font-size: 28px; line-height: 34px; }
 html[data-theme="light"] .w-air { height: 34px; }
-html[data-theme="light"] .w-sep { height: 72px; background: rgba(24, 28, 32, 0.14); }
+html[data-theme="light"] .w-sep { height: 72px; background: rgba(19, 28, 51, 0.14); }
 html[data-theme="light"] .w-meta { row-gap: 4px; font-size: 20px; line-height: 27px; }
 html[data-theme="light"] .tag, html[data-theme="light"] .w-air {
-  background: rgba(255, 255, 255, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.86);
+  background: rgba(255, 255, 255, 0.68);
+  border: 1px solid rgba(255, 255, 255, 0.88);
   box-shadow: inset 0 1px 0 #ffffff;
 }
 html[data-theme="light"] .sunband {
@@ -1962,38 +1958,38 @@ html[data-theme="light"] .sunband {
   position: relative;
   height: 64px;
   flex: none;
-  --ridge-far: rgba(255, 255, 255, 0.22);
-  --land: rgba(255, 255, 255, 0.34);
-  --arc: rgba(24, 30, 38, 0.28);
+  --ridge-far: rgba(255, 255, 255, 0.28);
+  --land: rgba(255, 255, 255, 0.42);
+  --arc: rgba(19, 28, 51, 0.28);
 }
 html[data-theme="light"] .sb-svg { left: -6px; width: calc(100% + 12px); }
 html[data-theme="light"] .w-days .w-day {
   height: 76px;
   border-radius: 22px;
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.72) 0%, rgba(250, 247, 241, 0.54) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.84);
-  box-shadow: inset 0 1px 0 #ffffff, 0 8px 18px -8px rgba(32, 28, 22, 0.14);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.78) 0%, rgba(244, 248, 255, 0.60) 100%);
+  border: 1px solid rgba(255, 255, 255, 0.88);
+  box-shadow: inset 0 1px 0 #ffffff, 0 8px 18px -8px rgba(25, 42, 86, 0.12);
 }
-html[data-theme="light"] .dock .app .an { color: #22262c; }
-html[data-theme="light"] .cd small { color: #5f636a; }
+html[data-theme="light"] .dock .app .an { color: #1b2540; }
+html[data-theme="light"] .cd small { color: #5b6987; }
 html[data-theme="light"] .m-btn,
 html[data-theme="light"] .m-qbtn,
 html[data-theme="light"] .m-sleep,
 html[data-theme="light"] .cal-now,
 html[data-theme="light"] .cal-arw {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.84) 0%, rgba(244, 240, 233, 0.62) 100%);
-  border-color: rgba(255, 255, 255, 0.88);
-  box-shadow: inset 0 1px 0 #ffffff, 0 4px 10px -4px rgba(32, 28, 22, 0.12);
+  background: linear-gradient(155deg, rgba(255, 255, 255, 0.86) 0%, rgba(238, 244, 255, 0.68) 100%);
+  border-color: rgba(255, 255, 255, 0.90);
+  box-shadow: inset 0 1px 0 #ffffff, 0 4px 10px -4px rgba(25, 42, 86, 0.12);
 }
 html[data-theme="light"] .m-btn.main {
-  background: linear-gradient(160deg, #0d827d 0%, #096460 100%);
-  color: #faf8f4;
-  border-color: rgba(255, 255, 255, 0.42);
+  background: linear-gradient(160deg, #3c72e0 0%, #2452b8 100%);
+  color: #f7f9fd;
+  border-color: rgba(255, 255, 255, 0.48);
 }
 html[data-theme="light"] .cd.today {
-  background: linear-gradient(135deg, #0e8883 0%, #0b7470 100%);
-  border-color: rgba(255, 255, 255, 0.65);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.45), 0 6px 14px rgba(11, 116, 112, 0.30);
+  background: linear-gradient(135deg, #4378e6 0%, #2c5cc7 100%);
+  border-color: rgba(255, 255, 255, 0.68);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.48), 0 6px 14px rgba(44, 92, 199, 0.28);
 }
 
 @media (orientation: portrait) {

@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
 <title>学习陪伴 · 家长</title>
-<meta name="theme-color" content="#e3dbce">
+<meta name="theme-color" content="#e5edf8">
 <link rel="icon" href="favicon.svg" type="image/svg+xml">
 <link rel="icon" href="apple-touch-icon.png" sizes="180x180" type="image/png">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
@@ -20,51 +20,51 @@ try {
 <style>
 :root {
   color-scheme: light;
-  --page: #e3dbce;
-  --surface: #f6f2ea;
-  --ink: #18191b;
-  --ink-2: #46484d;
-  --muted: #5a5c61;
-  --grid: #d6cdbf;
-  --axis: #c3b9aa;
-  --ring: rgba(24,25,27,0.10);
-  --card-ring: #d6cdbf;
-  --accent: #0b7470;
-  --accent-ink: #faf8f4;
-  --series: #0b7470;
-  --good: #0ca30c;
+  --page: #e5edf8;
+  --surface: #f7f9fd;
+  --ink: #131c33;
+  --ink-2: #43506c;
+  --muted: #677594;
+  --grid: #cfdcef;
+  --axis: #bdcce3;
+  --ring: rgba(19,28,51,0.10);
+  --card-ring: #cfdcef;
+  --accent: #3568d4;
+  --accent-ink: #f7f9fd;
+  --series: #3568d4;
+  --good: #1f7a4c;
   --warning: #fab219;
   --serious: #ec835a;
   --critical: #d03b3b;
-  --absent: #b8ae9f;
-  --empty: #e8e1d5;
-  --hover: rgba(24,25,27,0.05);
+  --absent: #bdcce3;
+  --empty: #e6edf7;
+  --hover: rgba(19,28,51,0.05);
 }
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --page: #0a101c;
-    --surface: #121a2b;
-    --ink: #f2f5fb;
-    --ink-2: #b4bfd4;
-    --muted: #8a96ad;
-    --grid: #232e45;
-    --axis: #3a465e;
-    --ring: rgba(255,255,255,0.10);
+    --page: #120d2a;
+    --surface: #1b1538;
+    --ink: #f5f2ff;
+    --ink-2: #c5bce0;
+    --muted: #9186b5;
+    --grid: #342960;
+    --axis: #4b3c85;
+    --ring: rgba(230,214,255,0.12);
     --card-ring: transparent;
-    --accent: #5ab8ff;
-    --accent-ink: #0a101c;
-    --series: #5ab8ff;
-    --absent: #55627c;
-    --empty: #1d2840;
-    --hover: rgba(255,255,255,0.06);
+    --accent: #b388ff;
+    --accent-ink: #120d2a;
+    --series: #b388ff;
+    --absent: #62568a;
+    --empty: #261e4b;
+    --hover: rgba(230,214,255,0.06);
   }
 }
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --page: #0a101c; --surface: #121a2b; --ink: #f2f5fb; --ink-2: #b4bfd4; --muted: #8a96ad;
-  --grid: #232e45; --axis: #3a465e; --ring: rgba(255,255,255,0.10); --card-ring: transparent; --accent: #5ab8ff; --accent-ink: #0a101c;
-  --series: #5ab8ff; --absent: #55627c; --empty: #1d2840; --hover: rgba(255,255,255,0.06);
+  --page: #120d2a; --surface: #1b1538; --ink: #f5f2ff; --ink-2: #c5bce0; --muted: #9186b5;
+  --grid: #342960; --axis: #4b3c85; --ring: rgba(230,214,255,0.12); --card-ring: transparent; --accent: #b388ff; --accent-ink: #120d2a;
+  --series: #b388ff; --absent: #62568a; --empty: #261e4b; --hover: rgba(230,214,255,0.06);
 }
 * { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
@@ -424,7 +424,7 @@ function renderTheme() {
   const choice = themeChoice();
   themeBtns.forEach(b => b.setAttribute('aria-pressed', String(b.dataset.t === choice)));
   const dark = choice === 'dark' || (choice === 'auto' && darkMq.matches);
-  themeMeta.content = dark ? '#0a101c' : '#e3dbce';
+  themeMeta.content = dark ? '#120d2a' : '#e5edf8';
 }
 themeBtns.forEach(b => b.addEventListener('click', () => {
   const t = b.dataset.t;

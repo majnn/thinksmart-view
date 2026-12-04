@@ -910,9 +910,9 @@ body { grid-template-columns: 94px 536px minmax(0, 1fr); grid-template-rows: min
 /* ===== 2026-11-12 redesign layer (Claude): same layout, ids and features as above; the home page's new design
    elements: solid surfaces, one green accent for music, 2px line icons, larger labels, no idle animation ===== */
 :root {
-  --bg: #0a101c; --rail: #0a101c; --panel: #121a2b; --panel-2: #1d2840; --line: #232e45;
-  --green: #3ddc97; --green-2: #2fc485; --green-ink: #0a101c; --gold: #f5c04a;
-  --text: #f2f5fb; --muted: #b4bfd4; --dim: #8a96ad;
+  --bg: #120d2a; --rail: #120d2a; --panel: #1b1538; --panel-2: #261e4b; --line: #342960;
+  --green: #46e0a8; --green-2: #32c790; --green-ink: #120d2a; --gold: #f5c458;
+  --text: #f5f2ff; --muted: #c5bce0; --dim: #9186b5;
 }
 body { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", -apple-system, sans-serif; background: var(--bg); }
 svg.i { stroke-width: 2; }
@@ -1061,63 +1061,62 @@ button:focus-visible { outline: 3px solid #5ab8ff; outline-offset: -3px; }
 #sleepMenu .slp-opt.active { background: #14291f; border-color: var(--green); color: #8ff0c4; }
 #sleepMenu .slp-cancel { background: transparent; border-color: #6a3036; color: #ffb3b3; }
 
-/* ===== 浅色主题 (2026-11-12): palette from 付总's site; teal is the music accent here. Chosen in the brightness panel. ===== */
+/* ===== 浅色主题 (Cloud Line · 云境): sky-cloud light palette ===== */
 html[data-theme="light"] {
-  --bg: #d5ccc0; --rail: #ddd5c8; --panel: #e7e0d5; --panel-2: #dad2c6; --line: #ccc3b6;
-  --green: #0b7470; --green-2: #095e5b; --green-ink: #faf8f4; --gold: #84510a;
-  --text: #18191b; --muted: #46484d; --dim: #63656a;
+  --bg: #e5edf8; --rail: #edf3fb; --panel: #f7f9fd; --panel-2: #e6edf7; --line: #cfdcef;
+  --green: #0f828c; --green-2: #0b666e; --green-ink: #f7f9fd; --gold: #8a5409;
+  --text: #131c33; --muted: #43506c; --dim: #677594;
 }
-html[data-theme="light"] body { background: var(--bg); }
+html[data-theme="light"] body { background: linear-gradient(165deg, #dceff9 0%, #e4ecfb 52%, #f0e4f4 100%); }
 html[data-theme="light"] .lyrics-box, html[data-theme="light"] .np { background: var(--bg); }
-html[data-theme="light"] .chip.active { color: #faf8f4; }
+html[data-theme="light"] .chip.active { color: #f7f9fd; }
 html[data-theme="light"] .np-head, html[data-theme="light"] .home-btn, html[data-theme="light"] .hero, html[data-theme="light"] .mine-empty-card,
 html[data-theme="light"] .acc-hero-card, html[data-theme="light"] .acc-setting-card, html[data-theme="light"] .card, html[data-theme="light"] .qr-panel,
 html[data-theme="light"] .touch-kbd, html[data-theme="light"] .load-more { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .tab-btn.active, html[data-theme="light"] .rail-acc-btn.active, html[data-theme="light"] .np-state-tag.playing,
-html[data-theme="light"] .btn-voice, html[data-theme="light"] .mine-empty-card .me-ico, html[data-theme="light"] .acc-state-pill, html[data-theme="light"] .pl-cover .usb { background: #c7dfda; color: #0b6864; }
-html[data-theme="light"] .song-row.playing { background: #d2e4de; }
-html[data-theme="light"] .song-row:active, html[data-theme="light"] .lrc-line:active, html[data-theme="light"] .tab-btn:active { background: #dad2c6; }
-html[data-theme="light"] .lrc-line { color: #4e5156; }
+html[data-theme="light"] .btn-voice, html[data-theme="light"] .mine-empty-card .me-ico, html[data-theme="light"] .acc-state-pill, html[data-theme="light"] .pl-cover .usb { background: #d0eef2; color: #0b666e; }
+html[data-theme="light"] .song-row.playing { background: #d6eef3; }
+html[data-theme="light"] .song-row:active, html[data-theme="light"] .lrc-line:active, html[data-theme="light"] .tab-btn:active { background: #dce6f4; }
+html[data-theme="light"] .lrc-line { color: #54627e; }
 html[data-theme="light"] button:focus-visible, html[data-theme="light"] [tabindex]:focus-visible { outline-color: var(--green); }
 html[data-theme="light"] .lrc-line.active { color: var(--text); }
-html[data-theme="light"] .lyrics-stage::before { background: linear-gradient(180deg, var(--bg) 0%, rgba(213, 204, 192, 0) 100%); }
-html[data-theme="light"] .lyrics-stage::after { background: linear-gradient(0deg, var(--bg) 0%, rgba(213, 204, 192, 0) 100%); }
-html[data-theme="light"] .q-badge { border-color: #dab984; }
-html[data-theme="light"] .row-sub .tag { border-color: #dab984; color: #84510a; }
-html[data-theme="light"] .bottom-bar { background: #e7e0d5; border-top-color: var(--line); }
-html[data-theme="light"] .btn-ghost:active, html[data-theme="light"] .mode-btn:active, html[data-theme="light"] .main-ctrls .ctrl-btn:not(.small):not(.play-main):active { background: #cec5b8; }
-html[data-theme="light"] .ctrl-btn.play-main { background: var(--text); color: #faf8f4; }
-html[data-theme="light"] .ctrl-btn.play-main:active { background: #2a2d31; }
+html[data-theme="light"] .lyrics-stage::before { background: linear-gradient(180deg, var(--bg) 0%, rgba(229, 237, 248, 0) 100%); }
+html[data-theme="light"] .lyrics-stage::after { background: linear-gradient(0deg, var(--bg) 0%, rgba(229, 237, 248, 0) 100%); }
+html[data-theme="light"] .q-badge { border-color: #e2c38d; }
+html[data-theme="light"] .row-sub .tag { border-color: #e2c38d; color: #8a5409; }
+html[data-theme="light"] .bottom-bar { background: #f7f9fd; border-top-color: var(--line); }
+html[data-theme="light"] .btn-ghost:active, html[data-theme="light"] .mode-btn:active, html[data-theme="light"] .main-ctrls .ctrl-btn:not(.small):not(.play-main):active { background: #d7e2f2; }
+html[data-theme="light"] .ctrl-btn.play-main { background: #3568d4; color: #f7f9fd; }
+html[data-theme="light"] .ctrl-btn.play-main:active { background: #2652b5; }
 html[data-theme="light"] #btnSleep.on, html[data-theme="light"] .qual-btn.active, html[data-theme="light"] #sleepMenu .slp-opt.active,
-html[data-theme="light"] .kbd-cand.primary, html[data-theme="light"] .kbd-key.space.has-py, html[data-theme="light"] .kbd-key.fn.on, html[data-theme="light"] .kbd-py-pill { background: #c7dfda; color: #0b6864; }
-html[data-theme="light"] .acc-state-pill.out, html[data-theme="light"] .vip-tag, html[data-theme="light"] .sug-badge.singer { background: #eed9b6; color: #84510a; }
-html[data-theme="light"] .sug-badge { background: #c7dfda; color: #0b6864; }
-html[data-theme="light"] .amb-stage-btn.off, html[data-theme="light"] .btn-logout, html[data-theme="light"] #sleepMenu .slp-cancel { box-shadow: inset 0 0 0 2px #dfa6a6; border-color: #dfa6a6; color: #a82626; background: transparent; }
-html[data-theme="light"] .btn-logout.armed { background: #efc9c9; color: #a82626; }
+html[data-theme="light"] .kbd-cand.primary, html[data-theme="light"] .kbd-key.space.has-py, html[data-theme="light"] .kbd-key.fn.on, html[data-theme="light"] .kbd-py-pill { background: #d0eef2; color: #0b666e; }
+html[data-theme="light"] .acc-state-pill.out, html[data-theme="light"] .vip-tag, html[data-theme="light"] .sug-badge.singer { background: #f7e8cc; color: #8a5409; }
+html[data-theme="light"] .sug-badge { background: #d0eef2; color: #0b666e; }
+html[data-theme="light"] .amb-stage-btn.off, html[data-theme="light"] .btn-logout, html[data-theme="light"] #sleepMenu .slp-cancel { box-shadow: inset 0 0 0 2px #e8adb6; border-color: #e8adb6; color: #a82842; background: transparent; }
+html[data-theme="light"] .btn-logout.armed { background: #f8d8df; color: #a82842; }
 html[data-theme="light"] .mode-btn.like-nav svg { color: #d6456a; }
 html[data-theme="light"] .vol-slider::-webkit-slider-runnable-track { background: linear-gradient(90deg, var(--text) 0 var(--v, 55%), var(--line) var(--v, 55%) 100%); }
-html[data-theme="light"] .vol-slider::-webkit-slider-thumb { border-color: #faf8f4; background: var(--text); }
-html[data-theme="light"] .prog-thumb { background: #faf8f4; }
-html[data-theme="light"] #sleepShade { background: rgba(24, 22, 19, 0.42); }
-html[data-theme="light"] #sleepMenu, html[data-theme="light"] #volHud { box-shadow: 0 0 0 1px var(--line), 0 8px 20px rgba(28,24,18,.16); }
+html[data-theme="light"] .vol-slider::-webkit-slider-thumb { border-color: #f7f9fd; background: var(--text); }
+html[data-theme="light"] .prog-thumb { background: #f7f9fd; }
+html[data-theme="light"] #sleepShade { background: rgba(19, 28, 51, 0.40); }
+html[data-theme="light"] #sleepMenu, html[data-theme="light"] #volHud { box-shadow: 0 0 0 1px var(--line), 0 8px 20px rgba(25,42,86,.16); }
 /* older layers set light text colours directly; give them dark ink on the light theme */
 html[data-theme="light"] .kbd-key, html[data-theme="light"] .kbd-key.fn, html[data-theme="light"] .kbd-key.lang, html[data-theme="light"] .kbd-key.space,
 html[data-theme="light"] .kbd-cand, html[data-theme="light"] .kbd-page-btn, html[data-theme="light"] .sug-title, html[data-theme="light"] .search-clear { color: var(--text); }
-html[data-theme="light"] .kbd-key.fn, html[data-theme="light"] .kbd-key.lang, html[data-theme="light"] .kbd-key.space { background: #d4cbbf; }
-html[data-theme="light"] .kbd-key.bksp { background: #efc9c9; color: #a82626; }
-html[data-theme="light"] .kbd-key.go { color: #faf8f4; }
+html[data-theme="light"] .kbd-key.fn, html[data-theme="light"] .kbd-key.lang, html[data-theme="light"] .kbd-key.space { background: #d7e2f2; }
+html[data-theme="light"] .kbd-key.bksp { background: #f8d8df; color: #a82842; }
+html[data-theme="light"] .kbd-key.go { color: #f7f9fd; }
 html[data-theme="light"] .kbd-cand.assoc, html[data-theme="light"] .kbd-cand.raw, html[data-theme="light"] .kbd-key.lang small, html[data-theme="light"] .kbd-ime-hint { color: var(--muted); }
 html[data-theme="light"] .acc-hero-sub { color: var(--muted); }
 html[data-theme="light"] .acc-avatar-lg { border-color: #ffffff; }
-html[data-theme="light"] body.disconnected .np-state-tag { color: #8a560c; }
-html[data-theme="light"] .search-input::placeholder { color: #8c9097; }
-/* ===== 2026-11-13 polish (Claude; 付总: 按建议全部都做) ===== */
-/* lighter 浅色, the same steps as the home page */
-html[data-theme="light"] { --bg: #e3dbce; --rail: #ebe4d9; --panel: #f6f2ea; --panel-2: #e8e1d5; --line: #d6cdbf; --dim: #5a5c61; }
-html[data-theme="light"] .bottom-bar { background: #f6f2ea; }
-html[data-theme="light"] .lyrics-stage::before { background: linear-gradient(180deg, var(--bg) 0%, rgba(227, 219, 206, 0) 100%); }
-html[data-theme="light"] .lyrics-stage::after { background: linear-gradient(0deg, var(--bg) 0%, rgba(227, 219, 206, 0) 100%); }
-html[data-theme="light"] .song-row:active, html[data-theme="light"] .lrc-line:active, html[data-theme="light"] .tab-btn:active { background: #e3dbcf; }
+html[data-theme="light"] body.disconnected .np-state-tag { color: #8a5409; }
+html[data-theme="light"] .search-input::placeholder { color: #8d99b3; }
+/* Cloud Line polish */
+html[data-theme="light"] { --bg: #e5edf8; --rail: #edf3fb; --panel: #f7f9fd; --panel-2: #e6edf7; --line: #cfdcef; --dim: #677594; }
+html[data-theme="light"] .bottom-bar { background: #f7f9fd; }
+html[data-theme="light"] .lyrics-stage::before { background: linear-gradient(180deg, var(--bg) 0%, rgba(229, 237, 248, 0) 100%); }
+html[data-theme="light"] .lyrics-stage::after { background: linear-gradient(0deg, var(--bg) 0%, rgba(229, 237, 248, 0) 100%); }
+html[data-theme="light"] .song-row:active, html[data-theme="light"] .lrc-line:active, html[data-theme="light"] .tab-btn:active { background: #dce6f4; }
 /* 已喜欢 was pale pink on sand in the light theme */
 html[data-theme="light"] .mode-btn.like-nav.liked { color: #a8243f; }
 html[data-theme="light"] .mode-btn.like-nav svg { color: #c2334d; }
@@ -1129,7 +1128,7 @@ html[data-theme="light"] #favHud svg.i { color: #c2334d; }
 /* bottom bar: 停止 and 播放列表 are buttons like their neighbours; a longer volume slider */
 .main-ctrls .ctrl-btn.small { width: 52px; height: 52px; background: var(--panel-2); color: var(--text); }
 .main-ctrls .ctrl-btn.small:active { background: #26334f; }
-html[data-theme="light"] .main-ctrls .ctrl-btn.small:active { background: #cec5b8; }
+html[data-theme="light"] .main-ctrls .ctrl-btn.small:active { background: #d7e2f2; }
 .main-ctrls { gap: 14px; }
 .vol-slider { width: 196px; }
 /* singer discs: one calm tint instead of six gradients */
@@ -1141,7 +1140,7 @@ html[data-theme="light"] .main-ctrls .ctrl-btn.small:active { background: #cec5b
 .vol-slider { height: 44px; }
 html[data-theme="light"] .sec-title[style*="96a4bc"] { color: var(--dim) !important; }
 html[data-theme="light"] .pl-card.active .pl-name { color: var(--green-2); }
-html[data-theme="light"] .singer-ava { background: #c7dfda !important; color: #0b6864; box-shadow: none; }
+html[data-theme="light"] .singer-ava { background: #d0eef2 !important; color: #0b666e; box-shadow: none; }
 
 /* 2026-11-15 (Claude): the left key is always 分词; it rests dim until pinyin is being typed */
 .kbd-key.fn.idle { opacity: .38; }
@@ -1298,13 +1297,13 @@ body.live-radio #progTrack { cursor: default; }
 .row-dur.live-tag { color: var(--green); font-weight: 700; font-size: 12px; }
 html[data-theme="light"] .np-state-tag.live-on { background: #f5d0d0; color: #a82424; border-color: #dfa6a6; }
 html[data-theme="light"] .np-state-tag.live-on i { background: #c22b2b; }
-html[data-theme="light"] .radio-dsp-pill { background: #cbe3dd; border-color: #0b7470; color: #07524e; }
-html[data-theme="light"] .radio-dsp-pill:active { background: #bcd9d2; }
+html[data-theme="light"] .radio-dsp-pill { background: #d0eef2; border-color: #0f828c; color: #0b666e; }
+html[data-theme="light"] .radio-dsp-pill:active { background: #bfe5ea; }
 html[data-theme="light"] .radio-dsp-pill.raw { background: var(--panel-2); border-color: var(--line); color: var(--muted); }
-html[data-theme="light"] .acc-hero-sub, html[data-theme="light"] .acc-setting-card p { color: #3c4047; }
+html[data-theme="light"] .acc-hero-sub, html[data-theme="light"] .acc-setting-card p { color: #43506c; }
 html[data-theme="light"] .qual-btn { background: var(--panel-2); border-color: var(--line); color: var(--text); }
-html[data-theme="light"] .qual-btn:active { background: #d6cdc0; }
-html[data-theme="light"] .qual-btn.active { background: #cbe3dd; border-color: #0b7470; color: #07524e; }
+html[data-theme="light"] .qual-btn:active { background: #d7e2f2; }
+html[data-theme="light"] .qual-btn.active { background: #d0eef2; border-color: #0f828c; color: #0b666e; }
 html[data-theme="light"] .rr-item { background: var(--panel); border-color: var(--line); border-left-color: #0f8a5f; }
 html[data-theme="light"] .rr-pos, html[data-theme="light"] .rr-play { color: #0b6848; }
 html[data-theme="light"] .radio-card { background: var(--panel); border-color: var(--line); }
@@ -1319,7 +1318,7 @@ html[data-theme="light"] .row-dur.live-tag { color: #0b6848; }
 
 /* ===== 2026-11-18 Claude：排行榜 / 电台分类的选中态和其他页面一样（浅底 + 描边 + 深色字）；电台页文字不小于 13–14px，按钮够大 ===== */
 .chip.active, #radioChips .chip.active { background: #14291f; color: #8ff0c4; box-shadow: inset 0 0 0 2px #3ddc97; border-color: transparent; }
-html[data-theme="light"] .chip.active, html[data-theme="light"] #radioChips .chip.active { background: #c7dfda; color: #0b6864; box-shadow: inset 0 0 0 2px #0b7470; }
+html[data-theme="light"] .chip.active, html[data-theme="light"] #radioChips .chip.active { background: #d0eef2; color: #0b666e; box-shadow: inset 0 0 0 2px #0f828c; }
 #radioChips .chip { height: 44px; padding: 0 15px; font-size: 15px; line-height: 20px; }
 .rc-pill { height: 22px; padding: 0 6px; font-size: 13px; line-height: 22px; }
 .rc-sub { font-size: 14px; line-height: 20px; }
@@ -2169,10 +2168,10 @@ html[data-theme="light"] .th-btn {
 body {
   font-family: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
   background:
-    radial-gradient(ellipse 52% 48% at 18% 22%, rgba(36, 168, 164, 0.22) 0%, transparent 62%),
-    radial-gradient(ellipse 50% 48% at 84% 18%, rgba(250, 45, 72, 0.18) 0%, transparent 60%),
-    radial-gradient(ellipse 54% 50% at 62% 90%, rgba(88, 76, 220, 0.22) 0%, transparent 64%),
-    linear-gradient(150deg, #050912 0%, #080e1a 55%, #05070e 100%) !important;
+    radial-gradient(ellipse 56% 48% at 22% 18%, rgba(92, 57, 118, 0.52) 0%, transparent 66%),
+    radial-gradient(ellipse 48% 44% at 82% 24%, rgba(224, 110, 186, 0.18) 0%, transparent 62%),
+    radial-gradient(ellipse 56% 50% at 62% 90%, rgba(78, 47, 106, 0.34) 0%, transparent 66%),
+    linear-gradient(180deg, #352154 0%, #26194a 36%, #1b133e 70%, #120d2c 100%) !important;
 }
 .rail-clock, .th-clock, .prog-row .time-lbl, .prog-row .time-lbl b {
   font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
@@ -2185,9 +2184,9 @@ body {
 .rail {
   margin: 12px 0 12px 12px;
   border-radius: 28px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(14, 22, 40, 0.62) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 12px 26px -10px rgba(0, 0, 0, 0.52);
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(27, 21, 56, 0.66) 100%);
+  border: 1px solid rgba(220, 200, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.30), 0 12px 26px -10px rgba(8, 4, 22, 0.54);
 }
 .home-btn {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
@@ -2203,9 +2202,9 @@ body {
 .np {
   margin: 12px 0 12px 12px;
   border-radius: 28px;
-  background: linear-gradient(158deg, rgba(255, 255, 255, 0.09) 0%, rgba(12, 20, 36, 0.56) 58%, rgba(10, 16, 30, 0.68) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 16px 36px -14px rgba(0, 0, 0, 0.58);
+  background: linear-gradient(158deg, rgba(255, 255, 255, 0.09) 0%, rgba(24, 18, 52, 0.60) 58%, rgba(18, 13, 42, 0.72) 100%);
+  border: 1px solid rgba(220, 200, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.30), 0 16px 36px -14px rgba(8, 4, 22, 0.60);
 }
 .disc-cover, .th-cover {
   border: 1px solid rgba(255, 255, 255, 0.26);
@@ -2218,9 +2217,9 @@ body {
 
 /* Right Pane Glass Cards (keep song-row lightweight for smooth CPU scrolling) */
 .hero, .mine-empty-card, .acc-hero-card, .acc-setting-card, .card, .qr-panel, .touch-kbd, .load-more, #sleepMenu, #volHud {
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(14, 22, 40, 0.56) 55%, rgba(12, 18, 34, 0.68) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30), 0 14px 30px -12px rgba(0, 0, 0, 0.50);
+  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(27, 21, 56, 0.62) 55%, rgba(18, 13, 42, 0.72) 100%);
+  border: 1px solid rgba(220, 200, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.30), 0 14px 30px -12px rgba(8, 4, 22, 0.56);
 }
 .btn-ghost, .chip, .search-input, .mode-btn, .vol-btn, .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
@@ -2235,9 +2234,9 @@ body {
 .bottom-bar {
   margin: 0 14px 12px;
   border-radius: 28px;
-  background: linear-gradient(175deg, rgba(255, 255, 255, 0.13) 0%, rgba(14, 22, 40, 0.78) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 14px 30px -8px rgba(0, 0, 0, 0.55);
+  background: linear-gradient(175deg, rgba(255, 255, 255, 0.13) 0%, rgba(24, 18, 52, 0.80) 100%);
+  border: 1px solid rgba(224, 204, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.38), 0 14px 30px -8px rgba(8, 4, 22, 0.58);
 }
 .prog-bg { background: rgba(255, 255, 255, 0.14); }
 .prog-fill { background: linear-gradient(90deg, #fa2d48 0%, #ff7b93 100%); }
@@ -2257,13 +2256,12 @@ body {
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.50), 0 10px 26px rgba(250, 45, 72, 0.44);
 }
 
-/* Light Theme Frosted Daylight Liquid Glass */
+/* Light Theme Cloud Line · 云境 Frosted Liquid Glass */
 html[data-theme="light"] body {
   background:
-    radial-gradient(ellipse 62% 54% at 16% 20%, rgba(178, 212, 240, 0.55) 0%, transparent 62%),
-    radial-gradient(ellipse 56% 52% at 84% 18%, rgba(255, 206, 216, 0.52) 0%, transparent 62%),
-    radial-gradient(ellipse 60% 56% at 54% 92%, rgba(206, 216, 245, 0.46) 0%, transparent 66%),
-    linear-gradient(155deg, #e8eff8 0%, #f1f4f9 52%, #f5edf1 100%) !important;
+    radial-gradient(ellipse 68% 52% at 24% 18%, rgba(255, 255, 255, 0.36) 0%, transparent 66%),
+    radial-gradient(ellipse 56% 48% at 84% 88%, rgba(228, 195, 234, 0.48) 0%, transparent 64%),
+    linear-gradient(180deg, #c6e8fc 0%, #bce5fe 33%, #c9d8fc 67%, #ead2ef 100%) !important;
 }
 html[data-theme="light"] .rail,
 html[data-theme="light"] .np,
