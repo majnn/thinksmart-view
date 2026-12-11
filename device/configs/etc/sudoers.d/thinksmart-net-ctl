@@ -1,0 +1,1 @@
+ubuntu ALL=(root) NOPASSWD: /usr/local/sbin/thinksmart-net-ctl status, /usr/local/sbin/thinksmart-net-ctl set-dns, /usr/local/sbin/thinksmart-net-ctl test-dns, /usr/local/sbin/thinksmart-net-ctl set-proxy, /usr/local/sbin/thinksmart-net-ctl test-proxy, /usr/local/sbin/thinksmart-net-ctl apply-active

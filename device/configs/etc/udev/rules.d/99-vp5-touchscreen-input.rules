@@ -1,1 +1,2 @@
 SUBSYSTEM=="input", KERNEL=="event*", ATTRS{name}=="Himax Touchscreen", MODE="0660", GROUP="input", TAG+="uaccess"
+SUBSYSTEM=="input", KERNEL=="event*", KERNELS=="2-0038", MODE="0660", GROUP="input", TAG+="uaccess"

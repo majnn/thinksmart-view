@@ -1,0 +1,3 @@
+# Keep BMA253 (0-0018) in active PM state (~0.4mW) to prevent 2s DEEP_SUSPEND<->NORMAL I2C thrashing & ADC latchup
+SUBSYSTEM=="i2c", KERNEL=="0-0018", ATTR{name}=="bma253", ATTR{power/control}="on"
+SUBSYSTEM=="iio", KERNELS=="0-0018", ENV{SYSTEMD_WANTS}=""

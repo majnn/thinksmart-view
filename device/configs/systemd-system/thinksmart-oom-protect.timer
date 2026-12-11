@@ -1,0 +1,11 @@
+[Unit]
+Description=Periodic OOM Priority Guard for newly spawned WebKit/daemon processes
+
+[Timer]
+OnBootSec=45s
+OnUnitActiveSec=15min
+AccuracySec=2min
+Persistent=false
+
+[Install]
+WantedBy=timers.target

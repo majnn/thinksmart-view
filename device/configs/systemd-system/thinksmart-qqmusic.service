@@ -2,11 +2,12 @@
 Description=ThinkSmart Standalone QQ Music Touchscreen & Voice Service (Port 8091)
 After=network-online.target user@1000.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
 Group=ubuntu
-Environment=HOME=/home/ubuntu XDG_RUNTIME_DIR=/run/user/1000 PULSE_SERVER=unix:/run/user/1000/pulse/native PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+Environment=HOME=/home/ubuntu XDG_RUNTIME_DIR=/run/user/1000 PULSE_SERVER=unix:/run/user/1000/pulse/native PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2
 NoNewPrivileges=yes
 PrivateDevices=yes
 PrivateTmp=yes
@@ -18,9 +19,10 @@ MemoryHigh=180M
 MemoryMax=256M
 TasksMax=64
 ExecStartPre=/bin/sh -c 'for i in $(seq 1 20); do [ -S /run/user/1000/pulse/native ] && wpctl get-volume @DEFAULT_AUDIO_SINK@ >/dev/null 2>&1 && exit 0; sleep 0.5; done; exit 0'
-ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-qqmusic.py
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-qqmusic.py
 Restart=always
 RestartSec=3
+OOMScoreAdjust=100
 
 TimeoutStopSec=10
 [Install]

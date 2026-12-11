@@ -1,12 +1,14 @@
 [Unit]
 Description=Restart the kiosk browser after a GPU fault (screen froze after one at boot)
 Before=thinksmart-kiosk.service
+StartLimitIntervalSec=0
 
 [Service]
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -B /usr/local/bin/gpu-watchdog.py
 Restart=always
 RestartSec=5
+OOMScoreAdjust=-500
 MemoryHigh=48M
 MemoryMax=64M
 TasksMax=16

@@ -1,0 +1,13 @@
+[Unit]
+Description=ThinkSmart View OOM Priority Enforcer (one-shot)
+After=multi-user.target graphical.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/local/sbin/thinksmart-oom-protect
+
+[Install]
+WantedBy=multi-user.target

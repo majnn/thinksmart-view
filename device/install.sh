@@ -470,6 +470,8 @@ fi
 systemctl disable --now thinksmart-update-check.timer thinksmart-update-request.path 2>/dev/null || true
 systemctl mask getty@tty1.service 2>/dev/null || true
 systemctl daemon-reload
+udevadm control --reload-rules 2>/dev/null || true
+udevadm trigger --subsystem-match=iio 2>/dev/null || true
 systemctl enable \
   display-guard.service screen-wake.service thinksmart-gpu-watchdog.service \
   thinksmart-home.service thinksmart-qqmusic.service thinksmart-monitor.service \
@@ -477,7 +479,17 @@ systemctl enable \
   thinksmart-usb-host.service thinksmart-usb-watchdog.service \
   thinksmart-zram.service thinksmart-ssh-hostkeys.service \
   thinksmart-client.service thinksmart-admin.socket \
-  thinksmart-admin.service 2>/dev/null || true
+  thinksmart-admin-secret.service thinksmart-storage-maint.socket \
+  thinksmart-storage-maint.timer thinksmart-plugin-ctl.socket \
+  thinksmart-oom-protect.service thinksmart-oom-protect.timer 2>/dev/null || true
+systemctl start \
+  thinksmart-admin.socket thinksmart-admin-secret.service \
+  thinksmart-storage-maint.socket thinksmart-storage-maint.timer \
+  thinksmart-plugin-ctl.socket thinksmart-oom-protect.service \
+  thinksmart-oom-protect.timer 2>/dev/null || true
+if [ -f /etc/thinksmart-plugins.json ] && [ -x /usr/local/sbin/thinksmart-plugin-ctl ]; then
+  /usr/local/sbin/thinksmart-plugin-ctl apply >/dev/null 2>&1 || true
+fi
 
 echo "[DONE] ThinkSmart View 安装完成。如首次部署底层音频/摄像头配置，请重启一次设备 (sudo reboot)。"
 /usr/local/bin/diagnose-wake.sh || true

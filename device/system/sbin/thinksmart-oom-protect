@@ -1,0 +1,155 @@
+#!/usr/bin/python3 -B
+"""Reconcile /proc/<pid>/oom_score_adj to prevent OOM priority inversion on CD-18781Y.
+
+Never restarts services (safe for pipewire, thinksmart-mic, and intercom tunnels).
+Protects audio DSP, voice hub/client, and watchdogs while placing expendable browser/addon
+workers first in line under extreme memory pressure.
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+sys.dont_write_bytecode = True
+
+_AUDIO_DSP_COMMS = frozenset({'pipewire', 'pipewire-pulse', 'wireplumber'})
+
+
+def classify_oom_score_adj(comm: str, cmdline: str, uid: int | None = None) -> int | None:
+    """Return target oom_score_adj for a process, or None to leave untouched."""
+    c = (comm or '').strip()
+    cmd = (cmdline or '').strip()
+
+    # Tier -600: q6asm DSP & audio graph (restarting/OOM-killing can require reboot)
+    if c in _AUDIO_DSP_COMMS or '/usr/local/bin/thinksmart-mic' in cmd:
+        return -600
+
+    # Tier -500: remote SSH rescue, hardware watchdogs & reverse intercom tunnels
+    if c == 'sshd' or any(
+        tok in cmd
+        for tok in (
+            'thinksmart-intercom-tunnel',
+            'gpu-watchdog.py',
+            'thinksmart-usb-watchdog',
+            'screen-wake-daemon.py',
+        )
+    ):
+        return -500
+
+    # Tier -300: voice client, Xiaozhi hub, screen blanker/proximity & user systemd manager
+    if (uid == 1000 and ('/systemd --user' in cmd or cmd.startswith('/usr/lib/systemd/systemd --user'))):
+        return -300
+    if 'bt_helper.py' in cmd:
+        return 0
+    if any(
+        tok in cmd
+        for tok in (
+            '-m thinksmart_client',
+            'xiaozhi-server',
+            'idle-blanker.py',
+            'vcnl4200-proximity-daemon.py',
+        )
+    ):
+        return -300
+
+    # Tier -150: compositor & kiosk GTK wrapper
+    if c == 'weston' or 'thinksmart-kiosk.py' in cmd:
+        return -150
+
+    # Tier +200..+350: expendable browser renderers & heavy/on-demand daemons
+    if c == 'WebKitWebProces' or 'WebKitWebProcess' in cmd:
+        return 350
+    if c == 'WebKitNetworkPr' or 'WebKitNetworkProcess' in cmd or 'thinksmart-admin.py' in cmd:
+        return 250
+    if c == 'uxplay' or 'thinksmart-airplay.py' in cmd:
+        return 250
+    return None
+
+
+def _read_uid(status_text: str) -> int | None:
+    for ln in status_text.splitlines():
+        if ln.startswith('Uid:'):
+            parts = ln.split()
+            if len(parts) >= 2:
+                try:
+                    return int(parts[1])
+                except ValueError:
+                    return None
+    return None
+
+
+def enforce_oom_scores(proc_root: str | Path = '/proc', dry_run: bool = False) -> dict:
+    """Scan proc_root/<pid> entries and apply target oom_score_adj where different."""
+    root = Path(proc_root)
+    checked = 0
+    matched = 0
+    adjusted = 0
+    errors = 0
+    details: list[dict] = []
+
+    try:
+        entries = list(root.iterdir())
+    except OSError as exc:
+        return {'ok': False, 'error': type(exc).__name__, 'checked': 0, 'matched': 0, 'adjusted': 0, 'errors': 1}
+
+    for entry in entries:
+        name = entry.name
+        if not name.isdigit():
+            continue
+        pid = int(name)
+        checked += 1
+        try:
+            cmd_raw = (entry / 'cmdline').read_bytes()
+            if not cmd_raw:
+                continue
+            comm = (entry / 'comm').read_text(encoding='utf-8', errors='replace').strip()
+            cmdline = cmd_raw.replace(b'\x00', b' ').decode('utf-8', errors='replace').strip()
+            uid = _read_uid((entry / 'status').read_text(encoding='utf-8', errors='replace')) if comm == 'systemd' else None
+            target = classify_oom_score_adj(comm, cmdline, uid=uid)
+            if target is None:
+                continue
+            adj_p = entry / 'oom_score_adj'
+            cur_adj = int(adj_p.read_text(encoding='utf-8', errors='replace').strip())
+        except (OSError, ValueError):
+            continue
+        matched += 1
+        if cur_adj == target:
+            continue
+        if not dry_run:
+            try:
+                adj_p.write_text(f'{target}\n', encoding='utf-8')
+            except OSError:
+                errors += 1
+                continue
+        adjusted += 1
+        details.append({'pid': pid, 'comm': comm, 'old': cur_adj, 'new': target})
+
+    return {
+        'ok': errors == 0,
+        'checked': checked,
+        'matched': matched,
+        'adjusted': adjusted,
+        'errors': errors,
+        'details': details,
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    dry_run = '--dry-run' in args
+    res = enforce_oom_scores('/proc', dry_run=dry_run)
+    if '--json' in args:
+        print(json.dumps(res, ensure_ascii=False))
+    elif res.get('adjusted'):
+        print(
+            f"<5>thinksmart-oom-protect: adjusted={res['adjusted']} checked={res['checked']} errors={res['errors']}",
+            flush=True,
+        )
+    return 0 if res.get('ok') else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

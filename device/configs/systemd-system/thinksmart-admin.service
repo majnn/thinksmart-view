@@ -1,20 +1,23 @@
 [Unit]
 Description=ThinkSmart View admin console (one page for intercom, messages, countdowns, local songs; loopback :8097)
-After=network.target
-Wants=network.target
+After=network.target thinksmart-admin-secret.service
+Wants=network.target thinksmart-admin-secret.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
 User=ubuntu
 Group=ubuntu
-ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-admin.py
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 ADMIN_IDLE_EXIT_SEC=0
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-admin.py
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 ADMIN_IDLE_EXIT_SEC=600
+LoadCredential=proxy.secret:/etc/thinksmart-admin-proxy.secret
 StateDirectory=thinksmart-admin
 StateDirectoryMode=0700
 RuntimeDirectory=thinksmart-admin
 RuntimeDirectoryMode=0700
 Restart=on-failure
 RestartSec=3
+OOMScoreAdjust=250
 TimeoutStopSec=10
 NoNewPrivileges=yes
 PrivateTmp=yes
@@ -23,7 +26,7 @@ ProtectHome=read-only
 # 歌曲只在这三处：本机音乐、小智的音乐文件夹、U 盘（没插或没有时跳过）
 ReadWritePaths=-/home/ubuntu/Music -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/music -/mnt/usb
 # 设置页：小智配置目录、设备客户端配置与各本机服务配置目录（没装时跳过）
-ReadWritePaths=-/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words -/home/ubuntu/.config/thinksmart-client -/home/ubuntu/.local/share/thinksmart-client -/home/ubuntu/.config/thinksmart-qqmusic -/var/lib/thinksmart-home -/var/lib/thinksmart-monitor
+ReadWritePaths=-/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/tmp -/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/config/assets/wakeup_words -/home/ubuntu/.config/thinksmart-failover -/home/ubuntu/.cache/pip -/home/ubuntu/.config/thinksmart-client -/home/ubuntu/.local/share/thinksmart-client -/home/ubuntu/.config/thinksmart-qqmusic -/home/ubuntu/.config/thinksmart-qweather -/var/lib/thinksmart-home -/var/lib/thinksmart-monitor
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectKernelLogs=yes
@@ -38,6 +41,3 @@ MemoryHigh=160M
 MemoryMax=220M
 TasksMax=48
 Nice=5
-
-[Install]
-WantedBy=multi-user.target

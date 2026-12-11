@@ -2,13 +2,14 @@
 Description=ThinkSmart voice client (wake word, talks to xiaozhi-hub, serves the kiosk page on 127.0.0.1:8090)
 After=network.target thinksmart-home.service user@1000.service
 Wants=network-online.target
+StartLimitIntervalSec=0
 
 [Service]
 User=ubuntu
 # Installed versions live in /opt/thinksmart/client/<version>, current -> the running one
 # (thinksmart-ubuntu-image/update/thinksmart-update switches it, and back if a new version fails its self-test)
 WorkingDirectory=/opt/thinksmart/client/current
-Environment=HOME=/home/ubuntu XDG_RUNTIME_DIR=/run/user/1000 PULSE_SERVER=unix:/run/user/1000/pulse/native PYTHONUNBUFFERED=1
+Environment=HOME=/home/ubuntu XDG_RUNTIME_DIR=/run/user/1000 PULSE_SERVER=unix:/run/user/1000/pulse/native PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 # Audio callbacks compete with the wake word model for the GIL; 43 ms PipeWire periods keep replies from crackling
 Environment=PIPEWIRE_LATENCY=2048/48000
 # No /dev/snd: PortAudio probes every hardware PCM at startup, and touching the speaker PCM behind
@@ -18,9 +19,10 @@ PrivateDevices=yes
 BindReadOnlyPaths=/dev/input
 DeviceAllow=char-input r
 ExecStartPre=/bin/sh -c 'until [ -S /run/user/1000/pulse/native ]; do sleep 0.2; done'
-ExecStart=/opt/thinksmart/client/current/.venv/bin/python -m thinksmart_client
+ExecStart=/opt/thinksmart/client/current/.venv/bin/python -B -m thinksmart_client
 Restart=always
 RestartSec=5
+OOMScoreAdjust=-300
 
 [Install]
 WantedBy=multi-user.target

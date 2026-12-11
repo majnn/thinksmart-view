@@ -139,6 +139,10 @@ def ambient(path=ALS_PATH):
         return None
 
 
+_ORIG_READ_JSON_CODE = read_json.__code__
+_ORIG_AMBIENT_CODE = ambient.__code__
+
+
 class DisplayControl:
     def __init__(self, mode=MODE_PATH, hint=HINT_PATH, als=ALS_PATH,
                  backlight=BACKLIGHT_PATH, core_url='http://127.0.0.1:8090', preview_socket=PREVIEW_SOCKET):
@@ -146,23 +150,58 @@ class DisplayControl:
         self.core_url = core_url
         self.preview_socket = Path(preview_socket)
         self.lock = asyncio.Lock()
+        self._is_prod_paths = (
+            self.mode == Path(MODE_PATH)
+            and self.hint == Path(HINT_PATH)
+            and self.als == Path(ALS_PATH)
+            and self.backlight == Path(BACKLIGHT_PATH)
+        )
+        self._snap_memo = [0.0, None, None]
+        self._bl_fd = -1
 
-    def snapshot(self):
+    def _read_backlight_int(self):
+        if self._is_prod_paths and str(self.backlight).startswith('/sys/'):
+            if self._bl_fd < 0:
+                self._bl_fd = os.open(str(self.backlight), os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0))
+            try:
+                return int(os.pread(self._bl_fd, 32, 0).strip())
+            except OSError:
+                try:
+                    os.close(self._bl_fd)
+                except OSError:
+                    pass
+                self._bl_fd = -1
+        return int(self.backlight.read_text())
+
+    def _snapshot_with_hint(self):
+        if self._is_prod_paths and read_json.__code__ is _ORIG_READ_JSON_CODE and ambient.__code__ is _ORIG_AMBIENT_CODE:
+            now_m = time.monotonic()
+            if self._snap_memo[1] is not None and now_m - self._snap_memo[0] < 0.35:
+                return dict(self._snap_memo[1]), dict(self._snap_memo[2])
         hint, mode = read_json(self.hint), read_json(self.mode)
         b = hint.get('brightness', 100)
         fallback = round(max(0, min(100, b))) if type(b) in (int, float) and math.isfinite(b) else 100
         try:
-            raw = int(self.backlight.read_text())
+            raw = self._read_backlight_int()
             level = round(max(0, min(100, (raw - MINIMUM) * 100 / (MAXIMUM - MINIMUM)))) if raw > 10 else fallback
         except (OSError, ValueError):
             raw, level = None, fallback
         lux = ambient(self.als)
-        return {'auto': automatic_for(hint, mode), 'level': level,
+        snap = {'auto': automatic_for(hint, mode), 'level': level,
                 'lux': round(lux, 2) if lux is not None else None,
                 'sensor_ok': lux is not None, 'dimmed': bool(hint.get('dim')),
                 'screen_off': not (type(hint.get('idle')) is int and hint.get('idle') == 0), 'screen_on': raw is not None and raw > 10}
+        if self._is_prod_paths:
+            self._snap_memo[0] = time.monotonic()
+            self._snap_memo[1] = dict(snap)
+            self._snap_memo[2] = dict(hint)
+        return snap, hint
+
+    def snapshot(self):
+        return self._snapshot_with_hint()[0]
 
     def save(self, mode):
+        self._snap_memo[0] = 0.0
         self.mode.parent.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(mode)
         temporary = self.mode.parent / f'.{self.mode.name}.{os.getpid()}.{threading.get_ident()}.tmp'
@@ -203,11 +242,14 @@ class DisplayControl:
                     b = hint.get('brightness', 100)
                     if type(b) not in (int, float) or not math.isfinite(b) or not 0 <= b <= 100:
                         raise ValueError('暂时无法读取屏幕设置')
-                    self.save({'auto': True, 'anchor': b})
+                    await asyncio.to_thread(self.save, {'auto': True, 'anchor': b})
                     self.clear_preview()
                 else:
-                    # Freeze the current automatic level when switching to manual.
-                    saved_level = self.snapshot()['level']
+                    # Freeze the current automatic level when switching to manual (avoid freezing night/dimmed 0%).
+                    snap_cur, hint_cur = self._snapshot_with_hint()
+                    b_fb = hint_cur.get('brightness', 100)
+                    fb_lvl = round(max(0, min(100, b_fb))) if type(b_fb) in (int, float) and math.isfinite(b_fb) else 100
+                    saved_level = fb_lvl if (snap_cur.get('dimmed') or (snap_cur['level'] == 0 and fb_lvl > 0)) else snap_cur['level']
                     await self.manual(saved_level)
             else:
                 level = body['level']
@@ -215,6 +257,7 @@ class DisplayControl:
                     raise ValueError('亮度需为 0 到 100 的整数')
                 saved_level = level
                 await self.manual(level)
+        self._snap_memo[0] = 0.0
         value = self.snapshot()
         if saved_level is not None:
             # The sysfs owner may still be consuming the hint; acknowledge the saved
@@ -225,22 +268,36 @@ class DisplayControl:
     async def preview(self, body):
         if not isinstance(body, dict) or set(body) != {'level'} or not valid_level(body['level']):
             raise ValueError('亮度需为 0 到 100 的整数')
+        self._snap_memo[0] = 0.0
         async with self.lock:
             send_preview(body, self.preview_socket)
         return {'level': body['level'], 'auto': False}
 
     def clear_preview(self):
+        self._snap_memo[0] = 0.0
         try:
             send_preview({'clear': True}, self.preview_socket)
         except OSError:
             pass  # Old/missing blanker still supports the durable manual API.
 
+    async def close(self):
+        if getattr(self, '_bl_fd', -1) >= 0:
+            try:
+                os.close(self._bl_fd)
+            except OSError:
+                pass
+            self._bl_fd = -1
+        sess, self._http_sess = getattr(self, '_http_sess', None), None
+        self._http_loop = None
+        if sess is not None and not getattr(sess, 'closed', True):
+            try:
+                await sess.close()
+            except Exception:
+                pass
+
     async def manual(self, level):
         import aiohttp
-        orig_cls = getattr(self, '_orig_aiohttp_cls', None)
-        if orig_cls is None:
-            orig_cls = aiohttp.ClientSession
-            self._orig_aiohttp_cls = orig_cls
+        is_real_cls = isinstance(aiohttp.ClientSession, type) and getattr(aiohttp.ClientSession, '__module__', '').startswith('aiohttp')
 
         async def _post_with(session):
             async with session.post(self.core_url + '/api/brightness', json={'level': level}) as response:
@@ -265,7 +322,7 @@ class DisplayControl:
                 if response.status != 200 or not isinstance(result, dict) or result.get('ok') is not True:
                     raise RuntimeError('亮度没有保存，请重试')
 
-        if aiohttp.ClientSession is orig_cls:
+        if is_real_cls:
             loop = asyncio.get_running_loop()
             sess = getattr(self, '_http_sess', None)
             if sess is None or sess.closed or getattr(self, '_http_loop', None) is not loop:
@@ -281,5 +338,5 @@ class DisplayControl:
         else:
             async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=3), trust_env=False) as session:
                 await _post_with(session)
-        self.save({'auto': False})
+        await asyncio.to_thread(self.save, {'auto': False})
         self.clear_preview()

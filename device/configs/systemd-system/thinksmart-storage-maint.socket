@@ -1,0 +1,12 @@
+[Unit]
+Description=ThinkSmart View privileged storage maintenance socket
+
+[Socket]
+ListenStream=/run/thinksmart-storage-maint.sock
+Accept=yes
+SocketUser=ubuntu
+SocketGroup=ubuntu
+SocketMode=0600
+
+[Install]
+WantedBy=sockets.target

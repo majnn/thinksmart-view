@@ -1,0 +1,1 @@
+ubuntu ALL=(root) NOPASSWD: /usr/local/sbin/thinksmart-storage-maint status, /usr/local/sbin/thinksmart-storage-maint prune

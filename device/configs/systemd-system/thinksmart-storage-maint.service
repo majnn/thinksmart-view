@@ -1,0 +1,13 @@
+[Unit]
+Description=ThinkSmart View weekly eMMC storage & cache maintenance
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+PrivateTmp=no
+Nice=19
+IOSchedulingClass=idle
+TimeoutStartSec=45
+ExecStart=/usr/local/sbin/thinksmart-storage-maint prune

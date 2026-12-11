@@ -1,0 +1,11 @@
+[Unit]
+Description=Weekly ThinkSmart View storage maintenance timer (6-month zero-touch)
+
+[Timer]
+OnCalendar=Sun *-*-* 04:20:00
+RandomizedDelaySec=15m
+Persistent=true
+Unit=thinksmart-storage-maint.service
+
+[Install]
+WantedBy=timers.target

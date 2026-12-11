@@ -25,7 +25,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
-RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR", "/run/user/1000"))
+MY_UID = os.getuid()
+RUNTIME_DIR = Path(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{MY_UID}")
 WAYLAND_SOCKET = RUNTIME_DIR / "wayland-1"
 HINT_PATH = RUNTIME_DIR / "thinksmart-screen.json"
 MIRROR_FLAG_PATH = RUNTIME_DIR / "uxplay-mirroring-active"
@@ -145,7 +146,7 @@ def pause_conflicting_media(force: bool = False) -> None:
 
 
 AIRPLAY_TUNE_BIN = "/usr/local/sbin/thinksmart-airplay-tune"
-YIELD_AIRPLAY_FLAG = Path("/run/user/1000/qqmusic-yield-airplay")
+YIELD_AIRPLAY_FLAG = RUNTIME_DIR / "qqmusic-yield-airplay"
 
 
 def _audio_flag_path() -> Path:
@@ -316,7 +317,7 @@ def set_screen_hold(hold: bool, require_mirror: bool = False) -> None:
                                         and -2.0 <= time.time() - float(at_v) <= 15.0
                                     ):
                                         lux = max(0.0, float(lux_v))
-                                        curve = ((0.1, 0), (0.3, 40), (0.8, 65), (1.5, 85), (2.0, 100))
+                                        curve = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
                                         pct = float(curve[-1][1])
                                         if lux <= curve[0][0]:
                                             pct = float(curve[0][1])
@@ -333,7 +334,7 @@ def set_screen_hold(hold: bool, require_mirror: bool = False) -> None:
                                 target_bl = 1400 + round((4095 - 1400) * max(0, min(100, b)) / 100)
                             if target_bl is None:
                                 target_bl = 1600 if is_auto else 2000
-                                for ub_path in (Path("/run/user/1000/user_brightness"), Path("/tmp/user_brightness")):
+                                for ub_path in (RUNTIME_DIR / "user_brightness", Path("/tmp/user_brightness")):
                                     if ub_path.exists() and not ub_path.is_symlink():
                                         try:
                                             v = int(_read_regular_file(ub_path, 64).strip())
@@ -398,7 +399,7 @@ def set_webkit_paused(paused: bool) -> None:
                     continue
                 try:
                     pid = int(entry.name)
-                    if pid == my_pid or entry.stat(follow_symlinks=False).st_uid != 1000:
+                    if pid == my_pid or entry.stat(follow_symlinks=False).st_uid != MY_UID:
                         continue
                     with open(os.path.join(entry.path, "cmdline"), "rb") as f:
                         parts = f.read(512).split(b"\x00")[:4]
@@ -435,30 +436,6 @@ def set_webkit_paused(paused: bool) -> None:
             f"background Kiosk+WebKit ({signaled}) -> "
             f"{'PAUSED (SIGSTOP)' if paused else 'RESUMED (SIGCONT)'}"
         )
-
-
-def find_bg_voice_pids() -> list[int]:
-    my_pid = os.getpid()
-    pids = []
-    try:
-        entries = os.scandir("/proc")
-    except Exception:
-        return pids
-    with entries:
-        for entry in entries:
-            if not entry.name.isdigit():
-                continue
-            try:
-                pid = int(entry.name)
-                if pid == my_pid or entry.stat(follow_symlinks=False).st_uid != 1000:
-                    continue
-                with open(os.path.join(entry.path, "cmdline"), "rb") as f:
-                    raw_cmd = f.read(512)
-                if b"thinksmart_client" in raw_cmd or b"xiaozhi-server" in raw_cmd:
-                    pids.append(pid)
-            except Exception:
-                pass
-    return pids
 
 
 def apply_system_tuning() -> None:
@@ -543,14 +520,28 @@ def wayland_inode() -> int:
         return 0
 
 
+def _proc_rss_mb(pid: int) -> int:
+    try:
+        raw = Path(f"/proc/{int(pid)}/statm").read_text(encoding="utf-8", errors="replace").split()
+        if len(raw) >= 2:
+            return (int(raw[1]) * os.sysconf("SC_PAGE_SIZE")) // (1024 * 1024)
+    except (OSError, ValueError):
+        pass
+    return 0
+
+
 def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threading.Event | None = None, on_stop=None) -> None:
     """uxplay keeps one Wayland connection for its whole life. When thinksmart-kiosk restarts,
     Weston is replaced and that connection dies, so the next mirror session would fail. While
     nobody is mirroring, restart uxplay as soon as the Wayland socket is replaced.
-    Also yield any active silent AirPlay session promptly when an intercom call starts or QQ Music starts."""
+    Also yield any active silent AirPlay session promptly when an intercom call starts or QQ Music starts,
+    and recycle strictly idle uxplay if its RSS drifts high or during overnight quiet hours."""
     def _run():
         interval_f = max(0.05, float(interval))
         last_wl = time.monotonic()
+        tracked_pid = 0
+        proc_since = 0.0
+        idle_since = 0.0
         while True:
             is_busy = MIRROR_FLAG_PATH.exists() or _audio_flag_path().exists()
             step = min(interval_f, 0.2 if is_busy else 1.0)
@@ -560,9 +551,17 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
             else:
                 time.sleep(step)
             proc, launch_ino = get_proc()
+            now_m = time.monotonic()
             if proc is None or proc.poll() is not None:
-                last_wl = time.monotonic()
+                last_wl = now_m
+                tracked_pid = 0
+                proc_since = 0.0
+                idle_since = 0.0
                 continue
+            if proc.pid != tracked_pid:
+                tracked_pid = proc.pid
+                proc_since = now_m
+                idle_since = 0.0
             yfp = _yield_flag_path()
             if yfp.exists() and not MIRROR_FLAG_PATH.exists():
                 yfp.unlink(missing_ok=True)
@@ -572,6 +571,7 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
                         on_stop()
                     stop_proc(proc)
                     last_wl = time.monotonic()
+                    idle_since = 0.0
                     continue
             if INTERCOM_FLAG_PATH.exists() and (MIRROR_FLAG_PATH.exists() or _audio_flag_path().exists()):
                 log("intercom call active -> yielding AirPlay session")
@@ -579,8 +579,14 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
                     on_stop()
                 stop_proc(proc)
                 last_wl = time.monotonic()
+                idle_since = 0.0
                 continue
-            now_m = time.monotonic()
+            strictly_idle = not MIRROR_FLAG_PATH.exists() and not _audio_flag_path().exists() and not INTERCOM_FLAG_PATH.exists()
+            if strictly_idle:
+                if idle_since <= 0.0:
+                    idle_since = now_m
+            else:
+                idle_since = 0.0
             if now_m - last_wl >= interval_f:
                 last_wl = now_m
                 ino = wayland_inode()
@@ -589,6 +595,20 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
                     if on_stop is not None:
                         on_stop()
                     stop_proc(proc)
+                    idle_since = 0.0
+                    continue
+                if strictly_idle and idle_since > 0.0 and (now_m - idle_since) >= 120.0:
+                    rss_mb = _proc_rss_mb(proc.pid)
+                    lt = time.localtime()
+                    in_quiet = (lt.tm_hour == 3 and lt.tm_min >= 30) or (lt.tm_hour == 4)
+                    age_s = (now_m - proc_since) if proc_since > 0.0 else 0.0
+                    if rss_mb >= 110 or (in_quiet and age_s >= 86400.0 and rss_mb >= 64):
+                        reason = f"rss={rss_mb}MB" if rss_mb >= 110 else f"quiet-24h rss={rss_mb}MB"
+                        log(f"recycling idle uxplay ({reason})")
+                        if on_stop is not None:
+                            on_stop()
+                        stop_proc(proc)
+                        idle_since = 0.0
 
     threading.Thread(target=_run, daemon=True, name="wayland-watchdog").start()
 
@@ -624,19 +644,26 @@ def build_cmd() -> list[str]:
 
 
 def stop_proc(proc: subprocess.Popen) -> None:
-    if proc.poll() is not None:
-        return
     try:
-        proc.terminate()
-        proc.wait(timeout=0.5)
-    except subprocess.TimeoutExpired:
-        try:
-            proc.kill()
-            proc.wait(timeout=1.0)
-        except Exception:
-            pass
-    except Exception:
-        pass
+        if proc.poll() is None:
+            try:
+                proc.terminate()
+                proc.wait(timeout=0.5)
+            except subprocess.TimeoutExpired:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+                except Exception:
+                    pass
+            except Exception:
+                pass
+    finally:
+        out_p = getattr(proc, "stdout", None)
+        if out_p is not None:
+            try:
+                out_p.close()
+            except Exception:
+                pass
 
 
 def main() -> int:
@@ -691,13 +718,6 @@ def main() -> int:
         set_webkit_paused(False)
         set_hardware_turbo(False)
 
-    def _force_kill_proc(p):
-        if p.poll() is None:
-            try:
-                p.kill()
-            except OSError:
-                pass
-
     def handle_sig(signum, _frame):
         nonlocal shutting_down
         shutting_down = True
@@ -706,9 +726,6 @@ def main() -> int:
         if proc is not None and proc.poll() is None:
             try:
                 proc.terminate()
-                t = threading.Timer(1.5, _force_kill_proc, args=(proc,))
-                t.daemon = True
-                t.start()
             except Exception:
                 pass
 

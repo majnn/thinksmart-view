@@ -1,0 +1,14 @@
+[Unit]
+Description=ThinkSmart View privileged storage prune worker (%i)
+After=local-fs.target
+
+[Service]
+Type=oneshot
+User=root
+Group=root
+ExecStart=/usr/local/sbin/thinksmart-storage-maint prune
+StandardInput=null
+StandardOutput=socket
+StandardError=journal
+TimeoutStartSec=45
+Nice=10

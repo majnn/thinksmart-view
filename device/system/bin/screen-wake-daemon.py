@@ -7,6 +7,7 @@ import os
 import re
 import select
 import signal
+import socket
 import stat
 import subprocess
 import threading
@@ -18,13 +19,18 @@ ACCEL_X = ACCEL_DIR / 'in_accel_x_raw'
 ACCEL_Y = ACCEL_DIR / 'in_accel_y_raw'
 ACCEL_Z = ACCEL_DIR / 'in_accel_z_raw'
 I2C_ACCEL_DRIVER = Path('/sys/bus/i2c/drivers/bmc150_accel_i2c')
+I2C_TOUCH_DEV = '2-0038'
+I2C_DEVICES_ROOT = Path('/sys/bus/i2c/devices')
 TOUCH_EVENT = '/dev/input/event1'
 ACCEL_DELTA_THRESHOLD = 40
 POLL_SECONDS = 0.2
 IDLE_ON_SECONDS = 1.5
 FROZEN_CHECK_ON_TICKS = 8
 FROZEN_MIN_SECONDS = 36.0
+FROZEN_CONFIRM_SAMPLES = 16
+FROZEN_CONFIRM_SLEEP_S = 0.012
 RECOVER_COOLDOWN_SECONDS = 60.0
+TOUCH_QUIET_FOR_POWERCYCLE_S = 5.0
 WAKE_COOLDOWN_SECONDS = 2.0
 # idle-blanker blanks to 10; anything at or below this counts as a blanked screen
 BLANKED_BRIGHTNESS_MAX = 10
@@ -36,7 +42,7 @@ LEGACY_USER_BRIGHTNESS_PATH = Path('/tmp/user_brightness')
 HINT_PATH = Path('/run/user/1000/thinksmart-screen.json')
 MODE_PATH = Path('/var/lib/thinksmart-monitor/display.json')
 ALS_PATH = Path('/run/user/1000/thinksmart-als.json')
-AUTO_CURVE = ((0.1, 0), (0.3, 40), (0.8, 65), (1.5, 85), (2.0, 100))
+AUTO_CURVE = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
 _DEFAULT_RUNTIME_DIR = Path('/run/user/1000')
 NIGHT_FROM, NIGHT_TO = (0, 0), (6, 30)
 NIGHT_LEVEL = 1400
@@ -50,7 +56,16 @@ DRM_DPMS_PATH = Path('/sys/class/drm/card0-DSI-1/dpms')
 
 last_wake = None
 last_accel = None
-_health_state = {'val': None, 'since': 0.0, 'count': 0, 'last_recover': 0.0}
+_last_touch_mono = 0.0
+_health_state = {
+    'val': None,
+    'since': 0.0,
+    'count': 0,
+    'last_recover': 0.0,
+    'fail_streak': 0,
+    'last_frozen_val': None,
+    'touch_reopen': False,
+}
 
 
 def log(msg: str) -> None:
@@ -255,12 +270,18 @@ def wake_display(reason: str) -> bool:
     if last_wake is not None and now - last_wake < WAKE_COOLDOWN_SECONDS:
         return False
 
-    resume_webkit_if_idle()
     wake_val = read_wake_brightness()
     ok_bl = write_brightness(wake_val)
+    resume_webkit_if_idle()
     if ok_bl:
         last_wake = now
         last_accel = None
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ch:
+                ch.setblocking(False)
+                ch.sendto(b'{"wake": true}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
+        except OSError:
+            pass
     log(f'wake ({reason}): bl={"ok" if ok_bl else "fail"} ({wake_val}) drm={drm_state()}')
     return ok_bl
 
@@ -280,7 +301,7 @@ def _resolve_accel_dir():
         if all((cand / f'in_accel_{ax}_raw').exists() for ax in ('x', 'y', 'z')):
             _RESOLVED_ACCEL = cand
             return cand
-    return ACCEL_DIR if ACCEL_DIR.exists() else None
+    return None
 
 
 def read_accel():
@@ -317,8 +338,28 @@ def _i2c_dev_name_for_iio(ad: Path):
     return None
 
 
-def recover_frozen_accel(ad: Path, sleep_fn=time.sleep) -> bool:
-    """Rebind the bmc150_accel_i2c driver to clear a BMA253 hardware ADC latchup."""
+def pin_accel_power_on(ad: Path) -> bool:
+    """Keep BMA253 runtime PM active ('on') so 2s autosuspend thrashing never latches its ADC."""
+    if ad is None:
+        return False
+    dev_name = _i2c_dev_name_for_iio(ad)
+    cands = [ad.parent / 'power' / 'control']
+    if dev_name:
+        cands.append(I2C_DEVICES_ROOT / dev_name / 'power' / 'control')
+    for ctrl_p in cands:
+        try:
+            if ctrl_p.is_symlink() or not ctrl_p.exists():
+                continue
+            if ctrl_p.read_text(encoding='utf-8', errors='ignore').strip() != 'on':
+                ctrl_p.write_text('on\n')
+            return True
+        except OSError:
+            continue
+    return False
+
+
+def recover_frozen_accel(ad: Path, sleep_fn=time.sleep, frozen_val=None) -> bool:
+    """Clear a BMA253 hardware ADC latchup: try driver rebind first, then power-cycle shared LDO10 (3.3V)."""
     global _RESOLVED_ACCEL
     if ad is None:
         return False
@@ -334,18 +375,76 @@ def recover_frozen_accel(ad: Path, sleep_fn=time.sleep) -> bool:
         sleep_fn(0.05)
         bind_p.write_text(dev_name + '\n')
         _RESOLVED_ACCEL = None
-        log(f'recovered frozen accelerometer {dev_name} via driver rebind')
-        return True
     except OSError as e:
         log(f'failed to recover accelerometer {dev_name}: {e}')
         return False
 
+    new_ad = _resolve_accel_dir()
+    if new_ad is not None:
+        pin_accel_power_on(new_ad)
+
+    # When BMA253's analog front-end latches up, soft-reset / single-driver rebind leaves VDD=3.3V
+    # energized because touchscreen 2-0038 shares PM8953 regulator l10. Escalate to a brief 350ms
+    # co-unbind of 0-0018 + 2-0038 (dropping l10 num_users 2->0 -> 0V POR) when Stage 1 stays frozen.
+    touch_drv = I2C_ACCEL_DRIVER.parent / 'edt_ft5x06'
+    if (
+        frozen_val is not None
+        and (touch_drv / I2C_TOUCH_DEV).exists()
+        and (touch_drv / 'unbind').exists()
+        and (touch_drv / 'bind').exists()
+    ):
+        still_frozen = True
+        for _ in range(8):
+            sleep_fn(0.015)
+            if read_accel() != frozen_val:
+                still_frozen = False
+                break
+        touch_quiet = _last_touch_mono <= 0.0 or (time.monotonic() - _last_touch_mono) >= TOUCH_QUIET_FOR_POWERCYCLE_S
+        if still_frozen and touch_quiet and not INTERCOM_FLAG_PATH.exists():
+            t_unbind = touch_drv / 'unbind'
+            t_bind = touch_drv / 'bind'
+            unbound_accel = False
+            unbound_touch = False
+            _close_active_touch_fd()
+            try:
+                unbind_p.write_text(dev_name + '\n')
+                unbound_accel = True
+                t_unbind.write_text(I2C_TOUCH_DEV + '\n')
+                unbound_touch = True
+                sleep_fn(0.35)
+            except OSError as e:
+                log(f'l10 power-cycle unbind error for {dev_name}: {e}')
+            finally:
+                if unbound_touch:
+                    try:
+                        t_bind.write_text(I2C_TOUCH_DEV + '\n')
+                        _health_state['touch_reopen'] = True
+                    except OSError as e:
+                        log(f'failed to rebind touch {I2C_TOUCH_DEV}: {e}')
+                if unbound_accel:
+                    try:
+                        bind_p.write_text(dev_name + '\n')
+                    except OSError as e:
+                        log(f'failed to rebind accelerometer {dev_name} after power-cycle: {e}')
+                _RESOLVED_ACCEL = None
+            sleep_fn(0.08)
+            new_ad = _resolve_accel_dir()
+            if new_ad is not None:
+                pin_accel_power_on(new_ad)
+            log(f'recovered frozen accelerometer {dev_name} via shared LDO10 power-cycle')
+            return True
+
+    log(f'recovered frozen accelerometer {dev_name} via driver rebind')
+    return True
+
 
 def check_accel_health(curr, now_mono: float, sleep_fn=time.sleep) -> bool:
-    """Detect when BMA253 outputs bit-identical samples continuously across samples & rebind."""
+    """Detect when BMA253 outputs bit-identical samples continuously across burst reads & recover."""
     if curr is None:
         return False
     if _health_state['val'] != curr:
+        if _health_state['val'] is not None:
+            _health_state['fail_streak'] = 0
         _health_state['val'] = curr
         _health_state['since'] = now_mono
         _health_state['count'] = 1
@@ -355,18 +454,29 @@ def check_accel_health(curr, now_mono: float, sleep_fn=time.sleep) -> bool:
         return False
     if now_mono - _health_state['since'] < FROZEN_MIN_SECONDS:
         return False
-    if _health_state['last_recover'] and now_mono - _health_state['last_recover'] < RECOVER_COOLDOWN_SECONDS:
+    streak = int(_health_state.get('fail_streak', 0) or 0)
+    eff_cooldown = RECOVER_COOLDOWN_SECONDS * (2 ** min(streak, 5))
+    if _health_state['last_recover'] and now_mono - _health_state['last_recover'] < eff_cooldown:
         return False
-    sleep_fn(0.025)
-    curr2 = read_accel()
-    if curr2 != curr:
-        _health_state['val'] = curr2
-        _health_state['since'] = now_mono
-        _health_state['count'] = 1
-        return False
+    for _ in range(FROZEN_CONFIRM_SAMPLES):
+        sleep_fn(FROZEN_CONFIRM_SLEEP_S)
+        curr2 = read_accel()
+        if curr2 != curr:
+            _health_state['val'] = curr2
+            _health_state['since'] = now_mono
+            _health_state['count'] = 1
+            _health_state['fail_streak'] = 0
+            return False
     _health_state['last_recover'] = now_mono
+    prev_frozen = _health_state.get('last_frozen_val')
     ad = _resolve_accel_dir()
-    if recover_frozen_accel(ad, sleep_fn=sleep_fn):
+    if recover_frozen_accel(ad, sleep_fn=sleep_fn, frozen_val=curr):
+        after = read_accel()
+        if after == curr and prev_frozen == curr:
+            _health_state['fail_streak'] = min(6, streak + 1)
+        elif after != curr:
+            _health_state['fail_streak'] = 0
+        _health_state['last_frozen_val'] = curr
         _health_state['val'] = None
         _health_state['since'] = now_mono
         _health_state['count'] = 0
@@ -374,13 +484,31 @@ def check_accel_health(curr, now_mono: float, sleep_fn=time.sleep) -> bool:
     return False
 
 
+_active_touch_fd = None
+
+
+def _close_active_touch_fd() -> None:
+    global _active_touch_fd
+    fd = _active_touch_fd
+    _active_touch_fd = None
+    if fd is not None:
+        try:
+            os.close(fd)
+        except Exception:
+            pass
+
+
 def _resolve_touch_event() -> str:
     if TOUCH_EVENT != '/dev/input/event1' and os.path.exists(TOUCH_EVENT):
         return TOUCH_EVENT
+    for ev_dir in sorted(glob.glob('/sys/bus/i2c/devices/2-0038/input/input*/event*')):
+        cand = f'/dev/input/{Path(ev_dir).name}'
+        if os.path.exists(cand):
+            return cand
     for name_p in sorted(glob.glob('/sys/class/input/event*/device/name')):
         try:
             nm = Path(name_p).read_text(encoding='utf-8', errors='ignore').strip().lower()
-            if 'himax' in nm or 'touchscreen' in nm or 'ts' == nm:
+            if any(k in nm for k in ('himax', 'touchscreen', 'ft5x06', 'ft8', 'focaltech', 'edt')) or nm == 'ts':
                 ev_name = Path(name_p).parent.parent.name
                 cand = f'/dev/input/{ev_name}'
                 if os.path.exists(cand):
@@ -391,9 +519,11 @@ def _resolve_touch_event() -> str:
 
 
 def main() -> int:
-    if _resolve_accel_dir() is None:
-        log('accelerometer path missing')
-        return 1
+    ad0 = _resolve_accel_dir()
+    if ad0 is None:
+        log('accelerometer path missing at startup; touch-to-wake active, will retry accel probe')
+    else:
+        pin_accel_power_on(ad0)
 
     log('starting as root service (zero I2C poll while screen is on)')
 
@@ -406,20 +536,35 @@ def main() -> int:
     prev_off = False
     on_ticks = 0
 
-    global last_accel
+    global last_accel, _last_touch_mono, _active_touch_fd
     last_accel = None
 
     try:
         while not stop_event.is_set():
+            if touch_fd is not None and _active_touch_fd is None:
+                touch_fd = None
+                last_touch_open = None
+            if _health_state.get('touch_reopen'):
+                _health_state['touch_reopen'] = False
+                if touch_fd is not None:
+                    try:
+                        os.close(touch_fd)
+                    except Exception:
+                        pass
+                    touch_fd = None
+                _active_touch_fd = None
+                last_touch_open = None
             if touch_fd is None and (last_touch_open is None or time.monotonic() - last_touch_open >= 5.0):
                 last_touch_open = time.monotonic()
                 try:
                     ev_path = _resolve_touch_event()
                     touch_fd = os.open(ev_path, os.O_RDONLY | os.O_NONBLOCK)
+                    _active_touch_fd = touch_fd
                     log(f'touch input opened ({ev_path})')
                 except Exception as e:
                     log(f'cannot open touch device: {e}')
                     touch_fd = None
+                    _active_touch_fd = None
 
             off = screen_is_off()
             entered_off = off and not prev_off
@@ -441,6 +586,8 @@ def main() -> int:
                                 if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
                                     raise
                                 break
+                        if got_touch and not entered_off:
+                            _last_touch_mono = time.monotonic()
                         if not entered_off:
                             had_touch = True
                             if off and got_touch and wake_display('touch'):
@@ -452,8 +599,35 @@ def main() -> int:
                     except Exception:
                         pass
                     touch_fd = None
+                    _active_touch_fd = None
 
             if not off:
+                if touch_fd is not None:
+                    try:
+                        ready_on, _, _ = select.select([touch_fd], [], [], 0)
+                        if ready_on:
+                            got_on_touch = False
+                            while True:
+                                try:
+                                    if not os.read(touch_fd, 4096):
+                                        raise OSError(errno.ENODEV, 'touch device EOF')
+                                    got_on_touch = True
+                                except BlockingIOError:
+                                    break
+                                except OSError as e:
+                                    if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
+                                        raise
+                                    break
+                            if got_on_touch:
+                                _last_touch_mono = time.monotonic()
+                    except Exception as e:
+                        log(f'touch read error (awake): {e}')
+                        try:
+                            os.close(touch_fd)
+                        except Exception:
+                            pass
+                        touch_fd = None
+                        _active_touch_fd = None
                 last_accel = None
                 on_ticks += 1
                 if on_ticks >= FROZEN_CHECK_ON_TICKS:
@@ -479,6 +653,7 @@ def main() -> int:
             if touch_fd is None or had_touch:
                 stop_event.wait(POLL_SECONDS)
     finally:
+        _active_touch_fd = None
         if touch_fd is not None:
             try:
                 os.close(touch_fd)

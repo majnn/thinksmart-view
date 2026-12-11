@@ -1,14 +1,16 @@
 [Unit]
 Description=ThinkSmart View Camera Monitor & Two-Way Intercom Server
 After=network.target user@1000.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
-User=root
-ExecStart=/opt/thinksmart-addons/venv/bin/python /usr/local/bin/thinksmart-intercom.py
+# Omit explicit User=root: systemd 255 drops CAP_SETUID when User=root is paired with NoNewPrivileges=yes, breaking ubuntu child procs (parec/pacat/pactl/UI).
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-intercom.py
 Restart=always
 RestartSec=2
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+OOMScoreAdjust=-100
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2
 MemoryHigh=160M
 MemoryMax=240M
 TasksMax=96

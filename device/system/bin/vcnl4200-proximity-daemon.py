@@ -12,6 +12,7 @@ import time
 import sys
 import os
 import signal
+import socket
 import stat
 import threading
 import logging
@@ -39,7 +40,7 @@ MIRROR_FLAG_PATH = Path("/run/user/1000/uxplay-mirroring-active")
 INTERCOM_FLAG_PATH = Path("/run/user/1000/intercom-call-active")
 SLEEP_DIM_BRIGHTNESS = 1600
 MAX_BRIGHTNESS = 4095
-AUTO_CURVE = ((0.1, 0), (0.3, 40), (0.8, 65), (1.5, 85), (2.0, 100))
+AUTO_CURVE = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
 PROC_ROOT = Path("/proc")
 _UID = os.getuid()
 
@@ -369,6 +370,14 @@ class ProximitySensor:
         data = {'lux': raw_u16 * 0.024, 'raw': raw_u16, 'at': time.time()}
         if ALS_RESULT.is_symlink():
             return
+        if (
+            str(ALS_RESULT) == '/run/user/1000/thinksmart-als.json'
+            and raw_u16 == getattr(self, '_last_als_raw', None)
+            and (now - getattr(self, '_last_als_write_mono', -99.0)) < 9.6
+            and ALS_RESULT.exists()
+        ):
+            self.last_als = now
+            return
         temporary = ALS_RESULT.with_name(f'.{ALS_RESULT.name}.{os.getpid()}.tmp')
         if temporary.is_symlink():
             temporary.unlink(missing_ok=True)
@@ -384,8 +393,12 @@ class ProximitySensor:
                 os.write(fd, json.dumps(data).encode('utf-8'))
             finally:
                 os.close(fd)
+            if ALS_RESULT.is_symlink():
+                raise OSError("Refusing symlink ALS path")
             temporary.replace(ALS_RESULT)
             self.last_als = now
+            self._last_als_raw = raw_u16
+            self._last_als_write_mono = now
         except OSError as e:
             try:
                 temporary.unlink(missing_ok=True)
@@ -396,6 +409,19 @@ class ProximitySensor:
     def get_brightness(self):
         """Read current backlight brightness"""
         try:
+            if str(BACKLIGHT_PATH) == '/sys/class/backlight/backlight/brightness' and not os.path.islink(str(BACKLIGHT_PATH)):
+                bfd = getattr(self, '_bl_fd', -1)
+                if bfd < 0:
+                    bfd = os.open(str(BACKLIGHT_PATH), os.O_RDONLY | getattr(os, 'O_CLOEXEC', 0))
+                    self._bl_fd = bfd
+                try:
+                    return int(os.pread(bfd, 32, 0).strip())
+                except OSError:
+                    try:
+                        os.close(bfd)
+                    except OSError:
+                        pass
+                    self._bl_fd = -1
             return int(_read_small_text(BACKLIGHT_PATH, 64).strip())
         except Exception as e:
             logger.warning(f"Failed to read brightness: {e}")
@@ -439,22 +465,22 @@ class ProximitySensor:
             return val & 0xFFFF
         return None
 
-    def trigger_wake(self):
+    def trigger_wake(self) -> bool:
         """Wake the display by restoring backlight brightness directly."""
         now = time.monotonic()
         if self._last_wake_time is not None and now - self._last_wake_time < WAKE_COOLDOWN:
             logger.debug(f"Wake cooldown active ({WAKE_COOLDOWN - (now - self._last_wake_time):.1f}s remaining)")
-            return
+            return False
         logger.warning("=== PROXIMITY DETECTED — WAKING SCREEN ===")
         self._above_count = 0
 
-        resume_webkit_if_idle()
         wake_val = read_wake_brightness()
         woke = False
         bp = Path(BACKLIGHT_PATH)
         if bp.is_symlink():
             logger.warning("Refusing symlink backlight path")
-            return
+            resume_webkit_if_idle()
+            return False
         try:
             bp.write_text(f"{wake_val}\n")
             woke = True
@@ -475,8 +501,16 @@ class ProximitySensor:
                 logger.warning(f"Backlight write failed: {e}")
         except Exception as e:
             logger.warning(f"Backlight write failed: {e}")
+        resume_webkit_if_idle()
         if woke:
             self._last_wake_time = now
+            try:
+                with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ch:
+                    ch.setblocking(False)
+                    ch.sendto(b'{"wake": true}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
+            except OSError:
+                pass
+        return woke
 
     def run(self):
         """Main daemon loop"""
@@ -487,6 +521,9 @@ class ProximitySensor:
         brightness = self.get_brightness()
         logger.info(f"Initial brightness: {brightness}")
         self.last_brightness = brightness
+        blanked_at = time.monotonic() if (brightness is not None and brightness <= BLANK_BRIGHTNESS) else 0.0
+        baseline_prox = None
+        prox_armed = False
 
         try:
             while self.running:
@@ -497,7 +534,11 @@ class ProximitySensor:
                     is_blanked = (brightness <= BLANK_BRIGHTNESS) if brightness is not None else was_blanked
                     if brightness is not None and was_blanked and not is_blanked:
                         self.last_als = None
-                    self.poll_als(10.0 if is_blanked else 3.0)
+                    if not was_blanked and is_blanked:
+                        blanked_at = time.monotonic()
+                        baseline_prox = None
+                        prox_armed = False
+                    self.poll_als(10.0 if is_blanked else 2.4)
 
                     if brightness is not None:
                         if self.last_brightness is None or was_blanked != is_blanked:
@@ -514,16 +555,26 @@ class ProximitySensor:
                                 prox = self.read_proximity()
                             if prox is not None:
                                 logger.debug(f"PS_DATA = 0x{prox:04x} ({prox})")
-
-                                if prox > PROXIMITY_THRESHOLD:
-                                    self._above_count += 1
-                                    logger.debug(f"Above threshold ({prox} > {PROXIMITY_THRESHOLD}), debounce {self._above_count}/{DEBOUNCE_COUNT}")
-                                    if self._above_count >= DEBOUNCE_COUNT:
-                                        if self._last_wake_time is None or time.monotonic() - self._last_wake_time >= WAKE_COOLDOWN:
-                                            logger.warning(f"PROXIMITY: {prox} counts over {DEBOUNCE_COUNT} readings — triggering wake")
-                                        self.trigger_wake()
-                                else:
+                                now_p = time.monotonic()
+                                if now_p - blanked_at < 3.5:
+                                    baseline_prox = prox if baseline_prox is None else max(baseline_prox, prox)
                                     self._above_count = 0
+                                else:
+                                    if baseline_prox is None:
+                                        baseline_prox = prox
+                                    if prox <= PROXIMITY_THRESHOLD:
+                                        prox_armed = True
+                                        self._above_count = 0
+                                    elif prox_armed or (baseline_prox is not None and prox >= baseline_prox + 80):
+                                        self._above_count += 1
+                                        logger.debug(f"Above threshold ({prox} > {PROXIMITY_THRESHOLD}), debounce {self._above_count}/{DEBOUNCE_COUNT}")
+                                        if self._above_count >= DEBOUNCE_COUNT:
+                                            if self._last_wake_time is None or now_p - self._last_wake_time >= WAKE_COOLDOWN:
+                                                logger.warning(f"PROXIMITY: {prox} counts over {DEBOUNCE_COUNT} readings — triggering wake")
+                                            if self.trigger_wake():
+                                                prox_armed = False
+                                    else:
+                                        self._above_count = 0
 
                         # Screen is ON (brightness > BLANK_BRIGHTNESS)
                         else:
@@ -554,7 +605,15 @@ class ProximitySensor:
             except Exception:
                 pass
             self.bus = None
-        ALS_RESULT.unlink(missing_ok=True)
+        bfd = getattr(self, '_bl_fd', -1)
+        if bfd >= 0:
+            try:
+                os.close(bfd)
+            except OSError:
+                pass
+            self._bl_fd = -1
+        if not ALS_RESULT.is_symlink():
+            ALS_RESULT.unlink(missing_ok=True)
         logger.info("Daemon stopped")
 
 if __name__ == '__main__':

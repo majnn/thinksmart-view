@@ -1,6 +1,7 @@
 [Unit]
 Description=Screen Wake Daemon (touch + accelerometer)
 After=multi-user.target
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -8,6 +9,7 @@ Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -B /usr/local/bin/screen-wake-daemon.py
 Restart=always
 RestartSec=1
+OOMScoreAdjust=-500
 StandardOutput=journal
 StandardError=journal
 MemoryHigh=48M

@@ -1,6 +1,7 @@
 [Unit]
 Description=Input-idle screen blanker
 ConditionUser=ubuntu
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

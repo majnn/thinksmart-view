@@ -2,6 +2,7 @@
 Description=ThinkSmart Unified AirPlay (Audio + Screen Mirroring + Auto-Rotate)
 After=network-online.target pipewire.service pipewire-pulse.service wireplumber.service
 Wants=pipewire.service pipewire-pulse.service
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple
@@ -9,6 +10,7 @@ Environment=PYTHONDONTWRITEBYTECODE=1
 ExecStart=/usr/bin/python3 -B -u /usr/local/bin/thinksmart-airplay.py
 Restart=always
 RestartSec=3
+OOMScoreAdjust=250
 MemoryHigh=160M
 MemoryMax=240M
 TasksMax=64

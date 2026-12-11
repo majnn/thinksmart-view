@@ -3,6 +3,7 @@ Description=VCNL4200 Proximity Sensor Daemon (standalone)
 Documentation=file:///home/ubuntu/proximity-daemon.md
 After=network.target graphical-session-pre.target
 ConditionUser=ubuntu
+StartLimitIntervalSec=0
 
 [Service]
 Type=simple

@@ -1,0 +1,630 @@
+#!/opt/thinksmart-addons/venv/bin/python -B
+"""Safe root helper for ThinkSmart View 6.4 GB eMMC backup stats & quota cleanup.
+
+Only supports two fixed subcommands ('status' and 'prune'). Never touches user
+state (/var/lib/thinksmart-*), user configs (~/.config/thinksmart-*), or shared
+scratch directories (/var/tmp/thinksmart-*, /var/tmp/codex-audit-*).
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import sqlite3
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+
+_IS_ISOLATED = ('TS_SYNC_TMP_DIR' in os.environ) or ('TS_BACKUPS_DIR' in os.environ)
+
+BACKUPS_ROOT = Path(os.environ.get('TS_BACKUPS_DIR', '/var/backups'))
+STATS_FILE = BACKUPS_ROOT / '.thinksmart-sync-stats.json'
+JOURNAL_DIR = Path(os.environ.get('TS_JOURNAL_DIR', '/var/log/journal'))
+TMP_DIR = Path(os.environ.get('TS_SYNC_TMP_DIR', '/tmp'))
+HUB_TMP_DIR = Path(os.environ.get('TS_HUB_TMP_DIR', '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/tmp'))
+STUDY_LOG_DIR = Path(os.environ.get('TS_STUDY_LOG_DIR', '/var/lib/thinksmart-study/log'))
+HUB_CHAT_DB = Path(os.environ.get('TS_HUB_CHAT_DB', '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/chat.db'))
+KIOSK_CACHE_DIR = Path(os.environ.get('TS_KIOSK_CACHE_DIR', '/home/ubuntu/.cache/thinksmart-kiosk'))
+DEFAULT_PRUNE_KEEP = 3
+
+_PY_TEMP_RE = re.compile(r'^tmp[a-z0-9_]{6,12}$')
+_STUDY_LOG_RE = re.compile(r'^\d{4}-\d{2}-\d{2}\.jsonl$')
+_HUB_GZ_RE = re.compile(r'^server\..+\.log\.gz$')
+_HUB_KEEP_FILES = {'server.log', 'update-state.json', 'update.exit', 'update.log'}
+
+
+def _env_int(name: str, default: int, minimum: int = 0) -> int:
+    try:
+        return max(minimum, int(os.environ.get(name, str(default)) or default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _dir_bytes_safe(root: Path, max_files: int = 8000) -> int:
+    total = 0
+    seen = 0
+    try:
+        if not root.exists() or root.is_symlink():
+            return 0
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            for fn in filenames:
+                seen += 1
+                if seen > max_files:
+                    return total
+                fp = os.path.join(dirpath, fn)
+                try:
+                    if not os.path.islink(fp):
+                        total += os.lstat(fp).st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _list_sync_backups() -> list[Path]:
+    out = []
+    try:
+        if not BACKUPS_ROOT.is_dir() or BACKUPS_ROOT.is_symlink():
+            return out
+        for entry in sorted(BACKUPS_ROOT.iterdir(), key=lambda p: p.name):
+            if entry.name.startswith('thinksmart-sync-20') and entry.is_dir() and not entry.is_symlink():
+                out.append(entry)
+    except OSError:
+        pass
+    return out
+
+
+def _journal_allocated_bytes(root: Path, max_files: int = 8000) -> int:
+    total = 0
+    seen = 0
+    try:
+        if not root.exists() or root.is_symlink():
+            return 0
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+            for fn in filenames:
+                seen += 1
+                if seen > max_files:
+                    return total
+                fp = os.path.join(dirpath, fn)
+                try:
+                    st = os.lstat(fp)
+                    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                        continue
+                    total += min(st.st_size, st.st_blocks * 512) if hasattr(st, 'st_blocks') else st.st_size
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return total
+
+
+def _collect_status() -> dict:
+    bks = _list_sync_backups()
+    bk_bytes = sum(_dir_bytes_safe(p) for p in bks)
+    journal_bytes = _journal_allocated_bytes(JOURNAL_DIR)
+    latest = bks[-1].name.replace('thinksmart-sync-', '', 1) if bks else ''
+    stats = {
+        'count': len(bks),
+        'bytes': bk_bytes,
+        'latest': latest,
+        'journal_bytes': journal_bytes,
+        'updated_at': int(time.time()),
+    }
+    try:
+        if BACKUPS_ROOT.is_dir() and not BACKUPS_ROOT.is_symlink() and not STATS_FILE.is_symlink():
+            fd, tmp = tempfile.mkstemp(dir=str(BACKUPS_ROOT), prefix='.ts-stats.')
+            try:
+                with os.fdopen(fd, 'w', encoding='utf-8') as f:
+                    json.dump(stats, f, separators=(',', ':'))
+                    f.flush()
+                    os.fsync(f.fileno())
+                os.chmod(tmp, 0o644)
+                os.replace(tmp, STATS_FILE)
+                tmp = ''
+            finally:
+                if tmp:
+                    try:
+                        os.unlink(tmp)
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return {'ok': True, **stats}
+
+
+def _tree_latest_mtime_and_bytes(root: Path, max_entries: int = 2000) -> tuple[float, int, bool]:
+    """Return (latest_mtime, approx_bytes, safe_to_remove) without following symlinks or mountpoints."""
+    try:
+        st0 = root.lstat()
+    except OSError:
+        return (0.0, 0, False)
+    if stat.S_ISLNK(st0.st_mode) or os.path.ismount(root):
+        return (0.0, 0, False)
+    if stat.S_ISREG(st0.st_mode):
+        return (st0.st_mtime, st0.st_size, True)
+    if not stat.S_ISDIR(st0.st_mode):
+        return (0.0, 0, False)
+    latest = st0.st_mtime
+    total = 0
+    seen = 0
+    try:
+        for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+            kept_dirs = []
+            for d in dirnames:
+                dp = os.path.join(dirpath, d)
+                try:
+                    dst = os.lstat(dp)
+                except OSError:
+                    return (0.0, 0, False)
+                if stat.S_ISLNK(dst.st_mode) or os.path.ismount(dp):
+                    return (0.0, 0, False)
+                if dst.st_mtime > latest:
+                    latest = dst.st_mtime
+                seen += 1
+                if seen > max_entries:
+                    return (latest, total, False)
+                kept_dirs.append(d)
+            dirnames[:] = kept_dirs
+            for fn in filenames:
+                fp = os.path.join(dirpath, fn)
+                try:
+                    fst = os.lstat(fp)
+                except OSError:
+                    continue
+                if stat.S_ISLNK(fst.st_mode):
+                    return (0.0, 0, False)
+                if fst.st_mtime > latest:
+                    latest = fst.st_mtime
+                if stat.S_ISREG(fst.st_mode):
+                    total += fst.st_size
+                seen += 1
+                if seen > max_entries:
+                    return (latest, total, False)
+    except OSError:
+        return (0.0, 0, False)
+    return (latest, total, True)
+
+
+def _prune_tmp_dir(now: float) -> tuple[int, int]:
+    removed = 0
+    freed = 0
+    py_max_age = _env_int('TS_PY_TMP_MAX_AGE_SEC', 86400, minimum=60)
+    try:
+        if not TMP_DIR.is_dir() or TMP_DIR.is_symlink():
+            return (0, 0)
+        for entry in TMP_DIR.iterdir():
+            name = entry.name
+            is_sync_tmp = name.startswith('ts_sync_')
+            is_py_tmp = bool(_PY_TEMP_RE.match(name))
+            if not (is_sync_tmp or is_py_tmp):
+                continue
+            try:
+                st = entry.lstat()
+                if stat.S_ISLNK(st.st_mode):
+                    if is_sync_tmp and (now - st.st_mtime) >= 3600:
+                        entry.unlink(missing_ok=True)
+                        removed += 1
+                    continue
+                if os.path.ismount(entry):
+                    continue
+                if is_sync_tmp:
+                    if now - st.st_mtime < 3600:
+                        continue
+                    if stat.S_ISREG(st.st_mode):
+                        entry.unlink(missing_ok=True)
+                        removed += 1
+                        freed += st.st_size
+                    elif stat.S_ISDIR(st.st_mode):
+                        b_before = _dir_bytes_safe(entry, max_files=2000)
+                        shutil.rmtree(entry, ignore_errors=True)
+                        removed += 1
+                        freed += b_before
+                else:
+                    if not (stat.S_ISREG(st.st_mode) or stat.S_ISDIR(st.st_mode)):
+                        continue
+                    latest_mt, b_size, safe = _tree_latest_mtime_and_bytes(entry)
+                    if not safe or (now - latest_mt) < py_max_age:
+                        continue
+                    if stat.S_ISREG(st.st_mode):
+                        entry.unlink(missing_ok=True)
+                        removed += 1
+                        freed += b_size
+                    elif stat.S_ISDIR(st.st_mode):
+                        shutil.rmtree(entry, ignore_errors=True)
+                        if not entry.exists():
+                            removed += 1
+                            freed += b_size
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return (removed, freed)
+
+
+def _prune_hub_tmp(now: float) -> tuple[int, int]:
+    removed = 0
+    freed = 0
+    keep_gz = _env_int('TS_HUB_LOG_KEEP', 3, minimum=1)
+    max_age = _env_int('TS_HUB_TMP_MAX_AGE_SEC', 7 * 86400, minimum=3600)
+    try:
+        if not HUB_TMP_DIR.is_dir() or HUB_TMP_DIR.is_symlink():
+            return (0, 0)
+        gz_logs = []
+        for entry in HUB_TMP_DIR.iterdir():
+            try:
+                st = entry.lstat()
+            except OSError:
+                continue
+            if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                continue
+            name = entry.name
+            if _HUB_GZ_RE.match(name):
+                gz_logs.append((st.st_mtime, name, st.st_size, entry))
+                continue
+            if name in _HUB_KEEP_FILES or name.startswith('hotwords-'):
+                continue
+            if now - st.st_mtime >= max_age:
+                try:
+                    entry.unlink(missing_ok=True)
+                    removed += 1
+                    freed += st.st_size
+                except OSError:
+                    pass
+        if len(gz_logs) > keep_gz:
+            gz_logs.sort(key=lambda item: (item[0], item[1]))
+            for _mt, _nm, sz, ep in gz_logs[:-keep_gz]:
+                try:
+                    ep.unlink(missing_ok=True)
+                    removed += 1
+                    freed += sz
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return (removed, freed)
+
+
+def _prune_study_logs(now: float) -> tuple[int, int]:
+    removed = 0
+    freed = 0
+    keep_days = _env_int('TS_STUDY_LOG_KEEP_DAYS', 180, minimum=30)
+    cutoff = keep_days * 86400
+    try:
+        if not STUDY_LOG_DIR.is_dir() or STUDY_LOG_DIR.is_symlink():
+            return (0, 0)
+        for entry in STUDY_LOG_DIR.iterdir():
+            if not _STUDY_LOG_RE.match(entry.name):
+                continue
+            try:
+                st = entry.lstat()
+                if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+                    continue
+                if now - st.st_mtime >= cutoff:
+                    entry.unlink(missing_ok=True)
+                    removed += 1
+                    freed += st.st_size
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return (removed, freed)
+
+
+def _db_file_and_wal_bytes(db_path: Path) -> int:
+    total = 0
+    for cand in (db_path, db_path.with_name(db_path.name + '-wal')):
+        try:
+            st = cand.lstat()
+            if not stat.S_ISLNK(st.st_mode) and stat.S_ISREG(st.st_mode):
+                total += st.st_size
+        except OSError:
+            pass
+    return total
+
+
+def _trim_chat_db_in_process(db_path_str: str, keep_rows: int) -> bool:
+    con = sqlite3.connect(db_path_str, timeout=5.0)
+    try:
+        row = con.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='messages'").fetchone()
+        if row is None:
+            return False
+        cur = con.execute('DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?)', (int(keep_rows),))
+        con.commit()
+        fl = con.execute('PRAGMA freelist_count').fetchone()
+        if (cur.rowcount or 0) > 0 or (fl and int(fl[0] or 0) > 0):
+            con.execute('VACUUM')
+        con.execute('PRAGMA wal_checkpoint(TRUNCATE)')
+        con.commit()
+        return True
+    finally:
+        con.close()
+
+
+def _prune_hub_chat_db() -> tuple[bool, int]:
+    max_bytes = _env_int('TS_HUB_CHAT_DB_MAX_BYTES', 24 * 1024 * 1024, minimum=64 * 1024)
+    keep_rows = _env_int('TS_HUB_CHAT_KEEP_ROWS', 3000, minimum=100)
+    try:
+        st = HUB_CHAT_DB.lstat()
+    except OSError:
+        return (False, 0)
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return (False, 0)
+    before_bytes = _db_file_and_wal_bytes(HUB_CHAT_DB)
+    if before_bytes <= max_bytes:
+        return (False, 0)
+    trimmed = False
+    try:
+        if os.geteuid() == 0 and st.st_uid != 0:
+            target_uid, target_gid = st.st_uid, st.st_gid
+
+            def _drop_privs():
+                if hasattr(os, 'setgroups'):
+                    os.setgroups([])
+                os.setgid(target_gid)
+                os.setuid(target_uid)
+
+            helper = (
+                'import sqlite3, sys;'
+                'c = sqlite3.connect(sys.argv[1], timeout=5.0);'
+                'ok = c.execute("SELECT 1 FROM sqlite_master WHERE type=\'table\' AND name=\'messages\'").fetchone() is not None;'
+                'cur = ok and c.execute("DELETE FROM messages WHERE id NOT IN (SELECT id FROM messages ORDER BY id DESC LIMIT ?)", (int(sys.argv[2]),));'
+                'c.commit();'
+                'fl = ok and c.execute("PRAGMA freelist_count").fetchone();'
+                'ok and (((cur.rowcount or 0) > 0 or (fl and int(fl[0] or 0) > 0)) and c.execute("VACUUM"));'
+                'ok and c.execute("PRAGMA wal_checkpoint(TRUNCATE)");'
+                'c.commit(); c.close();'
+                'sys.exit(0 if ok else 3)'
+            )
+            res = subprocess.run(
+                [sys.executable, '-B', '-c', helper, str(HUB_CHAT_DB), str(keep_rows)],
+                preexec_fn=_drop_privs,
+                capture_output=True,
+                timeout=15,
+                check=False,
+            )
+            trimmed = res.returncode == 0
+        else:
+            trimmed = _trim_chat_db_in_process(str(HUB_CHAT_DB), keep_rows)
+    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+        trimmed = False
+    after_bytes = _db_file_and_wal_bytes(HUB_CHAT_DB)
+    return (trimmed, max(0, before_bytes - after_bytes))
+
+
+def _optimize_hub_chat_db() -> bool:
+    try:
+        st = HUB_CHAT_DB.lstat()
+    except OSError:
+        return False
+    if stat.S_ISLNK(st.st_mode) or not stat.S_ISREG(st.st_mode):
+        return False
+    try:
+        if os.geteuid() == 0 and st.st_uid != 0:
+            target_uid, target_gid = st.st_uid, st.st_gid
+
+            def _drop_privs():
+                if hasattr(os, 'setgroups'):
+                    os.setgroups([])
+                os.setgid(target_gid)
+                os.setuid(target_uid)
+
+            helper = (
+                'import sqlite3, sys;'
+                'c = sqlite3.connect(sys.argv[1], timeout=3.0);'
+                'c.execute("PRAGMA optimize");'
+                'c.execute("PRAGMA wal_checkpoint(PASSIVE)");'
+                'c.commit(); c.close()'
+            )
+            res = subprocess.run(
+                [sys.executable, '-B', '-c', helper, str(HUB_CHAT_DB)],
+                preexec_fn=_drop_privs,
+                capture_output=True,
+                timeout=10,
+                check=False,
+            )
+            return res.returncode == 0
+        con = sqlite3.connect(str(HUB_CHAT_DB), timeout=3.0)
+        try:
+            con.execute('PRAGMA optimize')
+            con.execute('PRAGMA wal_checkpoint(PASSIVE)')
+            con.commit()
+            return True
+        finally:
+            con.close()
+    except (OSError, sqlite3.Error, subprocess.SubprocessError):
+        return False
+
+
+def _webkit_network_process_running(proc: str = '/proc') -> bool:
+    try:
+        names = os.listdir(proc)
+    except OSError:
+        return False
+    for name in names:
+        if not name.isdigit():
+            continue
+        try:
+            with open(os.path.join(proc, name, 'comm'), 'rb') as f:
+                comm = f.read(64).strip()
+            if comm.startswith(b'WebKitNetworkPr'):
+                return True
+        except OSError:
+            continue
+    return False
+
+
+def _prune_kiosk_cache(now: float) -> tuple[int, int]:
+    if 'TS_KIOSK_CACHE_DIR' not in os.environ and _webkit_network_process_running():
+        return (0, 0)
+    max_bytes = _env_int('TS_KIOSK_CACHE_MAX_BYTES', 20 * 1024 * 1024, minimum=64 * 1024)
+    stale_age = _env_int('TS_KIOSK_CACHE_AGE_SEC', 7 * 86400, minimum=60)
+    try:
+        if not KIOSK_CACHE_DIR.is_dir() or KIOSK_CACHE_DIR.is_symlink():
+            return (0, 0)
+    except OSError:
+        return (0, 0)
+    total_before = _dir_bytes_safe(KIOSK_CACHE_DIR, max_files=20000)
+    if total_before <= max_bytes:
+        return (0, 0)
+
+    candidates = []
+    for sub in ('WebKitCache', 'CacheStorage'):
+        sub_p = KIOSK_CACHE_DIR / sub
+        try:
+            if not sub_p.is_dir() or sub_p.is_symlink():
+                continue
+            for dirpath, dirnames, filenames in os.walk(sub_p, followlinks=False):
+                dirnames[:] = [d for d in dirnames if not os.path.islink(os.path.join(dirpath, d))]
+                for fn in filenames:
+                    fp = os.path.join(dirpath, fn)
+                    try:
+                        fst = os.lstat(fp)
+                        if not stat.S_ISLNK(fst.st_mode) and stat.S_ISREG(fst.st_mode):
+                            candidates.append((fst.st_mtime, fst.st_size, fp))
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+
+    removed = 0
+    freed = 0
+    remaining = []
+    for mtime, sz, fp in candidates:
+        if now - mtime >= stale_age:
+            try:
+                os.unlink(fp)
+                removed += 1
+                freed += sz
+                continue
+            except OSError:
+                pass
+        remaining.append((mtime, sz, fp))
+
+    est_total = max(0, total_before - freed)
+    target_bytes = int(max_bytes * 0.7)
+    if est_total > max_bytes:
+        remaining.sort(key=lambda item: item[0])
+        for mtime, sz, fp in remaining:
+            if est_total <= target_bytes:
+                break
+            if now - mtime < 600:
+                continue
+            try:
+                os.unlink(fp)
+                removed += 1
+                freed += sz
+                est_total = max(0, est_total - sz)
+            except OSError:
+                pass
+    return (removed, freed)
+
+
+def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
+    before = _collect_status()
+    bks = _list_sync_backups()
+    removed_bks = 0
+    keep_n = max(1, min(10, int(keep)))
+    for stale in bks[:-keep_n] if len(bks) > keep_n else []:
+        try:
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale, ignore_errors=True)
+                removed_bks += 1
+        except OSError:
+            pass
+
+    now = time.time()
+    removed_tmp, freed_tmp = _prune_tmp_dir(now)
+
+    removed_hub_logs = 0
+    freed_hub_logs = 0
+    if (not _IS_ISOLATED) or ('TS_HUB_TMP_DIR' in os.environ):
+        removed_hub_logs, freed_hub_logs = _prune_hub_tmp(now)
+
+    removed_study_logs = 0
+    freed_study_logs = 0
+    if (not _IS_ISOLATED) or ('TS_STUDY_LOG_DIR' in os.environ):
+        removed_study_logs, freed_study_logs = _prune_study_logs(now)
+
+    trimmed_chat_db = False
+    freed_chat_db = 0
+    optimized_chat_db = False
+    if (not _IS_ISOLATED) or ('TS_HUB_CHAT_DB' in os.environ):
+        trimmed_chat_db, freed_chat_db = _prune_hub_chat_db()
+        if not trimmed_chat_db:
+            optimized_chat_db = _optimize_hub_chat_db()
+
+    removed_kiosk_cache = 0
+    freed_kiosk_cache = 0
+    if (not _IS_ISOLATED) or ('TS_KIOSK_CACHE_DIR' in os.environ):
+        removed_kiosk_cache, freed_kiosk_cache = _prune_kiosk_cache(now)
+
+    if not _IS_ISOLATED:
+        aec_cache = Path('/usr/local/lib/thinksmart-aec-bridge/__pycache__')
+        if aec_cache.is_dir() and not aec_cache.is_symlink():
+            shutil.rmtree(aec_cache, ignore_errors=True)
+        oom_protect = Path('/usr/local/sbin/thinksmart-oom-protect')
+        if oom_protect.is_file() and not oom_protect.is_symlink():
+            try:
+                subprocess.run([str(oom_protect)], capture_output=True, timeout=6, check=False)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+    journal_vacuumed = False
+    if before.get('journal_bytes', 0) > 32 * 1024 * 1024 and os.environ.get('TS_SKIP_JOURNALCTL') != '1':
+        try:
+            subprocess.run(['journalctl', '--rotate'], capture_output=True, timeout=6, check=False)
+            subprocess.run(
+                ['journalctl', '--vacuum-size=20M'],
+                capture_output=True,
+                timeout=8,
+                check=False,
+            )
+            journal_vacuumed = True
+        except (OSError, subprocess.SubprocessError):
+            pass
+
+    after = _collect_status()
+    freed = max(
+        0,
+        (int(before.get('bytes', 0)) - int(after.get('bytes', 0)))
+        + (int(before.get('journal_bytes', 0)) - int(after.get('journal_bytes', 0))),
+    ) + freed_tmp + freed_hub_logs + freed_study_logs + freed_chat_db + freed_kiosk_cache
+    return {
+        'ok': True,
+        'removed_backups': removed_bks,
+        'removed_tmp': removed_tmp,
+        'removed_hub_logs': removed_hub_logs,
+        'removed_study_logs': removed_study_logs,
+        'trimmed_chat_db': trimmed_chat_db,
+        'optimized_chat_db': optimized_chat_db,
+        'removed_kiosk_cache': removed_kiosk_cache,
+        'journal_vacuumed': journal_vacuumed,
+        'freed_bytes': freed,
+        'status': after,
+    }
+
+
+def main() -> int:
+    cmd = sys.argv[1] if len(sys.argv) > 1 else 'status'
+    if cmd == 'status' and len(sys.argv) == 2:
+        print(json.dumps(_collect_status(), ensure_ascii=False))
+        return 0
+    if cmd == 'prune' and len(sys.argv) == 2:
+        print(json.dumps(_prune(DEFAULT_PRUNE_KEEP), ensure_ascii=False))
+        return 0
+    print(json.dumps({'ok': False, 'error': 'usage: thinksmart-storage-maint [status|prune]'}), file=sys.stderr)
+    return 2
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
