@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
-from core.utils import reply_echo, reply_progress, textUtils
+from core.utils import reply_echo, reply_progress, textUtils, turn_gen
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
 from core.utils.audioRateController import AudioRateController
@@ -45,8 +45,11 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
             and getattr(conn, "audio_flow_control", {}).get("sentence_id")
             == conn.sentence_id
         ):
+            _expect_sid = conn.sentence_id
             conn.audio_rate_controller.add_message(
                 lambda: send_tts_message(conn, "sentence_start", text)
+                if (conn.sentence_id == _expect_sid and not getattr(conn, "client_abort", False))
+                else asyncio.sleep(0)
             )
         else:
             # 新句子或流控器未初始化，立即发送
@@ -78,25 +81,47 @@ async def _wait_for_audio_completion(conn: "ConnectionHandler", sentence_id=None
         sentence_id: 当前轮次 sentence_id
     """
     if hasattr(conn, "audio_rate_controller") and conn.audio_rate_controller:
+        flow_ctl = getattr(conn, "audio_flow_control", None)
+        if (
+            sentence_id is not None
+            and isinstance(flow_ctl, dict)
+            and flow_ctl.get("sentence_id") != sentence_id
+        ):
+            return
         rate_controller = conn.audio_rate_controller
         send_delay_ms = conn.config.get("tts_audio_send_delay", 0)
         conn.logger.bind(tag=TAG).debug(
             f"等待音频发送完成，队列中还有 {len(rate_controller.queue)} 个包"
         )
-        await rate_controller.queue_empty_event.wait()
+        if not rate_controller.queue and (
+            not conn.audio_rate_controller.pending_send_task
+            or conn.audio_rate_controller.pending_send_task.done()
+        ):
+            rate_controller.queue_empty_event.set()
+        if (
+            conn.audio_rate_controller.pending_send_task
+            and not conn.audio_rate_controller.pending_send_task.done()
+        ):
+            try:
+                await asyncio.wait_for(rate_controller.queue_empty_event.wait(), timeout=60.0)
+            except asyncio.TimeoutError:
+                rate_controller.queue_empty_event.set()
         if getattr(conn, "client_abort", False) or (
             sentence_id is not None and sentence_id != getattr(conn, "sentence_id", None)
         ):
             return
 
+        client_ip = getattr(conn, "client_ip", "")
+        tail_pad = 0.0 if (send_delay_ms <= 0 and client_ip in ("127.0.0.1", "::1")) else (2 * rate_controller.interval_ms / 1000.0)
         if send_delay_ms > 0:
             # 自定义节奏：等待最后帧在客户端播放完成
             playback_time = 2 * rate_controller.interval_ms / 1000.0
         else:
             # [xiaozhi-hub] 默认节奏：按估算的设备剩余缓冲等待它们播放完成（预缓冲可能在每句开头重新发生）
             remaining = getattr(conn, "audio_flow_control", {}).get("play_end", 0) - time.monotonic()
-            playback_time = max(remaining, 0) + 2 * rate_controller.interval_ms / 1000.0
-        await asyncio.sleep(playback_time)
+            playback_time = max(remaining, 0) + tail_pad
+        if playback_time > 0:
+            await asyncio.sleep(playback_time)
 
         conn.logger.bind(tag=TAG).debug("音频发送完成")
 
@@ -263,14 +288,19 @@ async def _send_audio_with_rate_control(
         flow_control: 流控状态
         send_delay_ms: 自定义发送间隔（毫秒）。
     """
+    pre_buf_n = _pre_buffer_count(conn) if send_delay_ms <= 0 else 0
+    conn.last_activity_time = time.time() * 1000
     for packet in audio_list:
         if conn.client_abort:
             return
 
-        conn.last_activity_time = time.time() * 1000
-
         if send_delay_ms > 0:
             # 自定义节奏模式：所有包入队按 send_delay 发（关闭预缓冲）
+            if (
+                not conn.audio_rate_controller.pending_send_task
+                or conn.audio_rate_controller.pending_send_task.done()
+            ):
+                _start_background_sender(conn, rate_controller, flow_control)
             rate_controller.add_audio(packet)
         else:
             # 默认节奏模式（60ms/包）：前 N 包预缓冲直接发，后续入队由后台任务按 interval_ms 节奏发
@@ -282,12 +312,18 @@ async def _send_audio_with_rate_control(
             if not rate_controller.queue:
                 ahead = max(flow_control.get("play_end", 0) - time.monotonic(), 0)
                 buffered = round(ahead * 1000 / AUDIO_FRAME_DURATION)
-                flow_control["burst_left"] = max(_pre_buffer_count(conn) - buffered, 0)
+                flow_control["burst_left"] = max(pre_buf_n - buffered, 0)
             if not rate_controller.queue and flow_control.get("burst_left", 0) > 0:
                 flow_control["burst_left"] -= 1
+                conn.last_activity_time = time.time() * 1000
                 await _do_send_audio(conn, packet, flow_control)
             else:
                 flow_control["burst_left"] = 0
+                if (
+                    not conn.audio_rate_controller.pending_send_task
+                    or conn.audio_rate_controller.pending_send_task.done()
+                ):
+                    _start_background_sender(conn, rate_controller, flow_control)
                 rate_controller.add_audio(packet)
 
 
@@ -368,13 +404,18 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
     await conn.websocket.send(json.dumps(message))
 
 
-async def send_stt_message(conn: "ConnectionHandler", text):
+async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
     """发送 STT 状态消息"""
+    if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
+        return
     end_prompt_cfg = conn.config.get("end_prompt") or {}
     end_prompt_str = end_prompt_cfg.get("prompt") if isinstance(end_prompt_cfg, dict) else None
     if end_prompt_str and end_prompt_str == text:
+        if getattr(conn, "client_abort", False):
+            return
         await send_tts_message(conn, "start")
-        conn.client_is_speaking = True
+        if not turn_gen.stale(conn, gen):
+            conn.client_is_speaking = True
         return
 
     # 解析JSON格式，提取实际的用户说话内容
@@ -383,22 +424,28 @@ async def send_stt_message(conn: "ConnectionHandler", text):
         # 尝试解析JSON格式
         if text.strip().startswith("{") and text.strip().endswith("}"):
             parsed_data = json.loads(text)
-            if isinstance(parsed_data, dict) and "content" in parsed_data:
+            if isinstance(parsed_data, dict) and isinstance(parsed_data.get("content"), str):
                 # 如果是包含说话人信息的JSON格式，只显示content部分
                 display_text = parsed_data["content"]
                 # 保存说话人信息到conn对象
-                if "speaker" in parsed_data:
-                    conn.current_speaker = parsed_data["speaker"]
+                raw_spk = parsed_data.get("speaker")
+                if isinstance(raw_spk, str) and raw_spk.strip():
+                    conn.current_speaker = raw_spk.strip()
     except (json.JSONDecodeError, TypeError):
         # 如果不是JSON格式，直接使用原始文本
         display_text = text
     stt_text = textUtils.get_string_no_punctuation_or_emoji(display_text)
-    await conn.websocket.send(
-        json.dumps({"type": "stt", "text": stt_text, "session_id": conn.session_id})
-    )
+    stt_msg = {"type": "stt", "text": stt_text, "session_id": conn.session_id}
+    cur_m = getattr(conn, "llm_model_name", None) or (getattr(conn, "hub_route", None) or {}).get("current")
+    if isinstance(cur_m, str) and cur_m:
+        stt_msg["model"] = cur_m
+    await conn.websocket.send(json.dumps(stt_msg))
+    if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
+        return
     await send_tts_message(conn, "start")
     # 发送start消息后客户端状态会处于说话中状态，同步服务端状态
-    conn.client_is_speaking = True
+    if not turn_gen.stale(conn, gen):
+        conn.client_is_speaking = True
 
 
 async def send_display_message(conn: "ConnectionHandler", text):

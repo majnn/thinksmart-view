@@ -19,6 +19,7 @@ import os
 import time
 import wave
 import asyncio
+import concurrent.futures
 import threading
 from typing import Optional, Tuple, List
 
@@ -33,23 +34,37 @@ logger = setup_logging()
 
 # hub 每次对话都会新建一个识别实例；全局线程池共享长连接池，避免跨线程重复握手
 _SESSIONS: dict[bool, requests.Session] = {}
+_SESSION_AT: dict[bool, float] = {}
 _SESSIONS_LOCK = threading.Lock()
+_PREWARM_INFLIGHT: set[tuple[str, bool]] = set()
+_PREWARM_LOCK = threading.Lock()
+_PREWARM_POOL = concurrent.futures.ThreadPoolExecutor(max_workers=1, thread_name_prefix="asr-prewarm")
+_ORIG_REQ_SESSION_CLS = requests.Session
 
 
 def _session(use_proxy: bool) -> requests.Session:
-    s = _SESSIONS.get(use_proxy)
-    if s is None:
-        with _SESSIONS_LOCK:
-            s = _SESSIONS.get(use_proxy)
-            if s is None:
-                from requests.adapters import HTTPAdapter
-                s = requests.Session()
-                s.trust_env = use_proxy
-                ad = HTTPAdapter(pool_connections=4, pool_maxsize=8)
-                s.mount("https://", ad)
-                s.mount("http://", ad)
-                _SESSIONS[use_proxy] = s
-    return s
+    import time
+    with _SESSIONS_LOCK:
+        now_m = time.monotonic()
+        s = _SESSIONS.get(use_proxy)
+        last_at = _SESSION_AT.get(use_proxy, 0.0)
+        if s is not None and last_at > 0.0 and (now_m - last_at) > 45.0:
+            try:
+                s.close()
+            except Exception:
+                pass
+            _SESSIONS.pop(use_proxy, None)
+            s = None
+        if s is None:
+            from requests.adapters import HTTPAdapter
+            s = requests.Session()
+            s.trust_env = use_proxy
+            ad = HTTPAdapter(pool_connections=4, pool_maxsize=8)
+            s.mount("https://", ad)
+            s.mount("http://", ad)
+            _SESSIONS[use_proxy] = s
+        _SESSION_AT[use_proxy] = now_m
+        return s
 
 
 class ASRProvider(ASRProviderBase):
@@ -111,7 +126,14 @@ class ASRProvider(ASRProviderBase):
         if self.prompt:
             data["prompt"] = self.prompt
         last = None
-        for attempt in range(self.retries + 1):
+        eff_retries = self.retries
+        try:
+            from core.utils import mac_failover as _mf_asr
+            if _mf_asr.has_backup("asr"):
+                eff_retries = 0
+        except Exception:
+            pass
+        for attempt in range(eff_retries + 1):
             start = time.monotonic()
             try:
                 sess = _session(getattr(self, "use_proxy", False))
@@ -123,7 +145,7 @@ class ASRProvider(ASRProviderBase):
                 except TypeError:
                     cm = sess.post(self.api_url, **post_kw)
                 with cm as resp:
-                    if resp.status_code >= 500 and attempt < self.retries:
+                    if resp.status_code >= 500 and attempt < eff_retries:
                         raise requests.ConnectionError(f"HTTP {resp.status_code}")
                     if resp.status_code != 200:
                         raise RuntimeError(f"HTTP {resp.status_code}")
@@ -142,6 +164,8 @@ class ASRProvider(ASRProviderBase):
                         raise RuntimeError("invalid JSON") from exc
                 if not isinstance(payload, dict):
                     raise RuntimeError("invalid JSON")
+                with _SESSIONS_LOCK:
+                    _SESSION_AT[getattr(self, "use_proxy", False)] = time.monotonic()
                 text = str(payload.get("text") or "")
                 logger.bind(tag=TAG).info(
                     f"远程识别 {self.model}：{len(wav) / 32000:.1f} 秒音频，用时 {time.monotonic() - start:.2f} 秒"
@@ -151,29 +175,125 @@ class ASRProvider(ASRProviderBase):
                 last = e
                 logger.bind(tag=TAG).warning(
                     f"远程识别连接失败（{type(e).__name__}，{time.monotonic() - start:.2f} 秒），"
-                    + ("重试" if attempt < self.retries else "放弃"))
+                    + ("重试" if attempt < eff_retries else "放弃"))
         raise last
 
-    def recognize_pcm(self, pcm: bytes) -> str:
-        """给 hub 的 /kiosk/asr 用（设备客户端复核唤醒词 wake_verify=hub）：同步识别一段 16kHz 单声道
-        16 位 PCM，只返回文字。失败抛异常，接口返回 500，客户端照常唤醒（它对出错是放行的）。
-        注意 hub 的「边说边识别」只认 segment_pause_ms，这个类没有该属性，所以不会被拿去分段识别。"""
+    def prewarm(self) -> None:
+        """Non-blocking WAN TCP/keep-alive prewarm triggered once user speech starts."""
+        url = str(getattr(self, "api_url", "") or "").strip()
+        if not url or "127.0.0.1" in url or "localhost" in url or requests.Session is not _ORIG_REQ_SESSION_CLS:
+            return
         try:
-            return self._post(self._wav(pcm[:len(pcm) // 2 * 2]))
-        except RuntimeError:
-            raise
+            from core.utils import mac_failover
+            if mac_failover.use_backup("asr"):
+                return
+        except Exception:
+            pass
+        use_proxy = bool(getattr(self, "use_proxy", False))
+        now_m = time.monotonic()
+        with _SESSIONS_LOCK:
+            last_at = _SESSION_AT.get(use_proxy, 0.0)
+            if use_proxy in _SESSIONS and last_at > 0.0 and (now_m - last_at) <= 2.8:
+                return
+        key = (url, use_proxy)
+        with _PREWARM_LOCK:
+            if key in _PREWARM_INFLIGHT:
+                return
+            _PREWARM_INFLIGHT.add(key)
+
+        def _do_prewarm():
+            try:
+                now2 = time.monotonic()
+                with _SESSIONS_LOCK:
+                    old_s = _SESSIONS.get(use_proxy)
+                    old_at = _SESSION_AT.get(use_proxy, 0.0)
+                    if old_s is not None and old_at > 0.0 and (now2 - old_at) > 4.0:
+                        try:
+                            old_s.close()
+                        except Exception:
+                            pass
+                        _SESSIONS.pop(use_proxy, None)
+                sess = _session(use_proxy)
+                resp = sess.head(url, timeout=(min(1.2, self.connect_timeout), 1.5))
+                try:
+                    resp.close()
+                except Exception:
+                    pass
+                with _SESSIONS_LOCK:
+                    _SESSION_AT[use_proxy] = time.monotonic()
+            except Exception:
+                pass
+            finally:
+                with _PREWARM_LOCK:
+                    _PREWARM_INFLIGHT.discard(key)
+
+        try:
+            _PREWARM_POOL.submit(_do_prewarm)
+        except Exception:
+            with _PREWARM_LOCK:
+                _PREWARM_INFLIGHT.discard(key)
+
+    @staticmethod
+    def _is_client_input_error(exc: Exception) -> bool:
+        if not isinstance(exc, RuntimeError):
+            return False
+        msg = str(exc)
+        return msg in ("HTTP 400", "HTTP 413", "HTTP 415", "HTTP 422")
+
+    def recognize_pcm(self, pcm: bytes) -> str:
+        """给 hub 的 /kiosk/asr 用（设备客户端复核唤醒词 wake_verify=hub 及讲题语音输入）：同步识别一段 16kHz 单声道
+        16 位 PCM，只返回文字。Mac 连不上时自动走豆包备用识别。"""
+        from core.utils import mac_failover
+        even_pcm = pcm[:len(pcm) // 2 * 2]
+        if not even_pcm:
+            return ""
+        mac_failover.register_primary("asr", getattr(self, "api_url", ""))
+        tried_backup = False
+        if mac_failover.use_backup("asr"):
+            tried_backup = True
+            bak = mac_failover.backup_asr_sync(even_pcm)
+            if bak is not None:
+                return bak
+        try:
+            text = self._post(self._wav(even_pcm))
+            mac_failover.note_ok("asr")
+            return text
         except Exception as e:
+            if not self._is_client_input_error(e):
+                mac_failover.mark_failed("asr", type(e).__name__)
+                if not tried_backup:
+                    bak = mac_failover.backup_asr_sync(even_pcm)
+                    if bak is not None:
+                        return bak
+            if isinstance(e, RuntimeError):
+                raise
             raise RuntimeError(type(e).__name__) from None
 
     async def speech_to_text(self, opus_data: List[bytes], session_id: str, artifacts=None) -> Tuple[Optional[str], Optional[str]]:
-        if artifacts is None or not artifacts.pcm_bytes:
+        if artifacts is None or not artifacts.pcm_bytes or len(artifacts.pcm_bytes) < 2:
             return "", None
+        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时这一句改用备用识别（豆包），见 core/utils/mac_failover.py
+        from core.utils import mac_failover
+        mac_failover.register_primary("asr", getattr(self, "api_url", ""))
+        tried_backup = False
+        if mac_failover.use_backup("asr"):
+            tried_backup = True
+            text = await mac_failover.backup_asr(artifacts.pcm_bytes)
+            if text is not None:
+                return text, artifacts.file_path
         try:
             wav = self._wav(artifacts.pcm_bytes)
             text = await asyncio.get_running_loop().run_in_executor(None, self._post, wav)
+            mac_failover.note_ok("asr")
             return text, artifacts.file_path
         except Exception as e:
             # 连接错误的文字里带完整 URL（含网关令牌），只记类型；HTTP 状态码可以记
             detail = f": {e}" if isinstance(e, RuntimeError) else ""
             logger.bind(tag=TAG).error(f"语音识别失败: {type(e).__name__}{detail}")
+            if not self._is_client_input_error(e):
+                mac_failover.mark_failed("asr", type(e).__name__)
+                if not tried_backup:
+                    text = await mac_failover.backup_asr(artifacts.pcm_bytes)
+                    if text is not None:
+                        return text, artifacts.file_path
             return "", None

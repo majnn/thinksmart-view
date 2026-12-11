@@ -11,6 +11,7 @@ import fcntl
 import json
 import logging
 import os
+import stat
 import struct
 import time
 from pathlib import Path
@@ -18,9 +19,11 @@ from pathlib import Path
 log = logging.getLogger(__name__)
 
 HINT_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen.json'
+PHASE_SOCKET = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen-phase.sock'
 SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)   # the settings page's choices; 5 by default (config.py)
+SCREENSAVER_MINUTES = (1, 2, 3, 5, 10)
+SCREENSAVER_STYLES = ('classic', 'flip', 'black')
 # the blanker's MANUAL_MIN (0%), MAX_BRIGHTNESS (100%) and DIM_BRIGHTNESS (sleep hours) on the 0-100 scale
-DIM_LEVEL = round((1600 - 1400) * 100 / (4095 - 1400))
 
 EV_KEY, EV_SW = 0x01, 0x05
 KEY_VOLUMEDOWN, KEY_VOLUMEUP = 114, 115
@@ -43,6 +46,22 @@ def normalize_screen_off(setting, changes=None):
     return s
 
 
+def normalize_screensaver(setting, changes=None):
+    """A complete, valid screensaver setting: {'enabled': bool, 'minutes': int, 'style': str, 'night_skip': bool}."""
+    s = {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True}
+    s.update({k: v for k, v in (setting or {}).items() if k in s})
+    s.update({k: v for k, v in (changes or {}).items() if k in s and v is not None})
+    if not isinstance(s['enabled'], bool):
+        raise ValueError('enabled must be a bool')
+    if not isinstance(s['night_skip'], bool):
+        raise ValueError('night_skip must be a bool')
+    if isinstance(s['minutes'], bool) or not isinstance(s['minutes'], int) or s['minutes'] not in SCREENSAVER_MINUTES:
+        raise ValueError(f'minutes must be one of {SCREENSAVER_MINUTES}, got {s["minutes"]!r}')
+    if not isinstance(s['style'], str) or s['style'] not in SCREENSAVER_STYLES:
+        raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {s["style"]!r}')
+    return s
+
+
 class Screen:
     """Hints for the blanker: hold() while a conversation goes on, release() when it ends, dim()
     for the sleep hours, brightness() for the user's level, blank_after() for the user's
@@ -54,16 +73,26 @@ class Screen:
         self.dimmed = False
         self.level = 100             # the user's 0-100
         self.idle = 300              # the user's screen-off in seconds, 0: never
+        self.saver_after = 0         # seconds before entering screensaver, 0: off
+        self.saver_night_skip = False
+        self.saver_style = 'flip'
+        self.saver_preview_style = ''
+        self.ui_hold = False         # page focus/QR/CoWrite hold: prevent idle saver/blank
         self._seq = time.time_ns()   # unique across client restarts
+        self._blank_seq = 0          # monotonic counter for explicit voice screen-off
+        self.saver_preview_seq = 0   # monotonic counter for explicit UI screensaver preview
+        self.saver_keep_seq = 0      # monotonic counter to keep screensaver active during swipe
 
     def hold(self):
         if self.held is not True:
             self.held = True
+            self.saver_preview_style = ''
             self._write(activity=True)
 
     def release(self):
         if self.held is not False:
             self.held = False
+            self.saver_preview_style = ''
             self._write(activity=True)
 
     def alarm(self, on):
@@ -75,6 +104,7 @@ class Screen:
 
     def poke(self):
         """Wake the screen now (a wake word, a report); it blanks after the user's screen-off."""
+        self.saver_preview_style = ''
         self._write(activity=True)
 
     def dim(self, on):
@@ -92,25 +122,118 @@ class Screen:
             self.idle = seconds
             self._write(activity=False)
 
-    def _write(self, activity):
+    def set_screensaver(self, after_seconds, night_skip, idle_seconds=None, style=None):
+        changed = False
+        if self.saver_after != after_seconds:
+            self.saver_after = after_seconds
+            changed = True
+        if self.saver_night_skip != bool(night_skip):
+            self.saver_night_skip = bool(night_skip)
+            changed = True
+        if style is not None and isinstance(style, str) and style in SCREENSAVER_STYLES and self.saver_style != style:
+            self.saver_style = style
+            changed = True
+        if self.saver_preview_style:
+            self.saver_preview_style = ''
+            changed = True
+        if idle_seconds is not None and self.idle != idle_seconds:
+            self.idle = idle_seconds
+            changed = True
+        if changed:
+            self._write(activity=False)
+
+    def preview_screensaver(self, style=None):
+        """Ask the blanker to show the screensaver now. False: it could not be told, and the request is
+        dropped (the next write of some other setting must not start the preview after all)."""
+        before = self.saver_preview_style, self.saver_preview_seq
+        if style is not None:
+            self.saver_preview_style = style if (isinstance(style, str) and style in SCREENSAVER_STYLES) else ''
+        if self._write(activity=False, saver_preview=True):
+            return True
+        self.saver_preview_style, self.saver_preview_seq = before
+        return False
+
+    def keep_screensaver(self):
+        self._write(activity=False, saver_keep=True)
+
+    def set_ui_hold(self, on):
+        """Suppress idle auto-saver/blank while focus/CoWrite/QR is displayed (does not bump wake seq)."""
+        on_b = bool(on)
+        if self.ui_hold == on_b:
+            return True
+        self.ui_hold = on_b
+        if self._write(activity=False):
+            return True
+        self.ui_hold = not on_b
+        return False
+
+    def blank_now(self):
+        """Request immediate screen-off once the spoken reply finishes (never bumps wake seq)."""
+        self.held = False
+        self._write(activity=False, blank=True)
+
+    def _write(self, activity, blank=False, saver_preview=False, saver_keep=False):
         ext_seq = None
+        ext_blank_seq = None
+        ext_saver_preview_seq = None
+        ext_saver_keep_seq = None
         try:
             if HINT_PATH.is_file() and not HINT_PATH.is_symlink():
                 cur = json.loads(HINT_PATH.read_text(encoding='utf-8'))
-                if isinstance(cur, dict) and type(cur.get('seq')) is int:
-                    ext_seq = cur['seq']
+                if isinstance(cur, dict):
+                    if type(cur.get('seq')) is int:
+                        ext_seq = cur['seq']
+                    if type(cur.get('blank_seq')) is int:
+                        ext_blank_seq = cur['blank_seq']
+                    if type(cur.get('saver_preview_seq')) is int:
+                        ext_saver_preview_seq = cur['saver_preview_seq']
+                    if type(cur.get('saver_keep_seq')) is int:
+                        ext_saver_keep_seq = cur['saver_keep_seq']
         except (OSError, ValueError, TypeError):
             pass
         if activity:
             self._seq = max(self._seq + 1, time.time_ns(), (ext_seq + 1) if ext_seq is not None else 0)
         elif ext_seq is not None:
             self._seq = ext_seq
-        ext_hold = (
-            (HINT_PATH.parent / 'uxplay-mirroring-active').exists()
-            or (HINT_PATH.parent / 'intercom-call-active').exists()
-        )
-        hint = {'hold': bool(self.held or self.ringing or ext_hold), 'dim': self.dimmed, 'seq': self._seq,
-                'brightness': self.level, 'idle': self.idle}
+        if blank:
+            self._blank_seq = max(self._blank_seq + 1, time.time_ns(), (ext_blank_seq + 1) if ext_blank_seq is not None else 0)
+        elif ext_blank_seq is not None:
+            self._blank_seq = max(self._blank_seq, ext_blank_seq)
+        if saver_preview:
+            self.saver_preview_seq = max(
+                self.saver_preview_seq + 1,
+                time.time_ns(),
+                (ext_saver_preview_seq + 1) if ext_saver_preview_seq is not None else 0,
+            )
+        elif ext_saver_preview_seq is not None:
+            self.saver_preview_seq = max(self.saver_preview_seq, ext_saver_preview_seq)
+        if saver_keep:
+            self.saver_keep_seq = max(
+                self.saver_keep_seq + 1,
+                time.time_ns(),
+                (ext_saver_keep_seq + 1) if ext_saver_keep_seq is not None else 0,
+            )
+        elif ext_saver_keep_seq is not None:
+            self.saver_keep_seq = max(self.saver_keep_seq, ext_saver_keep_seq)
+        try:
+            ext_hold = (
+                (HINT_PATH.parent / 'uxplay-mirroring-active').exists()
+                or (HINT_PATH.parent / 'intercom-call-active').exists()
+            )
+        except OSError:
+            ext_hold = False
+        hint = {'hold': bool(self.held or self.ringing or ext_hold), 'ui_hold': bool(self.ui_hold), 'dim': self.dimmed,
+                'seq': self._seq, 'brightness': self.level, 'idle': self.idle,
+                'saver_after': self.saver_after, 'saver_night_skip': self.saver_night_skip,
+                'saver_style': self.saver_style}
+        if self.saver_preview_style:
+            hint['saver_preview_style'] = self.saver_preview_style
+        if self._blank_seq > 0:
+            hint['blank_seq'] = self._blank_seq
+        if self.saver_preview_seq > 0:
+            hint['saver_preview_seq'] = self.saver_preview_seq
+        if self.saver_keep_seq > 0:
+            hint['saver_keep_seq'] = self.saver_keep_seq
         if not hint['hold'] and self.idle:
             hint['after'] = self.idle   # for a blanker older than "idle": the time after a conversation
         tmp = HINT_PATH.with_name(f'.thinksmart-screen.{os.getpid()}.{time.monotonic_ns()}.tmp')
@@ -118,12 +241,14 @@ class Screen:
             HINT_PATH.parent.mkdir(parents=True, exist_ok=True)
             tmp.write_text(json.dumps(hint), encoding='utf-8')
             tmp.replace(HINT_PATH)
+            return True
         except OSError as e:
             try:
                 tmp.unlink()
             except OSError:
                 pass
             log.warning('screen hint not written: %s', e)
+            return False
 
 
 def input_device(name):
@@ -211,7 +336,12 @@ class Keys:
         for i in range(0, len(data) - EVENT.size + 1, EVENT.size):
             _sec, _usec, etype, code, value = EVENT.unpack_from(data, i)
             if etype == EV_KEY and code in (KEY_VOLUMEUP, KEY_VOLUMEDOWN) and value in (1, 2):
-                asyncio.create_task(self.on_step(VOLUME_STEP if code == KEY_VOLUMEUP else -VOLUME_STEP))
+                step_val = VOLUME_STEP if code == KEY_VOLUMEUP else -VOLUME_STEP
+                try:
+                    coro = self.on_step(step_val, repeat=(value == 2))
+                except TypeError:
+                    coro = self.on_step(step_val)
+                asyncio.create_task(coro)
             elif etype == EV_SW and code == SW_MIC:
                 self.mic_on = bool(value)
                 self.on_mic(self.mic_on)

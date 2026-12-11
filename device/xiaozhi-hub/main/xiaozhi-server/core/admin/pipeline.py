@@ -2,6 +2,7 @@
 
 import os
 from datetime import datetime
+from pathlib import Path
 
 from jinja2 import Template
 
@@ -75,11 +76,18 @@ def _template_name(merged: dict) -> str:
 
 
 def _template_text(merged: dict) -> str:
-    path = os.path.join(get_project_dir(), _template_name(merged))
+    proj = Path(get_project_dir()).resolve()
+    raw_name = _template_name(merged).strip()
+    if not raw_name:
+        raw_name = "hub-base-prompt.txt"
     try:
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read()
-    except OSError:
+        cand = (proj / raw_name).resolve()
+        if cand != proj and not cand.is_relative_to(proj):
+            return ""
+        if not cand.is_file():
+            return ""
+        return cand.read_text(encoding="utf-8")
+    except (OSError, ValueError):
         return ""
 
 

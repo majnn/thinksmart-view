@@ -27,6 +27,20 @@ def _mask(value: str) -> str:
     return f"{value[:4]}…" if value else ""
 
 
+def _gunzip_bounded(data: bytes, max_bytes: int = 4 * 1024 * 1024) -> bytes:
+    import io
+    out = bytearray()
+    with gzip.GzipFile(fileobj=io.BytesIO(data)) as gz:
+        while True:
+            chunk = gz.read(65536)
+            if not chunk:
+                break
+            out.extend(chunk)
+            if len(out) > max_bytes:
+                raise ValueError("gzip payload exceeds safety limit")
+    return bytes(out)
+
+
 # [xiaozhi-hub] 连不上豆包时（Key 不对、网络断了）：上游每个有声音的音频帧都重连一次，说一句话要连几十次。
 # 失败后隔几秒再试，并让设备说一句提示（每分钟最多一次），免得设备一直不出声
 RETRY_SECONDS = 3
@@ -44,6 +58,7 @@ class ASRProvider(ASRProviderBase):
         self.forward_task = None
         self.is_processing = False  # 添加处理状态标志
         self._is_stopping = False  # 添加停止标志，防止竞态条件
+        self._dispatched_stop = False
         self._ws_seq = 0
         self._retry_at = 0.0  # [xiaozhi-hub] 连接失败后，这个时间之前不再重连
         self._noticed_at = None
@@ -104,6 +119,13 @@ class ASRProvider(ASRProviderBase):
                 and time.monotonic() >= self._retry_at:
             self._ws_seq += 1
             my_seq = self._ws_seq
+            self._dispatched_stop = False
+            self._is_stopping = False
+            conn.client_voice_stop = False
+            self.text = ""
+            dec = getattr(self, "decoder_opus", None)
+            if callable(getattr(dec, "reset_state", None)):
+                dec.reset_state()
             try:
                 self.is_processing = True
                 # 建立新的WebSocket连接
@@ -113,18 +135,19 @@ class ASRProvider(ASRProviderBase):
                 self.asr_ws = await websockets.connect(
                     self.ws_url,
                     additional_headers=headers,
-                    max_size=1000000000,
+                    max_size=4 * 1024 * 1024,
                     open_timeout=10,
                     ping_interval=None,
                     ping_timeout=None,
                     close_timeout=10,
+                    compression=None,
                 )
 
                 # 发送初始化请求
                 request_params = self.construct_request(str(uuid.uuid4()))
                 try:
                     payload_bytes = str.encode(json.dumps(request_params))
-                    payload_bytes = gzip.compress(payload_bytes)
+                    payload_bytes = gzip.compress(payload_bytes, compresslevel=1)
                     full_client_request = self.generate_header()
                     full_client_request.extend((len(payload_bytes)).to_bytes(4, "big"))
                     full_client_request.extend(payload_bytes)
@@ -150,14 +173,16 @@ class ASRProvider(ASRProviderBase):
                     raise e
 
                 # 启动接收ASR结果的异步任务
-                self.forward_task = asyncio.create_task(self._forward_asr_results(conn, my_seq))
+                from core.utils import turn_gen
+                ws_gen = turn_gen.current(conn)
+                self.forward_task = asyncio.create_task(self._forward_asr_results(conn, my_seq, ws_gen))
 
                 # 发送缓存的预卷音频数据（排除当前帧，当前帧将在下方统一发送，避免首帧重复）
                 preroll_frames = conn.asr_audio[:-1][-25:] if conn.asr_audio else []
                 if preroll_frames:
                     for cached_pcm in preroll_frames:
                         try:
-                            payload = gzip.compress(cached_pcm)
+                            payload = gzip.compress(cached_pcm, compresslevel=1)
                             audio_request = bytearray(
                                 self.generate_audio_default_header()
                             )
@@ -184,7 +209,7 @@ class ASRProvider(ASRProviderBase):
         # 发送当前音频数据
         if self.asr_ws and self.is_processing and not self._is_stopping:
             try:
-                payload = gzip.compress(pcm_frame)
+                payload = gzip.compress(pcm_frame, compresslevel=1)
                 audio_request = bytearray(self.generate_audio_default_header())
                 audio_request.extend(len(payload).to_bytes(4, "big"))
                 audio_request.extend(payload)
@@ -200,12 +225,21 @@ class ASRProvider(ASRProviderBase):
             and not self._is_stopping
         ):
             await self._send_stop_request(conn)
+        elif (
+            conn.client_listen_mode != "manual"
+            and conn.client_voice_stop
+            and not self.asr_ws
+            and not self.is_processing
+        ):
+            await self._send_stop_request(conn)
 
     async def _connect_failed(self, conn) -> None:
         """[xiaozhi-hub] 隔几秒再重连；让设备提示一次。"""
         now = time.monotonic()
         self._retry_at = now + RETRY_SECONDS
         if self._noticed_at is not None and now - self._noticed_at < NOTICE_SECONDS:
+            return
+        if not getattr(conn, "tts", None):
             return
         self._noticed_at = now
         try:
@@ -220,15 +254,20 @@ class ASRProvider(ASRProviderBase):
         except Exception as e:  # 提示失败不影响后面重试
             logger.bind(tag=TAG).warning(f"提示连接失败时出错: {e}")
 
-    async def _forward_asr_results(self, conn: "ConnectionHandler", ws_seq: int = None):
+    async def _forward_asr_results(self, conn: "ConnectionHandler", ws_seq: int = None, ws_gen: int = None):
+        from core.utils import turn_gen
         ws = self.asr_ws
         my_seq = self._ws_seq if ws_seq is None else ws_seq
+        my_gen = turn_gen.current(conn) if ws_gen is None else ws_gen
         try:
-            while ws and self.asr_ws is ws and not conn.stop_event.is_set():
+            while ws and self.asr_ws is ws and self._ws_seq == my_seq and not conn.stop_event.is_set():
                 # 获取当前连接的音频数据
                 audio_data = conn.asr_audio
                 try:
                     response = await ws.recv()
+                    if self._ws_seq != my_seq or turn_gen.stale(conn, my_gen):
+                        self._dispatched_stop = True
+                        break
                     result = self.parse_response(response)
                     logger.bind(tag=TAG).debug(f"收到ASR结果: {result}")
 
@@ -298,6 +337,7 @@ class ASRProvider(ASRProviderBase):
                                         self.text = current_text
                                         if current_text.strip() or len(audio_data) > 15:
                                             frames = list(audio_data) or [b""]
+                                            conn._last_utterance_voice_ms = getattr(conn, "vad_last_voice_time", 0)
                                             conn.reset_audio_states()
                                             self._dispatched_stop = True
                                             await self.handle_voice_stop(conn, frames)
@@ -334,6 +374,8 @@ class ASRProvider(ASRProviderBase):
 
             if (
                 not getattr(self, "_dispatched_stop", False)
+                and self._ws_seq == my_seq
+                and not turn_gen.stale(conn, my_gen)
                 and (conn.client_voice_stop or self._is_stopping)
                 and not conn.stop_event.is_set()
             ):
@@ -370,9 +412,21 @@ class ASRProvider(ASRProviderBase):
                 conn.reset_audio_states()
 
     def stop_ws_connection(self):
-        if self.asr_ws:
-            asyncio.create_task(self.asr_ws.close())
-            self.asr_ws = None
+        self._ws_seq = getattr(self, "_ws_seq", 0) + 1
+        ws = self.asr_ws
+        self.asr_ws = None
+        if ws is not None:
+            async def _safe_close(w):
+                try:
+                    await w.close()
+                except Exception:
+                    pass
+            try:
+                asyncio.create_task(_safe_close(ws))
+            except RuntimeError:
+                pass
+        self._dispatched_stop = True
+        self.text = ""
         self.is_processing = False
         self._is_stopping = False
 
@@ -389,7 +443,7 @@ class ASRProvider(ASRProviderBase):
         self._is_stopping = True  # 先标记为停止状态，阻止后续音频发送
         try:
             # 发送结束标记的音频帧（gzip压缩的空数据）
-            empty_payload = gzip.compress(b"")
+            empty_payload = gzip.compress(b"", compresslevel=1)
             last_audio_request = bytearray(
                 self.generate_last_audio_default_header()
             )
@@ -506,17 +560,22 @@ class ASRProvider(ASRProviderBase):
 
             # 获取消息头
             header = res[:4]
+            hdr_size = max(4, (header[0] & 0x0F) * 4)
             message_type = header[1] >> 4
+            flags = header[1] & 0x0F
 
             message_compression = res[2] & 0x0F
             # 如果是错误响应
             if message_type == 0x0F:  # SERVER_ERROR_RESPONSE
-                code = int.from_bytes(res[4:8], "big", signed=False)
-                msg_length = int.from_bytes(res[8:12], "big", signed=False)
+                code = int.from_bytes(res[4:8], "big", signed=False) if len(res) >= 8 else -1
+                msg_length = int.from_bytes(res[8:12], "big", signed=False) if len(res) >= 12 else 0
                 raw_err = res[12:12 + msg_length] if 0 < msg_length <= len(res) - 12 else res[12:]
                 if message_compression == 0x01 and raw_err:
-                    raw_err = gzip.decompress(raw_err)
-                error_msg = json.loads(raw_err.decode("utf-8"))
+                    raw_err = _gunzip_bounded(raw_err)
+                try:
+                    error_msg = json.loads(raw_err.decode("utf-8")) if raw_err else {"error": ""}
+                except Exception:
+                    error_msg = {"error": raw_err.decode("utf-8", "replace")[:400]}
                 return {
                     "code": code,
                     "msg_length": msg_length,
@@ -525,15 +584,26 @@ class ASRProvider(ASRProviderBase):
 
             # 获取JSON数据
             try:
-                # 检查字节8-11是否为有效的JSON长度字段
-                # 格式：4字节头 + 4字节序列号 + 4字节长度 + JSON数据
-                length = int.from_bytes(res[8:12], "big")
-                if length > 0 and length <= len(res) - 12:
-                    raw_payload = res[12:12 + length]
+                if flags & 0x01:
+                    len_off = hdr_size + 4
+                elif (
+                    len(res) >= hdr_size + 8
+                    and int.from_bytes(res[hdr_size + 4:hdr_size + 8], "big") == len(res) - (hdr_size + 8)
+                ):
+                    len_off = hdr_size + 4
                 else:
-                    raw_payload = res[8:]
+                    len_off = hdr_size
+                if len(res) < len_off + 4:
+                    return {"payload_msg": {}}
+                length = int.from_bytes(res[len_off:len_off + 4], "big")
+                if length == 0:
+                    return {"payload_msg": {}}
+                if length <= len(res) - (len_off + 4):
+                    raw_payload = res[len_off + 4:len_off + 4 + length]
+                else:
+                    raw_payload = res[len_off + 4:]
                 if message_compression == 0x01 and raw_payload:
-                    raw_payload = gzip.decompress(raw_payload)
+                    raw_payload = _gunzip_bounded(raw_payload)
                 json_data = raw_payload.decode("utf-8")
                 result = json.loads(json_data)
                 logger.bind(tag=TAG).debug(f"成功解析JSON响应: {result}")
@@ -547,6 +617,32 @@ class ASRProvider(ASRProviderBase):
             logger.bind(tag=TAG).error(f"解析响应失败: {str(e)}")
             logger.bind(tag=TAG).error(f"原始响应数据: {res.hex()}")
             raise
+
+    def recognize_pcm(self, pcm: bytes) -> str:
+        """整段 16kHz 16-bit 单声道 PCM 同步识别（供 /kiosk/asr 使用）。"""
+        from core.utils import mac_failover
+
+        if not pcm or len(pcm) < 2:
+            return ""
+        c = {
+            "api_key": self.api_key,
+            "appid": self.appid,
+            "access_token": self.access_token,
+            "resource_id": self.resource_id,
+        }
+        has_own = bool(self.api_key or (self.appid and self.access_token))
+        if has_own:
+            try:
+                return asyncio.run(asyncio.wait_for(mac_failover.doubao_asr_once(c, pcm, timeout=10.0), 11.0))
+            except Exception as e:
+                bak = mac_failover.backup_asr_sync(pcm, timeout=10.0)
+                if bak is not None:
+                    return bak
+                raise RuntimeError(f"豆包语音识别失败: {type(e).__name__}") from e
+        bak = mac_failover.backup_asr_sync(pcm, timeout=10.0)
+        if bak is not None:
+            return bak
+        raise RuntimeError("豆包语音识别尚未配置密钥")
 
     async def speech_to_text(self, opus_data, session_id, artifacts=None):
         result = self.text
@@ -578,12 +674,12 @@ async def check_connection(config: dict, timeout: float = 10) -> dict:
     started = time.time()
 
     def packet(header, payload: bytes) -> bytes:
-        data = gzip.compress(payload)
+        data = gzip.compress(payload, compresslevel=1)
         return bytes(header + len(data).to_bytes(4, "big") + data)
 
     try:
         async with websockets.connect(provider.ws_url, additional_headers=provider.token_auth(),
-                                      open_timeout=timeout, close_timeout=2) as ws:
+                                      open_timeout=timeout, close_timeout=2, compression=None) as ws:
             request = json.dumps(provider.construct_request(str(uuid.uuid4()))).encode()
             await ws.send(packet(provider.generate_header(), request))
             result = provider.parse_response(await asyncio.wait_for(ws.recv(), timeout))

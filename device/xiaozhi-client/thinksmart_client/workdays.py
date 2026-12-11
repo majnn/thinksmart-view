@@ -9,8 +9,10 @@ half a second and 9 MB. A new year's table is picked up without a restart.
 import datetime
 import json
 import logging
+import os
 import pathlib
 import re
+import stat
 import time
 
 log = logging.getLogger(__name__)
@@ -28,7 +30,7 @@ def read_extra(path):
     out = {}
     if not isinstance(raw, dict):
         return out
-    for k, val in (('workdays', True), ('worked', True), ('holidays', False), ('off', False)):
+    for k, val in (('workdays', True), ('worked', True), ('work', True), ('holidays', False), ('off', False)):
         items = raw.get(k)
         if isinstance(items, list):
             for ds in items:
@@ -107,7 +109,9 @@ class Workdays:
                 log.warning('no holiday table (%s): %s', e, 'the one read before' if self.days else 'Monday to Friday')
         if self.extra_path is not None:
             try:
-                est = self.extra_path.stat()
+                est = os.lstat(self.extra_path)
+                if not stat.S_ISREG(est.st_mode) or est.st_size > 65536:
+                    raise OSError('non-regular or oversized extra holidays file')
                 estamp = (est.st_mtime_ns, est.st_size, est.st_ino)
                 if estamp != self.extra_stamp:
                     self.extra_stamp = estamp

@@ -1,0 +1,1149 @@
+#!/opt/thinksmart-addons/venv/bin/python -B
+"""Privileged root helper for ThinkSmart View Wi-Fi DNS & Proxy configuration.
+
+Manages active NetworkManager Wi-Fi DNS/PAC settings (via in-place `nmcli device reapply`)
+and per-profile manual proxy runtime drop-ins (`/etc/thinksmart-wifi-proxy.env`, APT, user profile,
+and xiaozhi-hub override `zz-wifi-proxy.conf`) without touching forbidden audio/tunnel units.
+"""
+from __future__ import annotations
+
+import concurrent.futures
+import contextlib
+import fcntl
+import ipaddress
+import json
+import os
+import pwd
+import re
+import shlex
+import socket
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.parse
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+
+DEFAULT_NO_PROXY = (
+    '127.0.0.1',
+    'localhost',
+    '::1',
+    '.local',
+    '192.168.0.0/16',
+    '10.0.0.0/8',
+    '172.16.0.0/12',
+)
+_HOST_RE = re.compile(
+    r'(?=.{1,128}$)[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?'
+    r'(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*'
+)
+_CTRL_RE = re.compile(r'[\x00-\x1f\x7f]')
+_NET_ERRORS = (OSError, ValueError, RuntimeError, subprocess.SubprocessError)
+
+
+class _WifiChanged(RuntimeError):
+    pass
+
+
+def _state_file() -> Path:
+    return Path(os.environ.get('TS_NET_CTL_STATE_FILE', '/var/lib/thinksmart-net/wifi-proxy.json'))
+
+
+def _env_file() -> Path:
+    return Path(os.environ.get('TS_NET_CTL_ENV_FILE', '/etc/thinksmart-wifi-proxy.env'))
+
+
+def _run_file() -> Path:
+    return Path(os.environ.get('TS_NET_CTL_RUN_FILE', '/run/thinksmart-wifi-proxy.json'))
+
+
+def _profile_file() -> Path:
+    return Path(os.environ.get('TS_NET_CTL_PROFILE_FILE', '/etc/profile.d/99-thinksmart-wifi-proxy.sh'))
+
+
+def _apt_file() -> Path:
+    return Path(os.environ.get('TS_NET_CTL_APT_FILE', '/etc/apt/apt.conf.d/90thinksmart-wifi-proxy'))
+
+
+def _hub_dropin_file() -> Path:
+    return Path(os.environ.get(
+        'TS_NET_CTL_HUB_DROPIN',
+        '/home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/zz-wifi-proxy.conf',
+    ))
+
+
+def _hub_base_proxy_file() -> Path:
+    return Path(os.environ.get(
+        'TS_NET_CTL_HUB_BASE_PROXY',
+        '/home/ubuntu/.config/systemd/user/xiaozhi-hub.service.d/proxy.conf',
+    ))
+
+
+def _no_systemctl() -> bool:
+    return os.environ.get('TS_NET_CTL_NO_SYSTEMCTL') == '1'
+
+
+def _lock_path() -> Path:
+    if os.environ.get('TS_NET_CTL_STATE_FILE'):
+        return _state_file().with_name('.thinksmart-net-ctl.lock')
+    return Path('/run/thinksmart-net-ctl.lock')
+
+
+@contextlib.contextmanager
+def _net_lock():
+    lp = _lock_path()
+    lp.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(str(lp), os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        end = time.monotonic() + 8.0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise RuntimeError('另一处正在调整网络设置，请稍后重试') from None
+                time.sleep(0.05)
+        yield
+    finally:
+        with contextlib.suppress(OSError):
+            fcntl.flock(fd, fcntl.LOCK_UN)
+        with contextlib.suppress(OSError):
+            os.close(fd)
+
+
+def _nmcli(*args: str, timeout: int = 12) -> subprocess.CompletedProcess:
+    return subprocess.run(['nmcli', *args], capture_output=True, text=True, timeout=timeout,
+                          env={**os.environ, 'LC_ALL': 'C'})
+
+
+def _nmcli_fields(line: str) -> list[str]:
+    if '\\' not in line:
+        return line.split(':')
+    fields, buf = [], []
+    i = 0
+    while i < len(line):
+        ch = line[i]
+        if ch == '\\' and i + 1 < len(line) and line[i + 1] in ('\\', ':'):
+            i += 1
+            buf.append(line[i])
+        elif ch == ':':
+            fields.append(''.join(buf))
+            buf.clear()
+        else:
+            buf.append(ch)
+        i += 1
+    fields.append(''.join(buf))
+    return fields
+
+
+def _unescape_nmcli(val: str) -> str:
+    out = []
+    i = 0
+    while i < len(val):
+        if val[i] == '\\' and i + 1 < len(val) and val[i + 1] in ('\\', ':'):
+            out.append(val[i + 1])
+            i += 2
+        else:
+            out.append(val[i])
+            i += 1
+    return ''.join(out)
+
+
+def _atomic_write_text(path: Path, content: str, mode: int = 0o644, group_name: str = '', owner_name: str = '',
+                       *, ownership: tuple[int, int] | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=f'.{path.name}.tmp.', dir=path.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8', newline='') as stream:
+            stream.write(content)
+            stream.flush()
+            os.fchmod(stream.fileno(), mode)
+            if os.geteuid() == 0:
+                uid, gid = ownership or (-1, -1)
+                if owner_name:
+                    pw = pwd.getpwnam(owner_name)
+                    uid, gid = pw.pw_uid, pw.pw_gid
+                if group_name:
+                    import grp
+                    gid = grp.getgrnam(group_name).gr_gid
+                if uid != -1 or gid != -1:
+                    os.fchown(stream.fileno(), uid, gid)
+            os.fsync(stream.fileno())
+        os.replace(tmp, path)
+    finally:
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(tmp)
+
+
+def _sh_quote(val: str) -> str:
+    return shlex.quote(str(val))
+
+
+def _systemd_escape(val: str) -> str:
+    return str(val).replace('%', '%%')
+
+
+def _write_text_if_changed(path: Path, content: str, mode: int = 0o644, group_name: str = '', owner_name: str = '') -> bool:
+    try:
+        if not path.is_symlink() and path.is_file():
+            st = path.stat()
+            uid_ok = True
+            gid_ok = True
+            if os.geteuid() == 0:
+                if owner_name:
+                    with contextlib.suppress(KeyError):
+                        pw = pwd.getpwnam(owner_name)
+                        uid_ok = (st.st_uid == pw.pw_uid)
+                        gid_ok = (st.st_gid == pw.pw_gid)
+                if group_name:
+                    import grp
+                    with contextlib.suppress(KeyError):
+                        gid_ok = (st.st_gid == grp.getgrnam(group_name).gr_gid)
+            if uid_ok and gid_ok and (st.st_mode & 0o777) == mode and path.read_text(encoding='utf-8') == content:
+                return False
+    except OSError:
+        pass
+    _atomic_write_text(path, content, mode=mode, group_name=group_name, owner_name=owner_name)
+    return True
+
+
+def _prune_orphan_profiles(store: dict) -> bool:
+    profiles = store.get('profiles')
+    if not isinstance(profiles, dict) or not profiles:
+        return False
+    r = _nmcli('-t', '-f', 'UUID', 'connection', 'show', timeout=6)
+    if r.returncode != 0:
+        return False
+    valid = {line.strip() for line in r.stdout.splitlines() if line.strip()}
+    if not valid:
+        return False
+    stale = [k for k in profiles if k not in valid]
+    for k in stale:
+        profiles.pop(k, None)
+    return bool(stale)
+
+
+def _remove_if_exists(path: Path) -> bool:
+    try:
+        path.unlink()
+        return True
+    except FileNotFoundError:
+        return False
+
+
+def _file_state(path: Path) -> tuple[str, int, int, int] | None:
+    try:
+        st = path.lstat()
+        if not stat.S_ISREG(st.st_mode):
+            raise RuntimeError(f'代理配置路径不是普通文件：{path.name}')
+        with path.open(encoding='utf-8', newline='') as stream:
+            return stream.read(), stat.S_IMODE(st.st_mode), st.st_uid, st.st_gid
+    except FileNotFoundError:
+        return None
+
+
+@contextlib.contextmanager
+def _proxy_file_transaction():
+    paths = (_state_file(), _env_file(), _run_file(), _profile_file(), _apt_file(), _hub_dropin_file())
+    before = {path: _file_state(path) for path in paths}
+    try:
+        yield
+    except _NET_ERRORS as exc:
+        failed = False
+        for path, previous in before.items():
+            try:
+                if previous == _file_state(path):
+                    continue
+                if previous is None:
+                    _remove_if_exists(path)
+                else:
+                    content, mode, uid, gid = previous
+                    _atomic_write_text(path, content, mode, ownership=(uid, gid))
+            except _NET_ERRORS:
+                failed = True
+        if failed:
+            raise RuntimeError('代理设置保存失败，部分文件未能恢复，请重新读取当前设置') from exc
+        raise
+
+
+def _load_store() -> dict:
+    p = _state_file()
+    try:
+        if p.is_symlink() or not p.is_file():
+            return {'profiles': {}}
+        data = json.loads(p.read_text(encoding='utf-8'))
+        if isinstance(data, dict) and isinstance(data.get('profiles'), dict):
+            return data
+    except (OSError, ValueError):
+        pass
+    return {'profiles': {}}
+
+
+def _save_store(data: dict) -> None:
+    _state_file().parent.mkdir(parents=True, exist_ok=True)
+    if os.geteuid() == 0:
+        with contextlib.suppress(OSError):
+            os.chmod(str(_state_file().parent), 0o700)
+    raw = json.dumps(data, ensure_ascii=False, indent=2) + '\n'
+    _atomic_write_text(_state_file(), raw, mode=0o600)
+
+
+def _active_wifi() -> tuple[str, str]:
+    r = _nmcli('-t', '-f', 'UUID,TYPE,DEVICE', 'con', 'show', '--active', timeout=3)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or '无法读取当前网络状态').strip()[:120])
+    for line in r.stdout.splitlines():
+        parts = _nmcli_fields(line)
+        if len(parts) >= 3 and parts[1] == '802-11-wireless' and parts[0] and parts[2]:
+            return parts[0], parts[2]
+    return '', ''
+
+
+def _read_resolvectl_dns(device: str) -> list[str]:
+    if not device:
+        return []
+    try:
+        r = subprocess.run(['resolvectl', 'dns', device], capture_output=True, text=True, timeout=3)
+    except (OSError, subprocess.SubprocessError):
+        return []
+    if r.returncode != 0:
+        return []
+    _, _, tail = (r.stdout or '').partition(':')
+    out = []
+    for tok in tail.strip().split():
+        cand = tok.split('%', 1)[0].strip()
+        try:
+            ipaddress.ip_address(cand)
+            if cand not in out:
+                out.append(cand)
+        except ValueError:
+            pass
+    return out
+
+
+def _read_wifi_props(uuid: str) -> dict:
+    fields = (
+        '802-11-wireless.ssid,ipv4.method,ipv4.dns,ipv4.ignore-auto-dns,'
+        'ipv6.method,ipv6.dns,ipv6.ignore-auto-dns,IP4.ADDRESS,IP4.GATEWAY,IP4.DNS,IP6.ADDRESS,IP6.GATEWAY,IP6.DNS,'
+        'proxy.method,proxy.pac-url'
+    )
+    r = _nmcli('-t', '-f', fields, 'con', 'show', 'uuid', uuid, timeout=4)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout or '无法读取 Wi-Fi 连接详情').strip()[:120])
+    props = {}
+    addrs = {'IP4': [], 'IP6': []}
+    dns = {'IP4': [], 'IP6': []}
+    for line in r.stdout.splitlines():
+        key, sep, raw_val = line.partition(':')
+        if not sep:
+            continue
+        val = _unescape_nmcli(raw_val)
+        if key != '802-11-wireless.ssid':
+            val = val.strip()
+        if val == '--':
+            val = ''
+        family, _, prop = key.partition('.')
+        if family in addrs and prop.startswith('ADDRESS'):
+            if val:
+                addrs[family].append(val)
+        elif family in dns and prop.startswith('DNS'):
+            if val:
+                dns[family].append(val)
+        else:
+            props[key] = val
+    props['_ip_addrs'] = addrs['IP4'] or addrs['IP6']
+    props['_ip_dns'] = dns['IP4'] + dns['IP6']
+    return props
+
+
+def _local_clash_up() -> bool:
+    try:
+        with socket.create_connection(('127.0.0.1', 7890), timeout=0.15):
+            return True
+    except OSError:
+        return False
+
+
+def _sanitize_no_proxy(raw: str, extra: tuple[str, ...] = ()) -> str:
+    tokens = []
+    seen = set()
+
+    def add_tok(t: str):
+        s = t.strip()
+        if not s or s in seen:
+            return
+        if _CTRL_RE.search(s) or any(c in s for c in (' ', '\t', ';', '"', "'", '$', '`', '\\')):
+            raise ValueError('忽略地址列表包含非法字符')
+        seen.add(s)
+        tokens.append(s)
+
+    for t in DEFAULT_NO_PROXY:
+        add_tok(t)
+    for t in extra:
+        if t.strip() and not _CTRL_RE.search(t) and not any(c in t for c in (' ', '\t', ';', '"', "'", '$', '`', '\\')):
+            if t.strip() not in seen:
+                seen.add(t.strip())
+                tokens.append(t.strip())
+    for part in re.split(r'[\s,;]+', str(raw or '')):
+        if part:
+            add_tok(part)
+    return ','.join(tokens)
+
+
+def _read_hub_base_no_proxy() -> tuple[str, ...]:
+    p = _hub_base_proxy_file()
+    try:
+        if not p.is_file():
+            return ()
+        txt = p.read_text(encoding='utf-8')
+    except OSError:
+        return ()
+    m = re.search(r'Environment\s*=\s*"?NO_PROXY=([^"\n]+)"?', txt)
+    if not m:
+        return ()
+    return tuple(x.strip() for x in m.group(1).split(',') if x.strip())
+
+
+def _parse_host(raw_host: str) -> str:
+    h = str(raw_host or '').strip()
+    if not h or len(h) > 128 or _CTRL_RE.search(h) or any(c in h for c in (' ', '\t', '/', '@', ';', '"', "'", '?', '#')):
+        raise ValueError('代理服务器地址格式不正确')
+    cand_ip = h[1:-1] if (h.startswith('[') and h.endswith(']')) else h
+    ip = None
+    try:
+        ip = ipaddress.ip_address(cand_ip)
+    except ValueError:
+        ip = None
+    if ip is not None:
+        if ip.is_unspecified or ip.is_multicast or getattr(ip, 'scope_id', None):
+            raise ValueError('代理服务器 IP 无效')
+        return str(ip)
+    if h.startswith('[') or h.endswith(']') or not _HOST_RE.fullmatch(h):
+        raise ValueError('代理服务器地址格式不正确')
+    return h.lower()
+
+
+def _parse_port(raw_port) -> int:
+    if isinstance(raw_port, bool):
+        raise ValueError('代理端口必须在 1 到 65535 之间')
+    try:
+        p = int(str(raw_port).strip())
+    except (ValueError, TypeError):
+        raise ValueError('代理端口必须是 1 到 65535 的整数') from None
+    if not 1 <= p <= 65535:
+        raise ValueError('代理端口必须在 1 到 65535 之间')
+    return p
+
+
+def _format_proxy_uri(cfg: dict) -> str:
+    scheme = 'socks5h' if cfg.get('scheme') == 'socks5' else 'http'
+    host = str(cfg.get('host') or '')
+    host_part = f'[{host}]' if ':' in host and not host.startswith('[') else host
+    port = int(cfg.get('port') or 7890)
+    user = str(cfg.get('username') or '')
+    pw = str(cfg.get('password') or '')
+    auth = ''
+    if user:
+        u_enc = urllib.parse.quote(user, safe='')
+        p_enc = urllib.parse.quote(pw, safe='')
+        auth = f'{u_enc}:{p_enc}@' if pw else f'{u_enc}@'
+    return f'{scheme}://{auth}{host_part}:{port}'
+
+
+def _split_csv(val: str) -> list[str]:
+    return [x.strip() for x in str(val or '').split(',') if x.strip()]
+
+
+def _build_status(expect_ssid: str = '', *, expect_uuid: str = '') -> dict:
+    uuid, dev = _active_wifi()
+    if expect_uuid and uuid != expect_uuid:
+        raise _WifiChanged('Wi-Fi 连接已切换，请返回后重新打开设置')
+    clash_up = _local_clash_up()
+    if not uuid:
+        return {
+            'ok': True,
+            'connected': False,
+            'uuid': '',
+            'ssid': '',
+            'device': dev,
+            'ip': '',
+            'prefix': None,
+            'gateway': '',
+            'dns': {'mode': 'auto', 'servers': [], 'effective': []},
+            'proxy': {'mode': 'none', 'scheme': 'http', 'host': '', 'port': 7890, 'username': '', 'has_password': False, 'no_proxy': ','.join(DEFAULT_NO_PROXY), 'pac_url': ''},
+            'local_clash_up': clash_up,
+        }
+    props = _read_wifi_props(uuid)
+    ssid = props.get('802-11-wireless.ssid', '')
+    if expect_ssid and expect_ssid != ssid:
+        return {
+            'ok': False,
+            'reason': 'not_active',
+            'error': f'当前已连接的网络是「{ssid}」，不是「{expect_ssid}」',
+        }
+    ip_addr = ''
+    prefix = None
+    addrs = props.get('_ip_addrs') or []
+    if addrs:
+        a, _, pfx = addrs[0].partition('/')
+        ip_addr = a.strip()
+        if pfx.isdigit():
+            prefix = int(pfx)
+    families = [fam for fam in ('ipv4', 'ipv6') if props.get(f'{fam}.method') not in ('disabled', 'ignore')]
+    manual_servers = [dns for fam in families for dns in _split_csv(props.get(f'{fam}.dns', ''))]
+    ignore_auto = any(props.get(f'{fam}.ignore-auto-dns') == 'yes' for fam in families)
+    dns_mode = 'manual' if ignore_auto or manual_servers else 'auto'
+
+    eff_dns = _read_resolvectl_dns(dev)
+    if not eff_dns:
+        for d in props.get('_ip_dns') or []:
+            if d not in eff_dns:
+                eff_dns.append(d)
+
+    store = _load_store()
+    saved_px = store.get('profiles', {}).get(uuid)
+    if not isinstance(saved_px, dict):
+        saved_px = {}
+    nm_pac = props.get('proxy.pac-url', '') if props.get('proxy.method') == 'auto' else ''
+    px_mode = saved_px.get('mode') or ('pac' if nm_pac else 'none')
+    if px_mode == 'pac' and not nm_pac:
+        px_mode = 'none'
+    if px_mode not in ('none', 'manual', 'pac'):
+        px_mode = 'none'
+    try:
+        port = _parse_port(saved_px.get('port', 7890))
+    except ValueError:
+        port = 7890
+    proxy_out = {
+        'mode': px_mode,
+        'scheme': 'socks5' if saved_px.get('scheme') == 'socks5' else 'http',
+        'host': str(saved_px.get('host') or ''),
+        'port': port,
+        'username': str(saved_px.get('username') or ''),
+        'has_password': bool(saved_px.get('password')),
+        'no_proxy': str(saved_px.get('no_proxy') or ','.join(DEFAULT_NO_PROXY)),
+        'pac_url': str((saved_px.get('pac_url') if px_mode == 'pac' else '') or nm_pac or '') if px_mode == 'pac' else '',
+    }
+    return {
+        'ok': True,
+        'connected': True,
+        'uuid': uuid,
+        'ssid': ssid,
+        'device': dev,
+        'ip': ip_addr,
+        'prefix': prefix,
+        'gateway': props.get('IP4.GATEWAY') or props.get('IP6.GATEWAY', ''),
+        'dns': {'mode': dns_mode, 'servers': manual_servers, 'effective': eff_dns},
+        'proxy': proxy_out,
+        'local_clash_up': clash_up,
+    }
+
+
+def _wifi_profile(payload: dict) -> tuple[str, str, dict]:
+    uuid, dev = _active_wifi()
+    if not uuid:
+        raise _WifiChanged('当前没有已连接的 Wi-Fi')
+    if 'uuid' in payload and payload['uuid'] != uuid:
+        raise _WifiChanged('Wi-Fi 连接已切换，请返回后重新打开设置')
+    props = _read_wifi_props(uuid)
+    expect_ssid = str(payload.get('ssid') or '')
+    if expect_ssid and expect_ssid != props.get('802-11-wireless.ssid', ''):
+        raise _WifiChanged('Wi-Fi 连接已切换，请返回后重新打开设置')
+    return uuid, dev, props
+
+
+def _require_active(uuid: str, dev: str) -> None:
+    if _active_wifi() != (uuid, dev):
+        raise _WifiChanged('Wi-Fi 连接已切换，请返回后重新打开设置')
+
+
+def _modify_profile(uuid: str, settings: dict[str, str]) -> None:
+    args = [arg for item in settings.items() for arg in item]
+    result = _nmcli('connection', 'modify', 'uuid', uuid, *args, timeout=6)
+    if result.returncode != 0:
+        raise RuntimeError('NetworkManager 无法保存 Wi-Fi 配置')
+
+
+def _reapply_wifi(uuid: str, dev: str) -> None:
+    _require_active(uuid, dev)
+    response = _nmcli('device', 'reapply', dev, timeout=5)
+    if response.returncode != 0:
+        raise RuntimeError('NetworkManager 无法即时应用 Wi-Fi 配置')
+    _require_active(uuid, dev)
+
+
+@contextlib.contextmanager
+def _wifi_profile_transaction(uuid: str, dev: str, before: dict[str, str], after: dict[str, str]):
+    _require_active(uuid, dev)
+    if before == after:
+        yield
+        return
+    try:
+        _modify_profile(uuid, after)
+        _reapply_wifi(uuid, dev)
+        yield
+    except _NET_ERRORS as exc:
+        try:
+            _modify_profile(uuid, before)
+            if _active_wifi() == (uuid, dev):
+                _reapply_wifi(uuid, dev)
+        except _NET_ERRORS as rollback:
+            raise RuntimeError('Wi-Fi 设置保存失败，未能确认原配置已恢复，请重新读取设置') from rollback
+        if isinstance(exc, _WifiChanged):
+            raise
+        detail = str(exc) if isinstance(exc, RuntimeError) else 'Wi-Fi 设置应用失败'
+        raise RuntimeError(f'{detail}。已恢复原 Wi-Fi 配置') from exc
+
+
+def _wifi_changed(exc: _WifiChanged) -> dict:
+    return {'ok': False, 'reason': 'not_active', 'error': str(exc)}
+
+
+def _apply_proxy_for_uuid(uuid: str) -> bool:
+    """Apply saved proxy artifacts for uuid; returns True if hub drop-in changed."""
+    if uuid:
+        store = _load_store()
+        cfg = store.get('profiles', {}).get(uuid)
+        if not isinstance(cfg, dict):
+            cfg = {'mode': 'none'}
+    else:
+        cfg = {'mode': 'none'}
+    mode = cfg.get('mode') or 'none'
+
+    env_p = _env_file()
+    run_p = _run_file()
+    prof_p = _profile_file()
+    apt_p = _apt_file()
+    hub_p = _hub_dropin_file()
+
+    old_hub = ''
+    with contextlib.suppress(OSError):
+        if hub_p.is_file():
+            old_hub = hub_p.read_text(encoding='utf-8')
+
+    if mode == 'manual' and cfg.get('host') and cfg.get('port'):
+        scheme = 'socks5' if cfg.get('scheme') == 'socks5' else 'http'
+        uri = _format_proxy_uri(cfg)
+        no_proxy = _sanitize_no_proxy(cfg.get('no_proxy', ''))
+        q_uri = _sh_quote(uri)
+        q_np = _sh_quote(no_proxy)
+        env_lines = [
+            f'TS_WIFI_PROXY_MODE={_sh_quote("manual")}',
+            f'TS_WIFI_PROXY_SCHEME={_sh_quote(scheme)}',
+            f'TS_WIFI_PROXY_URL={q_uri}',
+        ]
+        if scheme == 'http':
+            env_lines.extend([
+                f'HTTP_PROXY={q_uri}',
+                f'HTTPS_PROXY={q_uri}',
+                f'ALL_PROXY={q_uri}',
+                f'http_proxy={q_uri}',
+                f'https_proxy={q_uri}',
+                f'all_proxy={q_uri}',
+                f'NO_PROXY={q_np}',
+                f'no_proxy={q_np}',
+            ])
+        else:
+            env_lines.extend([
+                f'ALL_PROXY={q_uri}',
+                f'all_proxy={q_uri}',
+                f'NO_PROXY={q_np}',
+                f'no_proxy={q_np}',
+            ])
+        _write_text_if_changed(env_p, '\n'.join(env_lines) + '\n', mode=0o640, group_name='ubuntu')
+
+        run_summary = {
+            'mode': 'manual',
+            'uuid': uuid,
+            'scheme': scheme,
+            'host': cfg.get('host'),
+            'port': int(cfg.get('port')),
+            'has_auth': bool(cfg.get('username')),
+            'no_proxy': no_proxy,
+        }
+        _write_text_if_changed(run_p, json.dumps(run_summary, ensure_ascii=False) + '\n', mode=0o644)
+
+        prof_body = (
+            '# ThinkSmart Wi-Fi proxy profile loader (auto-managed)\n'
+            f'if [ -r "{env_p}" ]; then\n'
+            '  set -a\n'
+            f'  . "{env_p}"\n'
+            '  set +a\n'
+            'fi\n'
+        )
+        _write_text_if_changed(prof_p, prof_body, mode=0o644)
+
+        if scheme == 'http':
+            apt_body = (
+                f'Acquire::http::Proxy "{uri}";\n'
+                f'Acquire::https::Proxy "{uri}";\n'
+            )
+            _write_text_if_changed(apt_p, apt_body, mode=0o600 if cfg.get('username') else 0o644)
+
+            hub_np = _sanitize_no_proxy(no_proxy, extra=_read_hub_base_no_proxy())
+            sd_uri = _systemd_escape(uri)
+            sd_np = _systemd_escape(hub_np)
+            hub_body = (
+                '[Service]\n'
+                f'Environment="HTTP_PROXY={sd_uri}"\n'
+                f'Environment="HTTPS_PROXY={sd_uri}"\n'
+                f'Environment="ALL_PROXY={sd_uri}"\n'
+                f'Environment="http_proxy={sd_uri}"\n'
+                f'Environment="https_proxy={sd_uri}"\n'
+                f'Environment="all_proxy={sd_uri}"\n'
+                f'Environment="NO_PROXY={sd_np}"\n'
+                f'Environment="no_proxy={sd_np}"\n'
+            )
+            _write_text_if_changed(hub_p, hub_body, mode=0o600, owner_name='ubuntu')
+            new_hub = hub_body
+        else:
+            _remove_if_exists(apt_p)
+            _remove_if_exists(hub_p)
+            new_hub = ''
+    elif mode == 'pac' and cfg.get('pac_url'):
+        pac_url = str(cfg['pac_url'])
+        env_lines = [
+            f'TS_WIFI_PROXY_MODE={_sh_quote("pac")}',
+            f'TS_WIFI_PROXY_PAC_URL={_sh_quote(pac_url)}',
+        ]
+        _write_text_if_changed(env_p, '\n'.join(env_lines) + '\n', mode=0o640, group_name='ubuntu')
+        _write_text_if_changed(
+            run_p,
+            json.dumps({'mode': 'pac', 'uuid': uuid}, ensure_ascii=False) + '\n',
+            mode=0o644,
+        )
+        _remove_if_exists(prof_p)
+        _remove_if_exists(apt_p)
+        _remove_if_exists(hub_p)
+        new_hub = ''
+    else:
+        _remove_if_exists(env_p)
+        _remove_if_exists(prof_p)
+        _remove_if_exists(apt_p)
+        _remove_if_exists(hub_p)
+        _write_text_if_changed(
+            run_p,
+            json.dumps({'mode': 'none', 'uuid': uuid}, ensure_ascii=False) + '\n',
+            mode=0o644,
+        )
+        new_hub = ''
+
+    return new_hub != old_hub
+
+
+def _reload_hub_proxy_user_unit() -> bool:
+    if _no_systemctl():
+        return True
+    try:
+        pw = pwd.getpwnam('ubuntu')
+    except KeyError:
+        return False
+    rt = f'/run/user/{pw.pw_uid}'
+    bus = f'{rt}/bus'
+    if not os.path.exists(bus):
+        return False
+    base = [
+        'runuser', '-u', 'ubuntu', '--', 'env',
+        f'HOME={pw.pw_dir}',
+        f'XDG_RUNTIME_DIR={rt}',
+        f'DBUS_SESSION_BUS_ADDRESS=unix:path={bus}',
+        'systemctl', '--user',
+    ]
+    try:
+        reload = subprocess.run([*base, 'daemon-reload'], capture_output=True, text=True, timeout=4)
+        if reload.returncode:
+            return False
+        restart = subprocess.run([*base, 'try-restart', '--no-block', 'xiaozhi-hub.service'],
+                                 capture_output=True, text=True, timeout=4)
+        return restart.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def cmd_status(payload: dict) -> dict:
+    return _build_status(str(payload.get('ssid') or ''))
+
+
+def _parse_dns_servers(raw_servers: object) -> tuple[list[str], dict[str, list[str]]]:
+    if not isinstance(raw_servers, list):
+        raise ValueError('DNS 地址参数格式不对')
+    clean = []
+    addresses: dict[str, list[str]] = {'ipv4': [], 'ipv6': []}
+    for item in raw_servers:
+        s = str(item or '').strip().replace('。', '.').replace('：', ':')
+        if not s:
+            continue
+        try:
+            ip = ipaddress.ip_address(s)
+        except ValueError:
+            raise ValueError(f'DNS 地址无效：{s}') from None
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+            ip = ip.ipv4_mapped
+        if (ip.is_unspecified or ip.is_multicast or ip.is_loopback or ip.is_link_local
+                or getattr(ip, 'scope_id', None) or (ip.version == 4 and ip.is_reserved)):
+            raise ValueError(f'不能使用本机回环或特殊 DNS 地址：{s}')
+        norm = str(ip)
+        if norm not in clean:
+            clean.append(norm)
+            addresses[f'ipv{ip.version}'].append(norm)
+    if not clean:
+        raise ValueError('请至少填写一个 DNS 服务器地址')
+    if len(clean) > 3:
+        raise ValueError('最多填写 3 个 DNS 地址')
+    return clean, addresses
+
+
+def cmd_set_dns(payload: dict) -> dict:
+    mode = str(payload.get('mode') or '').strip().lower()
+    if mode not in ('auto', 'manual'):
+        return {'ok': False, 'error': 'DNS 模式只能是 auto 或 manual'}
+    addresses: dict[str, list[str]] = {'ipv4': [], 'ipv6': []}
+    clean: list[str] = []
+    if mode == 'manual':
+        try:
+            clean, addresses = _parse_dns_servers(payload.get('servers'))
+        except ValueError as exc:
+            return {'ok': False, 'error': str(exc)}
+    try:
+        with _net_lock():
+            uuid, dev, props = _wifi_profile(payload)
+            prev_manual = set(_split_csv(props.get('ipv4.dns', '')) + _split_csv(props.get('ipv6.dns', '')))
+            before, after = {}, {}
+            for family, servers in addresses.items():
+                if props.get(f'{family}.method') in ('disabled', 'ignore'):
+                    if servers:
+                        return {'ok': False, 'error': f'当前 Wi-Fi 未启用 {family.upper()}'}
+                    continue
+                dns, ignore = f'{family}.dns', f'{family}.ignore-auto-dns'
+                before.update({dns: props.get(dns, ''), ignore: props.get(ignore) or 'no'})
+                after.update({dns: ','.join(servers), ignore: 'yes' if mode == 'manual' else 'no'})
+            if not after:
+                return {'ok': False, 'error': '当前 Wi-Fi 未启用 IPv4 或 IPv6'}
+
+            with _wifi_profile_transaction(uuid, dev, before, after):
+                if before != after:
+                    with contextlib.suppress(OSError, subprocess.SubprocessError):
+                        subprocess.run(['resolvectl', 'flush-caches'], capture_output=True, text=True, timeout=3)
+                    if dev:
+                        want_set = set(clean)
+                        for _ in range(8):
+                            cur_eff = _read_resolvectl_dns(dev)
+                            if mode == 'manual' and set(cur_eff) == want_set:
+                                break
+                            if mode == 'auto' and cur_eff and (not prev_manual or set(cur_eff) != prev_manual):
+                                break
+                            time.sleep(0.1)
+                st = _build_status(expect_uuid=uuid)
+            effective = set(st['dns']['effective'])
+            if mode == 'manual' and not set(clean).issubset(effective):
+                st['note'] = '已保存手动 DNS，系统尚未报告全部生效地址'
+            else:
+                st['note'] = '手动 DNS 已生效' if mode == 'manual' else '已恢复自动获取 DNS'
+            return st
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except _NET_ERRORS as exc:
+        return {'ok': False, 'error': str(exc) if isinstance(exc, RuntimeError) else '修改 DNS 失败'}
+
+
+def _probe_single_dns(server: str, timeout: float = 2.0, port: int = 53) -> dict:
+    txid = os.urandom(2)
+    qname = b'\x03www\x05baidu\x03com\x00'
+    pkt = txid + struct.pack('!HHHHH', 0x0100, 1, 0, 0, 0) + qname + struct.pack('!HH', 1, 1)
+    family = socket.AF_INET6 if ':' in server else socket.AF_INET
+    start = time.monotonic()
+    try:
+        with socket.socket(family, socket.SOCK_DGRAM) as sock:
+            sock.settimeout(timeout)
+            sock.sendto(pkt, (server, port))
+            resp, _ = sock.recvfrom(512)
+    except socket.timeout:
+        return {'server': server, 'ok': False, 'error': '超时无响应'}
+    except OSError as exc:
+        return {'server': server, 'ok': False, 'error': exc.strerror or '不可达'}
+    if len(resp) < 12 or resp[:2] != txid:
+        return {'server': server, 'ok': False, 'error': '响应格式异常'}
+    _, flags = struct.unpack('!HH', resp[:4])
+    if not (flags & 0x8000):
+        return {'server': server, 'ok': False, 'error': '不是有效 DNS 应答'}
+    rcode = flags & 0x0F
+    if rcode != 0:
+        return {'server': server, 'ok': False, 'error': f'返回错误码 {rcode}'}
+    ms = max(1, round((time.monotonic() - start) * 1000))
+    return {'server': server, 'ok': True, 'latency_ms': ms}
+
+
+def cmd_test_dns(payload: dict) -> dict:
+    try:
+        clean, _ = _parse_dns_servers(payload.get('servers'))
+        if 'uuid' in payload:
+            _wifi_profile(payload)
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except ValueError as exc:
+        return {'ok': False, 'error': str(exc)}
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=len(clean)) as pool:
+        results = list(pool.map(_probe_single_dns, clean))
+    bad = [r for r in results if not r['ok']]
+    if bad:
+        detail = '；'.join(f'{r["server"]} {r["error"]}' for r in bad)
+        return {'ok': False, 'results': results, 'error': f'DNS 测试未通过：{detail}'}
+    summary = ' · '.join(f'{r["server"]} ({r["latency_ms"]} ms)' for r in results)
+    return {'ok': True, 'results': results, 'summary': summary}
+
+
+def _manual_proxy(payload: dict, previous: dict) -> dict:
+    scheme = str(payload.get('scheme') or 'http').strip().lower()
+    if scheme not in ('http', 'socks5'):
+        raise ValueError('代理协议仅支持 HTTP 或 SOCKS5')
+    host = _parse_host(payload.get('host', ''))
+    port = _parse_port(payload.get('port', 0))
+    no_proxy = _sanitize_no_proxy(payload.get('no_proxy', ''))
+    username = str(payload.get('username') or '').strip()
+    password = str(payload.get('password') or '')
+    if len(username) > 64 or _CTRL_RE.search(username) or any(c.isspace() for c in username):
+        raise ValueError('代理用户名不能包含空格或控制字符，且不超过 64 字符')
+    if len(password) > 128 or _CTRL_RE.search(password):
+        raise ValueError('代理密码包含非法字符或超过 128 字符')
+    if password and not username:
+        raise ValueError('填写代理密码时也需要填写用户名')
+
+    cfg = {'mode': 'manual', 'scheme': scheme, 'host': host, 'port': port,
+           'username': username, 'password': password, 'no_proxy': no_proxy}
+    same_proxy = str(previous.get('host') or '').lower() == host and all(
+        previous.get(key) == cfg[key] for key in ('mode', 'scheme', 'port', 'username')
+    )
+    if username and not password and same_proxy and payload.get('keep_password') is True:
+        cfg['password'] = str(previous.get('password') or '')
+    try:
+        encoded_lengths = [len(cfg[key].encode('utf-8')) for key in ('username', 'password')]
+    except UnicodeError:
+        raise ValueError('代理认证信息包含无效字符') from None
+    if scheme == 'socks5' and max(encoded_lengths) > 255:
+        raise ValueError('SOCKS5 用户名或密码超过协议长度限制')
+    return cfg
+
+
+def _pac_url(raw: object) -> str:
+    url = str(raw or '').strip()
+    error = '请输入有效的 HTTP 或 HTTPS PAC 地址'
+    if not url or len(url) > 256 or _CTRL_RE.search(url) or any(c.isspace() for c in url) or '\\' in url:
+        raise ValueError(error)
+    try:
+        parts = urllib.parse.urlsplit(url)
+        if (parts.scheme not in ('http', 'https') or not parts.hostname or parts.port == 0
+                or parts.username is not None or parts.fragment):
+            raise ValueError(error)
+    except ValueError:
+        raise ValueError(error) from None
+    return url
+
+
+def _proxy_profile(store: dict, uuid: str) -> dict:
+    cfg = store['profiles'].get(uuid)
+    return cfg if isinstance(cfg, dict) else {}
+
+
+def cmd_set_proxy(payload: dict) -> dict:
+    mode = str(payload.get('mode') or '').strip().lower()
+    if mode not in ('none', 'manual', 'pac'):
+        return {'ok': False, 'error': '代理模式必须是 none、manual 或 pac'}
+    try:
+        with _net_lock():
+            uuid, dev, props = _wifi_profile(payload)
+            store = _load_store()
+            previous = _proxy_profile(store, uuid)
+            if mode == 'manual':
+                cfg = _manual_proxy(payload, previous)
+                note = ('已保存 SOCKS5 代理（浏览器与终端环境）' if cfg['scheme'] == 'socks5'
+                        else '已保存 HTTP 代理')
+            elif mode == 'pac':
+                cfg = {'mode': 'pac', 'pac_url': _pac_url(payload.get('pac_url'))}
+                note = '已保存该 Wi-Fi 的 PAC 地址，供支持 PAC 的应用读取'
+            else:
+                cfg = {}
+                note = '已关闭该 Wi-Fi 代理'
+
+            before = {'proxy.method': props.get('proxy.method') or 'none',
+                      'proxy.pac-url': props.get('proxy.pac-url') or ''}
+            after = {'proxy.method': 'auto' if mode == 'pac' else 'none',
+                     'proxy.pac-url': cfg.get('pac_url', '')}
+            with _wifi_profile_transaction(uuid, dev, before, after), _proxy_file_transaction():
+                if cfg:
+                    store['profiles'][uuid] = cfg
+                else:
+                    store['profiles'].pop(uuid, None)
+                if previous != cfg:
+                    _save_store(store)
+                _require_active(uuid, dev)
+                hub_changed = _apply_proxy_for_uuid(uuid)
+                status = _build_status(expect_uuid=uuid)
+            if hub_changed and not _reload_hub_proxy_user_unit():
+                note += '，语音网关将在下次启动时读取'
+            status['note'] = note
+            return status
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except _NET_ERRORS as exc:
+        return {'ok': False, 'error': str(exc) if isinstance(exc, (RuntimeError, ValueError)) else '保存代理失败'}
+
+
+def _test_pac_url(payload: dict) -> dict:
+    try:
+        if 'uuid' in payload:
+            _wifi_profile(payload)
+        pac_url = _pac_url(payload.get('pac_url'))
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except ValueError as exc:
+        return {'ok': False, 'error': str(exc)}
+
+    start = time.monotonic()
+    try:
+        result = subprocess.run(
+            ['curl', '--disable', '--silent', '--show-error', '--noproxy', '*',
+             '--connect-timeout', '3', '--max-time', '6', '--max-filesize', '262144',
+             '--write-out', '\n%{http_code}', pac_url],
+            capture_output=True, text=True, timeout=7,
+        )
+    except OSError:
+        return {'ok': False, 'error': '设备缺少可用的测试工具'}
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'error': '获取 PAC 脚本超时'}
+    if result.returncode != 0:
+        return {'ok': False, 'error': 'PAC 地址无法访问，请检查网络或地址是否正确'}
+    body, _, code_str = (result.stdout or '').rstrip().rpartition('\n')
+    if code_str.strip() != '200':
+        return {'ok': False, 'error': f'PAC 地址返回异常状态码：{code_str.strip() or "未知"}'}
+    if 'FindProxyForURL' not in body:
+        return {'ok': False, 'error': 'PAC 脚本内容无效（缺少 FindProxyForURL）'}
+    return {'ok': True, 'mode': 'pac', 'latency_ms': max(1, round((time.monotonic() - start) * 1000))}
+
+
+def cmd_test_proxy(payload: dict) -> dict:
+    if str(payload.get('mode') or '').strip().lower() == 'pac':
+        return _test_pac_url(payload)
+    try:
+        previous = {}
+        if 'uuid' in payload or payload.get('keep_password') is True:
+            uuid, dev, _ = _wifi_profile(payload)
+            previous = _proxy_profile(_load_store(), uuid)
+            _require_active(uuid, dev)
+        cfg = _manual_proxy(payload, previous)
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+    except ValueError as exc:
+        return {'ok': False, 'error': str(exc)}
+
+    # Send a fixed HTTPS request through the proxy, including authentication and TLS verification.
+    # Passing the proxy URL on stdin keeps credentials out of the command line.
+    curl_config = f'proxy = "{_format_proxy_uri(cfg)}"\n'
+    probes = (
+        ('https://connectivitycheck.gstatic.com/generate_204', 6, 7),
+        ('https://connect.rom.miui.com/generate_204', 5, 6),
+    )
+    last_rc, last_connect, last_status = 0, '', ''
+    for idx, (probe_url, max_s, run_to) in enumerate(probes):
+        start = time.monotonic()
+        try:
+            result = subprocess.run(
+                ['curl', '--disable', '--silent', '--output', '/dev/null', '--noproxy', '',
+                 '--connect-timeout', '3', '--max-time', str(max_s), '--write-out', '%{http_connect}:%{http_code}',
+                 '--config', '-', probe_url],
+                input=curl_config, capture_output=True, text=True, timeout=run_to,
+            )
+        except OSError:
+            return {'ok': False, 'error': '设备缺少可用的代理测试工具'}
+        except subprocess.TimeoutExpired:
+            last_rc, last_connect, last_status = 28, '', ''
+            continue
+        connect_code, _, status = result.stdout.strip().partition(':')
+        last_rc, last_connect, last_status = result.returncode, connect_code, status
+        if connect_code == '407' or result.returncode == 97:
+            return {'ok': False, 'error': '代理认证或协议握手失败，请检查协议、用户名和密码'}
+        if result.returncode in (5, 7) and idx == 0:
+            return {'ok': False, 'error': '连接代理失败或超时，请检查地址、端口和网络'}
+        if result.returncode == 0 and status == '204':
+            return {'ok': True, 'latency_ms': max(1, round((time.monotonic() - start) * 1000))}
+
+    if last_connect == '407' or last_rc == 97:
+        return {'ok': False, 'error': '代理认证或协议握手失败，请检查协议、用户名和密码'}
+    if last_rc in (5, 7, 28):
+        return {'ok': False, 'error': '连接代理失败或超时，请检查地址、端口和网络'}
+    if not last_status and last_rc == 28:
+        return {'ok': False, 'error': '代理连接测试超时'}
+    return {'ok': False, 'error': '代理未能完成 HTTPS 连通测试，请检查代理协议和转发规则'}
+
+
+def cmd_apply_active(_payload: dict) -> dict:
+    try:
+        with _net_lock():
+            for _ in range(3):
+                try:
+                    with _proxy_file_transaction():
+                        store = _load_store()
+                        if _prune_orphan_profiles(store):
+                            _save_store(store)
+                        uuid, dev = _active_wifi()
+                        hub_changed = _apply_proxy_for_uuid(uuid)
+                        _require_active(uuid, dev)
+                    break
+                except _WifiChanged:
+                    continue
+            else:
+                raise _WifiChanged('Wi-Fi 连接频繁切换，稍后将自动重试')
+            hub_synced = not hub_changed or _reload_hub_proxy_user_unit()
+        return {'ok': True, 'applied': bool(uuid), 'cleaned': not uuid, 'uuid': uuid,
+                'hub_changed': hub_changed, 'hub_synced': hub_synced}
+    except _WifiChanged as exc:
+        return _wifi_changed(exc)
+
+
+_DISPATCH = {
+    'status': cmd_status,
+    'set-dns': cmd_set_dns,
+    'test-dns': cmd_test_dns,
+    'set-proxy': cmd_set_proxy,
+    'test-proxy': cmd_test_proxy,
+    'apply-active': cmd_apply_active,
+}
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[1] not in _DISPATCH:
+        sys.stdout.write(json.dumps({'ok': False, 'error': '未知指令'}, ensure_ascii=False) + '\n')
+        return 2
+    raw_in = sys.stdin.read(32769)
+    if len(raw_in) > 32768:
+        sys.stdout.write(json.dumps({'ok': False, 'error': '网络设置请求过长'}, ensure_ascii=False) + '\n')
+        return 2
+    raw_in = raw_in.strip()
+    if raw_in:
+        try:
+            payload = json.loads(raw_in)
+        except ValueError:
+            sys.stdout.write(json.dumps({'ok': False, 'error': '请求 JSON 格式错误'}, ensure_ascii=False) + '\n')
+            return 2
+        if not isinstance(payload, dict):
+            sys.stdout.write(json.dumps({'ok': False, 'error': '请求参数必须是对象'}, ensure_ascii=False) + '\n')
+            return 2
+    else:
+        payload = {}
+
+    try:
+        res = _DISPATCH[argv[1]](payload)
+    except Exception as exc:
+        res = {'ok': False, 'error': str(exc)[:140] or '网络操作失败'}
+    sys.stdout.write(json.dumps(res, ensure_ascii=False) + '\n')
+    return 0 if res.get('ok') else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main(sys.argv))

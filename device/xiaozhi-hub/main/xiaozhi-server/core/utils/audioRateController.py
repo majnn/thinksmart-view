@@ -130,8 +130,10 @@ class AudioRateController:
                     output_ms = self.play_position
 
                     if elapsed_ms < output_ms:
-                        # 还不到发送时间，计算等待时长
+                        # 还不到发送时间，计算等待时长（<=0.5ms 计时抖动直接发送，避免 epoll 过睡造成微卡顿）
                         wait_ms = output_ms - elapsed_ms
+                        if wait_ms <= 0.5:
+                            break
 
                         # 等待后继续检查（允许被中断）
                         try:
@@ -196,3 +198,5 @@ class AudioRateController:
         if self.pending_send_task and not self.pending_send_task.done():
             self.pending_send_task.cancel()
             self.logger.bind(tag=TAG).debug("已取消音频发送任务")
+        self.pending_send_task = None
+        self.queue_empty_event.set()

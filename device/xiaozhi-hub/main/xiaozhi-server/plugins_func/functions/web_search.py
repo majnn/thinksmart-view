@@ -34,16 +34,21 @@ from typing import TYPE_CHECKING, List, Optional, Tuple
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 
+import threading
+
 TAG = __name__
 _ORIG_ASYNC_CLIENT = httpx.AsyncClient
 _SHARED_SSL_CTX = None
+_SSL_LOCK = threading.Lock()
 
 
 def _get_ssl_ctx():
     global _SHARED_SSL_CTX
     if _SHARED_SSL_CTX is None:
-        import ssl
-        _SHARED_SSL_CTX = ssl.create_default_context()
+        with _SSL_LOCK:
+            if _SHARED_SSL_CTX is None:
+                import ssl
+                _SHARED_SSL_CTX = ssl.create_default_context()
     return _SHARED_SSL_CTX
 logger = setup_logging()
 

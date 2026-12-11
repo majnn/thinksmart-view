@@ -1,7 +1,9 @@
 #!/opt/thinksmart-addons/venv/bin/python
 import asyncio
-import glob
+from array import array
+import ctypes
 import hashlib
+import importlib.util
 import io
 import math
 import os
@@ -26,6 +28,41 @@ with warnings.catch_warnings():
         _audioop = None
 import aiohttp
 from aiohttp import web, WSMsgType
+from thinksmart_http import accepts_gzip, etag_matches
+
+for _plg_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[1] / 'system' / 'bin')):
+    if os.path.isdir(_plg_dir) and _plg_dir not in sys.path:
+        sys.path.insert(0, _plg_dir)
+try:
+    import thinksmart_plugins as _ts_plugins
+except Exception:
+    _ts_plugins = None
+
+
+def _plugin_enabled(pid: str) -> bool:
+    if _ts_plugins is None:
+        return True
+    try:
+        return bool(_ts_plugins.is_plugin_enabled(pid))
+    except Exception:
+        return True
+
+
+def _plugin_disabled_resp(request, title: str) -> web.Response:
+    p = str(getattr(request, "path", "") or "")
+    tail = str((getattr(request, "match_info", None) or {}).get("tail", "") or "")
+    if p.startswith("/api/") or tail.startswith("api/"):
+        return web.json_response({"ok": False, "error": f"{title}插件已关闭"}, status=503)
+    html_txt = (
+        "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'>"
+        f"<title>{title}已关闭</title>"
+        "<body style='font-family:system-ui;background:#0b0f17;color:#eef2f8;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center'>"
+        "<div style='max-width:360px;background:#141a26;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px'>"
+        f"<h3 style='margin:0 0 10px'>{title}已关闭</h3>"
+        "<p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>该模块已在设备「设置 → 插件中心」停用。如需使用，请在设备设置 → 插件中心或管理后台重新开启。</p>"
+        "</div></body>"
+    )
+    return web.Response(status=503, content_type="text/html", charset="utf-8", text=html_txt)
 
 
 def _scale_pcm_s16le(pcm_bytes, factor: float) -> bytes:
@@ -34,13 +71,335 @@ def _scale_pcm_s16le(pcm_bytes, factor: float) -> bytes:
         return b""
     if _audioop is not None:
         return _audioop.mul(raw, 2, factor)
-    from array import array
     arr = array("h")
     arr.frombytes(raw)
     for idx, sample in enumerate(arr):
         val = int(sample * factor)
         arr[idx] = 32767 if val > 32767 else (-32768 if val < -32768 else val)
     return arr.tobytes()
+
+
+_ZERO_PCM_1280 = b"\x00" * 1280
+_CALL_SPEAKER_VOL = "70%"
+_CALL_SPEAKER_GAIN = 1.4
+_WEBRTC_APM_MOD = None
+
+
+def _soft_limit_s16le(pcm_bytes, gain: float = _CALL_SPEAKER_GAIN, knee: int = 24000, ceil: int = 30000) -> bytes:
+    """Amplify signed 16-bit LE mono PCM with a smooth tanh soft-knee limiter (zero numpy)."""
+    raw = bytes(pcm_bytes) if isinstance(pcm_bytes, memoryview) else pcm_bytes
+    n_bytes = len(raw) & ~1
+    if n_bytes <= 0:
+        return b""
+    if n_bytes != len(raw):
+        raw = raw[:n_bytes]
+    if _audioop is not None:
+        try:
+            if _audioop.max(raw, 2) * gain <= knee:
+                return _audioop.mul(raw, 2, gain)
+        except Exception:
+            pass
+    arr = array("h")
+    arr.frombytes(raw)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    span = float(max(1, ceil - knee))
+    for idx, sample in enumerate(arr):
+        v = sample * gain
+        av = -v if v < 0.0 else v
+        if av > knee:
+            comp = knee + span * math.tanh((av - knee) / span)
+            v = -comp if v < 0.0 else comp
+        iv = int(round(v))
+        arr[idx] = 32767 if iv > 32767 else (-32768 if iv < -32768 else iv)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def _fade_out_tail_s16le(raw: bytes, fade_samples: int = 32) -> bytes:
+    """Fade out the last few samples of an underrun chunk to prevent speaker clicks."""
+    n_bytes = len(raw) & ~1
+    if n_bytes <= 0:
+        return b""
+    if n_bytes != len(raw):
+        raw = raw[:n_bytes]
+    total = n_bytes >> 1
+    k = min(fade_samples, total)
+    if k <= 0:
+        return raw
+    arr = array("h")
+    arr.frombytes(raw)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    start = total - k
+    denom = float(k)
+    for i in range(k):
+        arr[start + i] = int(arr[start + i] * ((k - 1 - i) / denom))
+    if sys.byteorder != "little":
+        arr.byteswap()
+    return arr.tobytes()
+
+
+def _pcm_rms_s16le(raw: bytes) -> int:
+    n_bytes = len(raw) & ~1
+    if n_bytes <= 0:
+        return 0
+    if n_bytes != len(raw):
+        raw = raw[:n_bytes]
+    if _audioop is not None:
+        try:
+            return int(_audioop.rms(raw, 2))
+        except Exception:
+            pass
+    arr = array("h")
+    arr.frombytes(raw)
+    if sys.byteorder != "little":
+        arr.byteswap()
+    if not arr:
+        return 0
+    acc = sum(s * s for s in arr)
+    return int(math.sqrt(acc / len(arr)))
+
+
+def _load_webrtc_apm_module():
+    global _WEBRTC_APM_MOD
+    if _WEBRTC_APM_MOD is not None:
+        return _WEBRTC_APM_MOD
+    candidates = (
+        Path("/opt/thinksmart/client/current/thinksmart_client/webrtc_apm/__init__.py"),
+        Path(__file__).resolve().parents[1] / "xiaozhi-client" / "thinksmart_client" / "webrtc_apm" / "__init__.py",
+    )
+    for cand in candidates:
+        try:
+            if not cand.is_file():
+                continue
+            spec = importlib.util.spec_from_file_location("thinksmart_intercom_webrtc_apm", str(cand))
+            if spec is None or spec.loader is None:
+                continue
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules["thinksmart_intercom_webrtc_apm"] = mod
+            spec.loader.exec_module(mod)
+            if hasattr(mod, "WebRTCAudioProcessing"):
+                _WEBRTC_APM_MOD = mod
+                return mod
+        except Exception:
+            sys.modules.pop("thinksmart_intercom_webrtc_apm", None)
+    return None
+
+
+class IntercomAec:
+    """Thread-safe zero-numpy echo canceller for two-way intercom calls (WebRTC APM -> SpeexDSP -> ducker)."""
+
+    def __init__(self, rate: int = 16000, delay_ms: int = 100):
+        self._lock = threading.Lock()
+        self._rate = int(rate)
+        self._frame = self._rate // 100  # 160 samples = 10 ms at 16 kHz
+        self._delay_ms = int(delay_ms)
+        self._closed = False
+        self._far_hold = 0
+        self._backend = "none"
+        self._apm = None
+        self._apm_sc = None
+        self._far_in = None
+        self._far_out = None
+        self._near_in = None
+        self._near_out = None
+        self._spx_lib = None
+        self._spx_echo = None
+        self._spx_pre = None
+        self._spx_near = None
+        self._spx_far = None
+        self._spx_out = None
+        self._init_backend_locked()
+
+    def _teardown_backend_locked(self):
+        apm = self._apm
+        sc = self._apm_sc
+        self._apm = None
+        self._apm_sc = None
+        if sc is not None and apm is not None:
+            with contextlib.suppress(Exception):
+                apm.destroy_stream_config(sc)
+        self._far_in = None
+        self._far_out = None
+        self._near_in = None
+        self._near_out = None
+
+        spx_lib = self._spx_lib
+        spx_pre = self._spx_pre
+        spx_echo = self._spx_echo
+        self._spx_lib = None
+        self._spx_pre = None
+        self._spx_echo = None
+        self._spx_near = None
+        self._spx_far = None
+        self._spx_out = None
+        if spx_lib is not None:
+            if spx_pre:
+                with contextlib.suppress(Exception):
+                    spx_lib.speex_preprocess_state_destroy(spx_pre)
+            if spx_echo:
+                with contextlib.suppress(Exception):
+                    spx_lib.speex_echo_state_destroy(spx_echo)
+
+    def _init_backend_locked(self):
+        self._teardown_backend_locked()
+        self._far_hold = 0
+        mod = _load_webrtc_apm_module()
+        if mod is not None:
+            try:
+                apm = mod.WebRTCAudioProcessing()
+                cfg = mod.create_default_config()
+                cfg.pipeline_config.maximum_internal_processing_rate = self._rate
+                cfg.echo.enabled = True
+                cfg.echo.mobile_mode = False
+                cfg.echo.enforce_high_pass_filtering = True
+                cfg.high_pass.enabled = True
+                cfg.noise_suppress.enabled = True
+                cfg.noise_suppress.noise_level = mod.NoiseSuppressionLevel.HIGH
+                cfg.gain_control2.enabled = True
+                cfg.gain_control2.adaptive_controller.enabled = True
+                cfg.gain_control2.adaptive_controller.headroom_db = 5.0
+                cfg.gain_control2.adaptive_controller.max_gain_db = 22.0
+                cfg.gain_control2.adaptive_controller.initial_gain_db = 14.0
+                cfg.gain_control2.adaptive_controller.max_gain_change_db_per_second = 6.0
+                cfg.gain_control2.adaptive_controller.max_output_noise_level_dbfs = -50.0
+                if apm.apply_config(cfg) != 0:
+                    raise RuntimeError("apply_config failed")
+                sc = apm.create_stream_config(self._rate, 1)
+                apm.set_stream_delay_ms(self._delay_ms)
+                buf_t = ctypes.c_short * self._frame
+                self._far_in = buf_t()
+                self._far_out = buf_t()
+                self._near_in = buf_t()
+                self._near_out = buf_t()
+                self._apm = apm
+                self._apm_sc = sc
+                self._backend = "webrtc_apm"
+                return
+            except Exception:
+                self._teardown_backend_locked()
+
+        for lib_name in ("libspeexdsp.so.1", "/lib/aarch64-linux-gnu/libspeexdsp.so.1", "/opt/homebrew/lib/libspeexdsp.dylib"):
+            try:
+                slib = ctypes.CDLL(lib_name)
+                slib.speex_echo_state_init.argtypes = [ctypes.c_int, ctypes.c_int]
+                slib.speex_echo_state_init.restype = ctypes.c_void_p
+                slib.speex_echo_state_destroy.argtypes = [ctypes.c_void_p]
+                slib.speex_echo_cancellation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p]
+                slib.speex_echo_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+                slib.speex_preprocess_state_init.argtypes = [ctypes.c_int, ctypes.c_int]
+                slib.speex_preprocess_state_init.restype = ctypes.c_void_p
+                slib.speex_preprocess_state_destroy.argtypes = [ctypes.c_void_p]
+                slib.speex_preprocess_run.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+                slib.speex_preprocess_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
+                spx_frame = self._frame * 2  # 20 ms = 320 samples
+                echo_st = slib.speex_echo_state_init(spx_frame, (self._rate * 250) // 1000)
+                pre_st = slib.speex_preprocess_state_init(spx_frame, self._rate)
+                if not echo_st or not pre_st:
+                    if pre_st:
+                        slib.speex_preprocess_state_destroy(pre_st)
+                    if echo_st:
+                        slib.speex_echo_state_destroy(echo_st)
+                    continue
+                r_c = ctypes.c_int(self._rate)
+                slib.speex_echo_ctl(echo_st, 24, ctypes.byref(r_c))  # SPEEX_ECHO_SET_SAMPLING_RATE
+                slib.speex_preprocess_ctl(pre_st, 24, echo_st)       # SPEEX_PREPROCESS_SET_ECHO_STATE
+                den_on = ctypes.c_int(1)
+                sup_idle = ctypes.c_int(-45)
+                sup_act = ctypes.c_int(-25)
+                slib.speex_preprocess_ctl(pre_st, 0, ctypes.byref(den_on))     # SPEEX_PREPROCESS_SET_DENOISE
+                slib.speex_preprocess_ctl(pre_st, 20, ctypes.byref(sup_idle))  # SPEEX_PREPROCESS_SET_ECHO_SUPPRESS
+                slib.speex_preprocess_ctl(pre_st, 22, ctypes.byref(sup_act))   # SPEEX_PREPROCESS_SET_ECHO_SUPPRESS_ACTIVE
+                sbuf_t = ctypes.c_short * spx_frame
+                self._spx_near = sbuf_t()
+                self._spx_far = sbuf_t()
+                self._spx_out = sbuf_t()
+                self._spx_lib = slib
+                self._spx_echo = echo_st
+                self._spx_pre = pre_st
+                self._backend = "speexdsp"
+                return
+            except Exception:
+                self._teardown_backend_locked()
+
+        self._backend = "ducker"
+
+    def process(self, near_pcm: bytes, far_pcm: bytes) -> bytes:
+        with self._lock:
+            if self._closed:
+                return b"" if not near_pcm else bytes(near_pcm)
+            n_bytes = len(near_pcm) & ~1
+            if n_bytes <= 0:
+                return b""
+            near_b = bytes(near_pcm[:n_bytes])
+            if len(far_pcm) >= n_bytes:
+                far_b = bytes(far_pcm[:n_bytes])
+            else:
+                far_b = bytes(far_pcm) + b"\x00" * (n_bytes - len(far_pcm))
+
+            far_rms = _pcm_rms_s16le(far_b)
+            if far_rms >= 500:
+                self._far_hold = 6
+            elif self._far_hold > 0:
+                self._far_hold -= 1
+
+            if self._backend == "webrtc_apm" and self._apm is not None and self._apm_sc is not None:
+                step = self._frame * 2
+                usable = (n_bytes // step) * step
+                out = bytearray(n_bytes)
+                apm = self._apm
+                sc = self._apm_sc
+                for off in range(0, usable, step):
+                    ctypes.memmove(self._far_in, far_b[off:off + step], step)
+                    apm.process_reverse_stream(self._far_in, sc, sc, self._far_out)
+                    ctypes.memmove(self._near_in, near_b[off:off + step], step)
+                    rc = apm.process_stream(self._near_in, sc, sc, self._near_out)
+                    if rc == 0:
+                        out[off:off + step] = ctypes.string_at(self._near_out, step)
+                    else:
+                        out[off:off + step] = near_b[off:off + step]
+                if usable < n_bytes:
+                    out[usable:] = near_b[usable:]
+            elif self._backend == "speexdsp" and self._spx_lib is not None and self._spx_echo and self._spx_pre:
+                step = self._frame * 4  # 20 ms = 640 bytes
+                usable = (n_bytes // step) * step
+                out = bytearray(n_bytes)
+                slib = self._spx_lib
+                for off in range(0, usable, step):
+                    ctypes.memmove(self._spx_near, near_b[off:off + step], step)
+                    ctypes.memmove(self._spx_far, far_b[off:off + step], step)
+                    slib.speex_echo_cancellation(self._spx_echo, self._spx_near, self._spx_far, self._spx_out)
+                    slib.speex_preprocess_run(self._spx_pre, self._spx_out)
+                    out[off:off + step] = ctypes.string_at(self._spx_out, step)
+                if usable < n_bytes:
+                    out[usable:] = near_b[usable:]
+            else:
+                factor = 0.35 if self._far_hold > 0 else 3.0
+                return _soft_limit_s16le(near_b, gain=factor, knee=26000, ceil=31000)
+
+            out_raw = bytes(out)
+            if self._far_hold > 0:
+                out_rms = _pcm_rms_s16le(out_raw)
+                if out_rms < 140:
+                    return _scale_pcm_s16le(out_raw, 0.25)
+                if out_rms < 260:
+                    return _scale_pcm_s16le(out_raw, 0.25 + 0.75 * ((out_rms - 140) / 120.0))
+            return out_raw
+
+    def reset(self):
+        with self._lock:
+            if not self._closed:
+                self._init_backend_locked()
+
+    def close(self):
+        with self._lock:
+            self._closed = True
+            self._teardown_backend_locked()
+
+    def __del__(self):
+        self.close()
 
 
 _LAST_TRIM_MONO = 0.0
@@ -135,8 +494,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>联想 View 摄像头</title>
 <script>try { const t = localStorage.getItem('ts-theme'); if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t; } catch (e) {}</script>
-<script>/* 2026-11-20 Claude：管理后台（/admin/）嵌入本页时只显示一块：call 对讲、msg 留言、cd 倒数日 */
-try { const em = new URLSearchParams(location.search).get('embed') || ''; if (window.parent !== window && /^(call|msg|cd)$/.test(em)) document.documentElement.dataset.embed = em; } catch (e) {}</script>
+<script>/* 2026-11-20 Claude：管理后台（/admin/）嵌入本页时只显示一块：call 对讲、msg 留言、cd 倒数日；不允许独立打开 */
+try { const em = new URLSearchParams(location.search).get('embed') || ''; if (window.top === window.self) { location.replace('/admin/#' + (/^(msg|cd)$/.test(em) ? em : 'call')); } else if (/^(call|msg|cd)$/.test(em)) { document.documentElement.dataset.embed = em; } } catch (e) {}</script>
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="icon" href="/apple-touch-icon.png" sizes="180x180" type="image/png">
 <link rel="apple-touch-icon" href="/apple-touch-icon.png">
@@ -190,7 +549,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     flex-shrink: 0;
   }
   .dev-name { font-size: 17px; font-weight: 700; letter-spacing: .2px; }
-  .dev-sub { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .dev-sub { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--muted); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--dim); flex-shrink: 0; }
   .dot.online { background: var(--ok); box-shadow: 0 0 0 3px rgba(47,213,155,.18); }
   .dot.call { background: var(--warn); box-shadow: 0 0 0 3px rgba(255,181,71,.2); animation: blink 1.2s infinite; }
@@ -251,10 +610,9 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .chip {
     display: inline-flex; align-items: center; gap: 6px;
     height: 28px; padding: 0 10px; border-radius: 999px;
-    background: rgba(8,10,16,.62); border: 1px solid rgba(255,255,255,.12);
-    font-size: 12px; font-weight: 600; color: #e7ecf5; white-space: nowrap;
+    background: rgba(10,13,20,.82); border: 1px solid rgba(255,255,255,.14);
+    font-size: 12px; font-weight: 700; color: #e7ecf5; white-space: nowrap;
     font-variant-numeric: tabular-nums;
-    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   }
   .chip svg.i { width: 14px; height: 14px; }
   .chip.live { background: rgba(255,77,94,.92); border-color: transparent; color: #fff; letter-spacing: .6px; }
@@ -265,10 +623,9 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .chip.hide { display: none; }
   .round {
     width: 40px; height: 40px; border-radius: 50%;
-    background: rgba(8,10,16,.62); border: 1px solid rgba(255,255,255,.14);
+    background: rgba(10,13,20,.82); border: 1px solid rgba(255,255,255,.16);
     color: #fff; display: flex; align-items: center; justify-content: center; cursor: pointer;
     touch-action: manipulation; transition: transform .14s cubic-bezier(.22,1,.36,1), background-color .14s ease;
-    -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
   }
   .round svg.i { width: 19px; height: 19px; }
   .round:active { transform: scale(.93); transition: transform .05s ease-out, background-color .05s ease; }
@@ -300,8 +657,8 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     background: rgba(47,213,155,.12); color: var(--ok);
   }
   .tile .ti svg.i { width: 17px; height: 17px; }
-  .tile b { display: block; font-size: 11.5px; color: var(--muted); font-weight: 600; }
-  .tile span { display: block; font-size: 13.5px; font-weight: 700; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .tile b { display: block; font-size: 12px; color: var(--muted); font-weight: 700; }
+  .tile span { display: block; font-size: 14px; font-weight: 700; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .tile.warn .ti { background: rgba(255,90,95,.14); color: var(--danger); }
   .tile.warn span { color: #ff8a8e; }
   .tile.busy .ti { background: rgba(255,181,71,.14); color: var(--warn); }
@@ -316,10 +673,10 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .shots-row::-webkit-scrollbar { height: 0; }
   .shot { flex: 0 0 auto; width: 104px; aspect-ratio: 4 / 3; border-radius: 12px; overflow: hidden; border: 1px solid var(--line); background: #000; cursor: pointer; position: relative; touch-action: manipulation; }
   .shot img { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .shot i { position: absolute; left: 6px; bottom: 5px; font-style: normal; font-size: 10.5px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); font-variant-numeric: tabular-nums; }
+  .shot i { position: absolute; left: 6px; bottom: 5px; font-style: normal; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 3px rgba(0,0,0,.8); font-variant-numeric: tabular-nums; }
   .shots-empty {
-    border: 1.5px dashed rgba(255,255,255,.1); border-radius: 14px; padding: 16px; text-align: center;
-    color: var(--dim); font-size: 12.5px; display: flex; align-items: center; justify-content: center; gap: 8px;
+    border: 1px dashed rgba(255,255,255,.1); border-radius: 14px; padding: 16px; text-align: center;
+    color: var(--dim); font-size: 13px; display: flex; align-items: center; justify-content: center; gap: 8px;
   }
   .shots-empty svg.i { width: 18px; height: 18px; }
   body.theater .shots { display: none; }
@@ -336,7 +693,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .ctl {
     background: none; border: none; color: var(--text); cursor: pointer;
     display: flex; flex-direction: column; align-items: center; gap: 7px;
-    font-size: 12px; font-weight: 600; font-family: inherit; touch-action: manipulation;
+    font-size: 12px; font-weight: 700; font-family: inherit; touch-action: manipulation;
   }
   .ctl .orb {
     position: relative; width: 58px; height: 58px; border-radius: 50%;
@@ -363,7 +720,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .call-btn {
     margin-top: 16px; width: 100%; height: 58px; border-radius: 20px; border: none; cursor: pointer;
     display: flex; align-items: center; justify-content: center; gap: 10px;
-    font-size: 16.5px; font-weight: 700; font-family: inherit; color: #fff;
+    font-size: 17px; font-weight: 700; font-family: inherit; color: #fff;
     background: linear-gradient(135deg, #2fd59b 0%, #12b07c 100%);
     box-shadow: 0 10px 26px rgba(47,213,155,.28);
     touch-action: manipulation; transition: transform .14s cubic-bezier(.22,1,.36,1);
@@ -371,13 +728,13 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .call-btn:active { transform: scale(.97); transition: transform .05s ease-out; }
   .call-btn.stop { background: linear-gradient(135deg, #ff6a6f 0%, #e5484d 100%); box-shadow: 0 10px 26px rgba(255,90,95,.3); }
   .call-btn:disabled { background: var(--surface-2); color: var(--muted); box-shadow: none; }
-  .call-btn .sub { font-weight: 500; opacity: .85; font-size: 13px; font-variant-numeric: tabular-nums; }
-  .hint { text-align: center; font-size: 11.5px; color: var(--dim); margin-top: 10px; }
+  .call-btn .sub { font-weight: 400; opacity: .85; font-size: 13px; font-variant-numeric: tabular-nums; }
+  .hint { text-align: center; font-size: 12px; color: var(--dim); margin-top: 10px; }
 
   .toast {
     position: fixed; left: 50%; top: calc(16px + env(safe-area-inset-top)); transform: translate(-50%, -140%);
     background: rgba(20,24,34,.96); border: 1px solid var(--line); color: var(--text);
-    padding: 11px 18px; border-radius: 14px; font-size: 14px; font-weight: 600; z-index: 50;
+    padding: 11px 18px; border-radius: 14px; font-size: 14px; font-weight: 700; z-index: 50;
     box-shadow: 0 12px 30px rgba(0,0,0,.5); transition: transform .3s ease; max-width: 88vw; text-align: center;
   }
   .toast.show { transform: translate(-50%, 0); }
@@ -389,14 +746,13 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   body.theater .dock {
     position: fixed; left: 50%; bottom: calc(14px + env(safe-area-inset-bottom)); transform: translateX(-50%);
     z-index: 30; margin: 0; padding: 10px 14px; border-radius: 22px;
-    background: rgba(12,15,22,.78); border: 1px solid rgba(255,255,255,.1);
-    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    background: rgba(12,15,22,.90); border: 1px solid rgba(255,255,255,.12);
     display: flex; align-items: center; gap: 12px; width: auto;
   }
   body.theater .ctl-row { display: flex; gap: 10px; }
   body.theater .ctl .lbl, body.theater .hint { display: none; }
   body.theater .ctl .orb { width: 50px; height: 50px; }
-  body.theater .call-btn { margin: 0; width: auto; height: 50px; padding: 0 20px; font-size: 14.5px; border-radius: 999px; }
+  body.theater .call-btn { margin: 0; width: auto; height: 50px; padding: 0 20px; font-size: 15px; border-radius: 999px; }
   body.theater .call-btn .sub { display: none; }
   body.theater .ov-tl { top: calc(12px + env(safe-area-inset-top)); left: calc(12px + env(safe-area-inset-left)); }
   body.theater .ov-br { bottom: auto; top: calc(12px + env(safe-area-inset-top)); right: calc(12px + env(safe-area-inset-right)); }
@@ -425,7 +781,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-send:disabled, .msg-mic:disabled { background: var(--surface-2); color: var(--muted); }
   .msg-mic { width: 52px; border: 1px solid rgba(47,213,155,.35); border-radius: 14px; background: rgba(47,213,155,.14); color: #5ef2be; display: flex; align-items: center; justify-content: center; cursor: pointer; flex-shrink: 0; touch-action: manipulation; transition: transform .14s cubic-bezier(.22,1,.36,1); }
   .msg-mic svg.i { width: 22px; height: 22px; }
-  .vrec-bar { display: none; align-items: center; gap: 8px; margin-top: 8px; padding: 9px 12px; border-radius: 14px; background: rgba(255,90,95,.13); border: 1px solid rgba(255,90,95,.35); font-size: 13.5px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  .vrec-bar { display: none; align-items: center; gap: 8px; margin-top: 8px; padding: 9px 12px; border-radius: 14px; background: rgba(255,90,95,.13); border: 1px solid rgba(255,90,95,.35); font-size: 14px; font-weight: 700; font-variant-numeric: tabular-nums; }
   .vrec-bar.on { display: flex; }
   .vrec-dot { width: 9px; height: 9px; border-radius: 50%; background: #ff5a5f; flex-shrink: 0; }
   #vrecTime { flex: 1; color: #ffd6d8; }
@@ -437,15 +793,15 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-item.from-screen { border-color: rgba(47,213,155,.32); background: rgba(47,213,155,.07); }
   .msg-item .mt { flex: 1; min-width: 0; font-size: 14px; line-height: 1.45; word-break: break-word; white-space: pre-line; -webkit-user-select: text; user-select: text; }
   .msg-src { display: inline-block; padding: 1px 6px; margin-right: 6px; border-radius: 6px; font-size: 11px; font-weight: 700; background: rgba(47,213,155,.2); color: #7bf5ca; vertical-align: 1px; }
-  .v-pill { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 17px; border: 1px solid rgba(91,140,255,.4); background: rgba(91,140,255,.16); color: #dce8ff; font-family: inherit; font-size: 13.5px; font-weight: 700; cursor: pointer; }
+  .v-pill { display: inline-flex; align-items: center; gap: 7px; height: 34px; padding: 0 13px; border-radius: 17px; border: 1px solid rgba(91,140,255,.4); background: rgba(91,140,255,.16); color: #dce8ff; font-family: inherit; font-size: 14px; font-weight: 700; cursor: pointer; }
   .msg-item.from-screen .v-pill { border-color: rgba(47,213,155,.45); background: rgba(47,213,155,.18); color: #d6fff0; }
   .v-pill.playing { background: #2fd59b; color: #042419; border-color: transparent; }
-  .msg-item .mtime { display: block; font-size: 11.5px; color: var(--dim); margin-top: 3px; }
+  .msg-item .mtime { display: block; font-size: 12px; color: var(--dim); margin-top: 3px; }
   .msg-item .ms { flex-shrink: 0; font-size: 12px; font-weight: 700; color: var(--warn); white-space: nowrap; margin-top: 2px; }
   .msg-item.read .ms { color: var(--ok); }
   /* 2026-11-12: who, transcripts, reminders, quick replies */
   .msg-who { display: flex; align-items: center; gap: 6px; margin-bottom: 8px; flex-wrap: wrap; font-size: 13px; color: var(--muted); }
-  .msg-who button { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-size: 13.5px; cursor: pointer; }
+  .msg-who button { height: 32px; padding: 0 12px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; cursor: pointer; }
   .msg-who button.on { background: var(--accent); border-color: transparent; color: #fff; font-weight: 700; }
   .msg-who.need button { border-color: rgba(255,181,71,.6); }
   .msg-time { width: 52px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); color: var(--muted); font-size: 20px; cursor: pointer; flex-shrink: 0; }
@@ -455,7 +811,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-when select, .msg-when input { height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; padding: 0 8px; }
   .msg-item .who { font-weight: 700; margin-right: 6px; color: #b9cbff; }
   .msg-item.from-screen .who { color: #7bf5ca; }
-  .msg-item .tr { display: block; margin-top: 5px; font-size: 13.5px; color: var(--text); opacity: .86; }
+  .msg-item .tr { display: block; margin-top: 5px; font-size: 14px; color: var(--text); opacity: .86; }
   .msg-item.remind { border-color: rgba(255,181,71,.35); background: rgba(255,181,71,.06); }
   .msg-item .rrecall, .msg-item .rdel, .msg-manage { margin-left: 8px; height: 26px; padding: 0 10px; border-radius: 9px; border: 1px solid var(--line); background: transparent; color: var(--muted); font-family: inherit; font-size: 12px; cursor: pointer; }
   .msg-item .rdel, .msg-manage.on { border-color: rgba(255,90,95,.4); color: #ff9a9d; }
@@ -522,7 +878,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .dot.online, .dot.call { box-shadow: none; }
   .hdr-btn, .saver { height: 44px; border-radius: 14px; border: 1px solid var(--edge); background: var(--surface); }
   .hdr-btn { width: 44px; }
-  .saver.on { background: var(--ok-soft); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--ok); color: var(--ok-ink); }
+  .saver.on { background: var(--ok-soft); border-color: transparent; box-shadow: inset 0 0 0 2px var(--ok); color: var(--ok-ink); }
   .stage { background: #05070b; border: none; }
   .waiting { color: #b4bfd4; }
   .tile { border: 1px solid var(--edge); border-radius: 18px; }
@@ -537,7 +893,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .dock { border-top: 1px solid var(--edge); border-radius: 28px 28px 0 0; }
   .ctl .orb { border: none; }
   .ctl.on .orb { background: var(--accent); color: var(--on-fill); box-shadow: none; }
-  .ctl.muted .orb { background: var(--bad-soft); border: none; box-shadow: inset 0 0 0 1.5px var(--bad-line); color: var(--danger); }
+  .ctl.muted .orb { background: var(--bad-soft); border: none; box-shadow: inset 0 0 0 2px var(--bad-line); color: var(--danger); }
   .ctl.muted .lbl { color: var(--bad-ink); }
   .vu-bar { background: var(--vu); }
   .call-btn { height: 60px; border-radius: 22px; background: var(--ok); color: var(--on-fill); box-shadow: none; }
@@ -548,14 +904,14 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   #msgInput { border: 1px solid var(--edge); border-radius: 16px; }
   #msgInput:focus { border-color: var(--accent); }
   .msg-send { border-radius: 16px; color: var(--on-fill); }
-  .msg-mic { border: none; border-radius: 16px; background: var(--ok-soft); color: var(--ok-ink); box-shadow: inset 0 0 0 1.5px var(--ok); }
+  .msg-mic { border: none; border-radius: 16px; background: var(--ok-soft); color: var(--ok-ink); box-shadow: inset 0 0 0 2px var(--ok); }
   .msg-send:disabled, .msg-mic:disabled { background: var(--surface-2); color: var(--dim); box-shadow: none; }
   .msg-time { border: 1px solid var(--edge); border-radius: 16px; display: flex; align-items: center; justify-content: center; }
   .msg-time svg.i { width: 23px; height: 23px; }
-  .msg-time.on { background: var(--warn-soft); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--warn); color: var(--warn-ink); }
+  .msg-time.on { background: var(--warn-soft); border-color: transparent; box-shadow: inset 0 0 0 2px var(--warn); color: var(--warn-ink); }
   .msg-when { color: var(--warn-ink); }
   .msg-when select, .msg-when input { height: 40px; border-radius: 12px; }
-  .vrec-bar { border: none; border-radius: 16px; background: var(--bad-soft); box-shadow: inset 0 0 0 1.5px var(--bad-line); }
+  .vrec-bar { border: none; border-radius: 16px; background: var(--bad-soft); box-shadow: inset 0 0 0 2px var(--bad-line); }
   .vrec-dot { background: var(--danger); }
   #vrecTime { color: var(--bad-ink); }
   .vrec-cancel, .vrec-go { height: 40px; border-radius: 12px; }
@@ -563,7 +919,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .vrec-go { background: var(--ok); color: var(--on-fill); }
   .msg-who { gap: 8px; font-size: 14px; }
   .msg-who button { height: 40px; padding: 0 14px; border-radius: 12px; border: 1px solid var(--edge); font-size: 15px; }
-  .msg-who button.on { background: var(--acc-soft); border-color: transparent; box-shadow: inset 0 0 0 1.5px var(--accent); color: var(--acc-ink); }
+  .msg-who button.on { background: var(--acc-soft); border-color: transparent; box-shadow: inset 0 0 0 2px var(--accent); color: var(--acc-ink); }
   .msg-who.need button { border-color: var(--warn); }
   /* message cards: no tinted frames; what the phones sent is set in, what the screen sent back sits at the edge */
   .msg-list { gap: 8px; }
@@ -572,33 +928,33 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-src { padding: 2px 8px; border-radius: 7px; background: var(--surface-2); color: var(--muted); }
   .msg-item .who, .msg-item.from-screen .who { color: var(--text); }
   .msg-item.remind .who { color: var(--warn-ink); }
-  .msg-item .who svg.i, .msg-item .mt > svg.i { width: 16px; height: 16px; vertical-align: -2.5px; margin-right: 3px; }
+  .msg-item .who svg.i, .msg-item .mt > svg.i { width: 16px; height: 16px; vertical-align: -3px; margin-right: 3px; }
   .msg-item .mt > svg.i { color: var(--warn); }
   .v-pill, .msg-item.from-screen .v-pill { height: 40px; border-radius: 12px; border: none; background: var(--surface-2); color: var(--text); }
   .v-pill[data-unr="1"], .msg-item.from-screen .v-pill[data-unr="1"] { background: var(--warn); color: var(--on-fill); }
-  .v-pill.playing, .msg-item.from-screen .v-pill.playing { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 1.5px var(--accent); }
+  .v-pill.playing, .msg-item.from-screen .v-pill.playing { background: var(--acc-soft); color: var(--acc-ink); box-shadow: inset 0 0 0 2px var(--accent); }
   .msg-item .rrecall, .msg-item .rdel, .msg-manage, .msg-item .rcancel { height: 34px; padding: 0 12px; border-radius: 10px; border: none; background: var(--surface-2); color: var(--muted); font-size: 13px; }
-  .msg-item .rdel, .msg-manage.on, .msg-item .rcancel { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad-line); color: var(--bad-ink); }
+  .msg-item .rdel, .msg-manage.on, .msg-item .rcancel { background: transparent; box-shadow: inset 0 0 0 2px var(--bad-line); color: var(--bad-ink); }
   .msg-item .rdel.sure { background: var(--bad-soft); }
   .msg-quick summary { padding: 8px 0; }
   .msg-quick textarea { border-radius: 14px; }
   .msg-quick button { height: 40px; border-radius: 12px; color: var(--on-fill); }
   /* ===== 2026-11-13: 倒数日 / 生日 / 纪念日 (phone management card) ===== */
   .cds { margin-top: 0; }
-  .cd-add-btn { height: 34px; padding: 0 13px; border-radius: 10px; border: none; background: var(--accent); color: var(--on-fill); font-size: 13px; font-weight: 700; cursor: pointer; }
-  .cd-add-btn.open { background: var(--surface-2); color: var(--muted); }
+  .cd-add-btn { height: 44px; padding: 0 16px; border-radius: 12px; border: 2px solid var(--accent); background: var(--surface-2); color: var(--accent); font-size: 14px; font-weight: 700; cursor: pointer; }
+  .cd-add-btn.open { border-color: var(--line); background: var(--surface-2); color: var(--muted); }
   .cd-form { display: none; margin-top: 12px; padding: 14px; border-radius: 16px; background: var(--surface-2); flex-direction: column; gap: 10px; }
   .cd-form.open { display: flex; }
   .cd-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .cd-inp { flex: 1; min-width: 0; height: 42px; padding: 0 12px; border-radius: 12px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 15px; outline: none; }
   .cd-inp:focus { border-color: var(--accent); }
   .cd-qchips { display: flex; gap: 6px; flex-wrap: wrap; }
-  .cd-qchip { height: 30px; padding: 0 10px; border-radius: 999px; border: none; background: var(--surface); color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .cd-qchip { height: 30px; padding: 0 10px; border-radius: 999px; border: none; background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 700; }
   .cd-seg { display: inline-flex; padding: 3px; border-radius: 11px; background: var(--surface); gap: 3px; }
-  .cd-seg button { height: 32px; padding: 0 10px; border-radius: 8px; border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 600; }
+  .cd-seg button { height: 32px; padding: 0 10px; border-radius: 8px; border: none; background: transparent; color: var(--muted); font-size: 13px; font-weight: 700; }
   .cd-seg button.on { background: var(--acc-soft); color: var(--acc-ink); }
   .cd-sel { height: 38px; padding: 0 10px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-size: 14px; }
-  .cd-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--text); cursor: pointer; }
+  .cd-chk { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; color: var(--text); cursor: pointer; }
   .cd-chk input { width: 17px; height: 17px; accent-color: var(--accent); }
   .cd-f-acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 2px; }
   .cd-f-acts button { height: 38px; padding: 0 16px; border-radius: 11px; border: none; font-size: 14px; font-weight: 700; }
@@ -606,41 +962,47 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .cd-btn-save { background: var(--accent); color: var(--on-fill); }
   .cd-list { display: flex; flex-direction: column; gap: 8px; margin-top: 10px; }
   .cd-list:empty { display: none; }
-  .cd-empty { font-size: 13.5px; color: var(--dim); padding: 8px 2px 2px; }
+  .cd-empty { font-size: 14px; color: var(--dim); padding: 8px 2px 2px; }
   .cd-it { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 13px; border-radius: 14px; background: var(--surface-2); }
   .cd-it.past { opacity: .65; }
   .cd-it-l { flex: 1; min-width: 0; }
   .cd-it-t { font-size: 15px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .cd-tag { font-size: 11.5px; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: var(--acc-soft); color: var(--acc-ink); }
+  .cd-tag { font-size: 12px; font-weight: 700; padding: 1px 7px; border-radius: 6px; background: var(--acc-soft); color: var(--acc-ink); }
   .cd-tag.pin { background: var(--warn-soft); color: var(--warn-ink); }
-  .cd-it-sub { font-size: 12.5px; color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .cd-it-sub { font-size: 13px; color: var(--dim); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .cd-it-r { display: flex; align-items: center; gap: 8px; flex-shrink: 0; }
   .cd-days { text-align: right; margin-right: 2px; }
-  .cd-days b { font-size: 20px; font-weight: 800; color: var(--accent); font-variant-numeric: tabular-nums; }
+  .cd-days b { font-size: 20px; font-weight: 700; color: var(--accent); font-variant-numeric: tabular-nums; }
   .cd-days small { display: block; font-size: 11px; color: var(--dim); }
-  .cd-ibtn { height: 32px; padding: 0 9px; border-radius: 9px; border: none; background: var(--surface); color: var(--muted); font-size: 12.5px; font-weight: 600; }
+  .cd-ibtn { height: 32px; padding: 0 9px; border-radius: 9px; border: none; background: var(--surface); color: var(--muted); font-size: 13px; font-weight: 700; }
   .cd-ibtn.on { background: var(--warn-soft); color: var(--warn-ink); }
-  .cd-ibtn.del { background: transparent; box-shadow: inset 0 0 0 1.5px var(--bad-line); color: var(--bad-ink); }
+  .cd-ibtn.del { background: transparent; box-shadow: inset 0 0 0 2px var(--bad-line); color: var(--bad-ink); }
   .cd-ibtn.del.sure { background: var(--bad-soft); }
   /* ----- 倒数日 card polish (Claude, 2026-11-13 evening): text gets the full width, the three actions open under the row,
      every control is finger-sized ----- */
-  #cdHint { font-size: 12.5px; color: var(--dim); margin-right: 10px; white-space: nowrap; }
-  .cd-add-btn { height: 40px; padding: 0 16px; border-radius: 12px; font-size: 14px; }
+  #cdHint { font-size: 13px; color: var(--dim); margin-right: 10px; white-space: nowrap; }
+  #alarmHint { margin-right: 10px; white-space: nowrap; }
+  /* 2026-11-30 Claude 第四轮：「闹钟音量与铃声」「快捷回复」两个折叠面板用细箭头（收起朝右、展开朝下），不用浏览器默认的黑三角 */
+  .msg-quick summary { list-style: none; display: flex; align-items: center; gap: 10px; }
+  .msg-quick summary::-webkit-details-marker { display: none; }
+  .msg-quick summary::before { content: ""; flex: none; width: 7px; height: 7px; margin: 0 2px 0 4px; border-right: 2px solid var(--muted); border-bottom: 2px solid var(--muted); transform: rotate(-45deg); transition: transform .15s ease; }
+  .msg-quick[open] > summary::before { transform: rotate(45deg); }
+  .cd-add-btn { height: 44px; padding: 0 16px; border-radius: 12px; font-size: 14px; }
   .cd-form { padding: 14px; gap: 12px; border: 1px solid var(--edge); }
   .cd-form > .cd-inp { flex: none; width: 100%; height: 46px; font-size: 16px; }
   .cd-row .cd-inp { height: 46px; font-size: 16px; }
   .cd-qchips { gap: 8px; }
-  .cd-qchip { height: 36px; padding: 0 13px; font-size: 13.5px; font-weight: 700; color: var(--text); }
+  .cd-qchip { height: 36px; padding: 0 13px; font-size: 14px; font-weight: 700; color: var(--text); }
   .cd-qchip.pre { background: var(--acc-soft); color: var(--acc-ink); }
   .cd-seg { display: flex; width: 100%; padding: 4px; border-radius: 13px; gap: 4px; }
   .cd-seg button { flex: 1; height: 38px; padding: 0 6px; border-radius: 10px; font-size: 14px; font-weight: 700; white-space: nowrap; }
   .cd-seg button.on { background: var(--accent); color: var(--on-fill); }
   .cd-sel { height: 46px; padding: 0 12px; border-radius: 12px; font-size: 15px; }
   #cdLunarRow .cd-sel { flex: 1; min-width: 0; }
-  .cd-chk { min-height: 44px; gap: 8px; font-size: 14.5px; white-space: nowrap; }
+  .cd-chk { min-height: 44px; gap: 8px; font-size: 15px; white-space: nowrap; }
   .cd-chk input { width: 22px; height: 22px; }
-  .cd-prev { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface); font-size: 13.5px; line-height: 1.4; color: var(--muted); }
-  .cd-prev b { flex: none; color: var(--accent); font-size: 14.5px; white-space: nowrap; }
+  .cd-prev { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 12px; border-radius: 12px; background: var(--surface); font-size: 14px; line-height: 1.4; color: var(--muted); }
+  .cd-prev b { flex: none; color: var(--accent); font-size: 15px; white-space: nowrap; }
   .cd-f-acts { gap: 10px; margin-top: 0; }
   .cd-f-acts button { height: 46px; border-radius: 13px; font-size: 15px; }
   .cd-btn-cancel { flex: none; padding: 0 22px; }
@@ -649,7 +1011,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .cd-it { display: block; padding: 0; overflow: hidden; border: 1px solid var(--edge); }
   .cd-it.past { opacity: 1; }
   .cd-it-main { width: 100%; min-height: 64px; padding: 11px 10px 11px 14px; border: none; background: transparent; color: inherit; font: inherit; text-align: left; display: flex; align-items: center; gap: 10px; cursor: pointer; }
-  .cd-it-t { font-size: 15.5px; gap: 6px; flex-wrap: nowrap; }
+  .cd-it-t { font-size: 16px; gap: 6px; flex-wrap: nowrap; }
   .cd-it-t .cd-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cd-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
   .cd-it[data-cat="birthday"] .cd-dot { background: var(--danger); }
@@ -658,7 +1020,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .cd-tag { flex: none; white-space: nowrap; }
   .cd-it-sub { font-size: 13px; margin-top: 4px; padding-left: 14px; color: var(--muted); }
   .cd-days { flex: none; margin: 0; display: flex; align-items: baseline; gap: 4px; white-space: nowrap; }
-  .cd-days small { display: inline; font-size: 12.5px; color: var(--muted); }
+  .cd-days small { display: inline; font-size: 13px; color: var(--muted); }
   .cd-days b { font-size: 22px; font-weight: 700; }
   .cd-days b i { font-style: normal; font-size: 13px; margin-left: 2px; color: var(--muted); }
   .cd-it.past .cd-name, .cd-it.past .cd-days b { color: var(--dim); }
@@ -718,7 +1080,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     .msg-compose .msg-send { flex: 1; height: 48px; }
   }
   @media (max-width: 340px) {
-    #msgHint, #cdHint { display: none; }
+    #msgHint, #cdHint, #alarmHint { display: none; }
   }
   @media (min-width: 720px) {
     body:not(.theater) { max-width: 680px; }
@@ -754,6 +1116,25 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   html[data-embed="cd"] #alarmBox, html[data-embed="cd"] #msgBox, html[data-embed="cd"] .shots, html[data-embed="cd"] .dock,
   html[data-embed="call"] #alarmBox, html[data-embed="call"] #msgBox, html[data-embed="call"] #cdBox { display: none !important; }
   html[data-embed="msg"] body, html[data-embed="cd"] body { padding-top: 6px; padding-bottom: calc(20px + env(safe-area-inset-bottom)); }
+  /* ===== 2026-12-04 手机对讲与闹钟留言页统一字号、防 iOS 自动缩放与触控热区优化 ===== */
+  #msgInput, .msg-when select, .msg-when input, .msg-quick textarea, .cd-sel { font-size: 16px; }
+  .msg-when select, .msg-when input, .vrec-cancel, .vrec-go, .msg-item .rrecall, .msg-item .rdel,
+  .msg-manage, .msg-item .rcancel, .cd-qchip, .cd-ibtn, .al-bar-acts button { height: 44px; }
+  .msg-quick summary, .al-vol-row input[type="range"] { min-height: 44px; }
+  .dev-sub, #statusText, .chip, .tile b, .shots-hd span, #msgHint, #cdHint, #alarmHint, #shotsCount,
+  .msg-item .mtime, .mtime, .msg-item .ms, .ms, .msg-src, .vrec-bar, .vrec-cancel, .vrec-go,
+  .msg-when, .msg-quick, .cd-tag, .cd-list small, .cd-days b i, .shots-empty, .ctl .lbl, .lbl,
+  .dock .hint, .hint, .al-bar-acts button, .al-tag, .al-item-sub { font-size: 14px; }
+  :root[data-theme="light"] .cd-add-btn:not(.open) { color: var(--acc-ink); }
+  @media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .cd-add-btn:not(.open) { color: var(--acc-ink); } }
+  header { padding-left: max(18px, env(safe-area-inset-left)); padding-right: max(18px, env(safe-area-inset-right)); }
+  .stage-wrap, .tiles, .shots, .msgs { padding-left: max(12px, env(safe-area-inset-left)); padding-right: max(12px, env(safe-area-inset-right)); }
+  .dock { padding-left: max(14px, env(safe-area-inset-left)); padding-right: max(14px, env(safe-area-inset-right)); }
+  .msg-time:active, .msg-who button:active, .vrec-cancel:active, .vrec-go:active, .v-pill:active,
+  .msg-manage:active, .msg-item .rrecall:active, .msg-item .rdel:active, .msg-item .rcancel:active,
+  .msg-quick button:active, .cd-add-btn:active, .cd-qchip:active, .cd-seg button:active,
+  .cd-f-acts button:active, .cd-it-main:active, .cd-ibtn:active, .cd-more:active,
+  .al-bar-acts button:active, .msg-quick summary:active { transform: scale(.96); }
 </style>
 </head>
 <body>
@@ -1479,8 +1860,8 @@ function connectWS() {
       src.buffer = abuf;
       src.connect(audioCtx.destination);
       const now = audioCtx.currentTime;
-      if (nextPlayTime < now || nextPlayTime > now + 0.35) {
-        nextPlayTime = now + 0.03;
+      if (nextPlayTime < now || nextPlayTime > now + 0.22) {
+        nextPlayTime = now + 0.025;
       }
       src.start(nextPlayTime);
       nextPlayTime += abuf.duration;
@@ -1531,14 +1912,14 @@ async function toggleCall() {
     await ensureAudioCtx();
     try {
       localStream = await navigator.mediaDevices.getUserMedia({
-        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
         video: { facingMode: facingMode, width: { ideal: 480 }, height: { ideal: 360 } }
       });
       phoneCamEnabled = true;
     } catch (err) {
       try {
         localStream = await navigator.mediaDevices.getUserMedia({
-          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+          audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
           video: false
         });
         phoneCamEnabled = false;
@@ -1562,6 +1943,7 @@ async function toggleCall() {
 
     inCall = true;
     callConfirmed = false;
+    nextPlayTime = 0;
     callSeq++;
     micEnabled = true;
     otherInCall = false;
@@ -1627,7 +2009,8 @@ async function toggleCall() {
       };
     }
     micSrcNode = audioCtx.createMediaStreamSource(localStream);
-    scriptNode = audioCtx.createScriptProcessor(2048, 1, 1);
+    const spSize = audioCtx.sampleRate > 64000 ? 2048 : 1024;
+    scriptNode = audioCtx.createScriptProcessor(spSize, 1, 1);
     muteGainNode = audioCtx.createGain();
     muteGainNode.gain.value = 0.0;
     const inRate = audioCtx.sampleRate;
@@ -2352,12 +2735,16 @@ function pickAlarmPreset(tm, lbl) {
 function renderAlarms() {
   const box = $('alarmList'), emp = $('alarmEmpty'), hint = $('alarmHint');
   if (!box || !emp || !alData) return;
-  const ring = !!alData.ringing, rInfo = alData.ringing_info || {};
+  const kLbl = { alarm: '闹钟', timer: '倒计时', reminder: '提醒' };
+  const ring = !!alData.ringing;
+  const rInfo = (alData.ringing && typeof alData.ringing === 'object') ? alData.ringing : (alData.ringing_info || {});
   const ringBar = $('alarmRingBar');
   if (ringBar) {
     ringBar.classList.toggle('on', ring);
     if (ring && $('alarmRingTxt')) {
-      $('alarmRingTxt').textContent = '闹钟正在响铃' + (rInfo.label ? '：' + rInfo.label : '');
+      const rItems = Array.isArray(rInfo.items) ? rInfo.items : [];
+      const rLbl = rInfo.label || rItems.map(x => x.label || kLbl[x.kind] || x.type || '').filter(Boolean).join('、');
+      $('alarmRingTxt').textContent = '闹钟正在响铃' + (rLbl ? '：' + rLbl : '');
     }
   }
   const missed = Array.isArray(alData.missed) ? alData.missed : [];
@@ -2365,7 +2752,7 @@ function renderAlarms() {
   if (missBar) {
     missBar.classList.toggle('on', missed.length > 0);
     if (missed.length && $('alarmMissedTxt')) {
-      $('alarmMissedTxt').textContent = `有 ${missed.length} 条漏响提醒：${missed.map(m => m.label || m.kind || '闹钟').join('、')}`;
+      $('alarmMissedTxt').textContent = `有 ${missed.length} 条漏响提醒：${missed.map(m => m.label || kLbl[m.kind] || m.kind || '闹钟').join('、')}`;
     }
   }
   if ($('alarmVolRange') && document.activeElement !== $('alarmVolRange')) {
@@ -2375,9 +2762,14 @@ function renderAlarms() {
   }
   const tones = alData.tones && typeof alData.tones === 'object' ? alData.tones : {};
   const toneKeys = Object.keys(tones);
-  if ($('alarmToneSel') && toneKeys.length) {
-    $('alarmToneSel').innerHTML = toneKeys.map(k => `<option value="${escHtml(k)}">${escHtml(tones[k])}</option>`).join('');
-    if (alData.tone && tones[alData.tone]) $('alarmToneSel').value = alData.tone;
+  const toneSel = $('alarmToneSel');
+  if (toneSel && toneKeys.length && document.activeElement !== toneSel) {
+    const nextSig = toneKeys.map(k => `${k}:${tones[k]}`).join('|');
+    if (toneSel.dataset.sig !== nextSig) {
+      toneSel.innerHTML = toneKeys.map(k => `<option value="${escHtml(k)}">${escHtml(tones[k])}</option>`).join('');
+      toneSel.dataset.sig = nextSig;
+    }
+    if (alData.tone && tones[alData.tone] && toneSel.value !== alData.tone) toneSel.value = alData.tone;
   }
   const items = Array.isArray(alData.items) ? alData.items : [];
   if (!items.length) {
@@ -2389,7 +2781,6 @@ function renderAlarms() {
   }
   emp.style.display = 'none';
   if (hint) hint.textContent = `共 ${items.length} 条闹钟`;
-  const kLbl = { alarm: '闹钟', timer: '倒计时', reminder: '提醒' };
   const rptLbl = { daily: '每天', workdays: '工作日', weekends: '周末', weekly: '每周', monthly: '每月' };
   box.innerHTML = items.map(it => {
     const idStr = String(it.id);
@@ -2397,8 +2788,9 @@ function renderAlarms() {
     const tmStr = it.when || (it.at ? msgTime(it.at) : '');
     const kTxt = kLbl[it.kind] || '闹钟';
     const rTxt = rptLbl[it.repeat] || it.repeat || '';
-    const subParts = [it.label || kTxt, it.in ? '约 ' + it.in + ' 后' : '', it.snoozed ? '贪睡中' : ''].filter(Boolean);
-    return `<div class="al-item"><div class="al-item-l"><div class="al-item-t"><span class="al-time">${escHtml(tmStr)}</span><span class="al-tag">${escHtml(rTxt || kTxt)}</span></div><div class="al-item-sub">${escHtml(subParts.join(' · ') || '闹钟提醒')}</div></div><button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="deletePhoneAlarm('${escHtml(idStr)}')">${sure ? '确定删除' : '删除'}</button></div>`;
+    const inStr = it.in ? (String(it.in).endsWith('后') ? '约 ' + it.in : '约 ' + it.in + ' 后') : '';
+    const subParts = [it.label || kTxt, inStr, it.snoozed ? '贪睡中' : ''].filter(Boolean);
+    return `<div class="al-item"><div class="al-item-l"><div class="al-item-t"><span class="al-time">${escHtml(tmStr)}</span><span class="al-tag">${escHtml(rTxt || kTxt)}</span></div><div class="al-item-sub">${escHtml(subParts.join(' · ') || '闹钟提醒')}</div></div><button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="deletePhoneAlarm(${jsAttr(idStr)})">${sure ? '确定删除' : '删除'}</button></div>`;
   }).join('');
 }
 function alarmLoadFailed() {
@@ -2429,9 +2821,10 @@ async function loadAlarms(force = false) {
   finally { clearTimeout(tid); }
 }
 async function alarmAct(action, extra = {}) {
+  const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
     const r = await fetch('api/alarms', {
-      method: 'POST', cache: 'no-store',
+      method: 'POST', cache: 'no-store', signal: ctl.signal,
       headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' },
       body: JSON.stringify({ action, ...extra })
     });
@@ -2445,6 +2838,7 @@ async function alarmAct(action, extra = {}) {
       await loadAlarms(true);
     } else toast((j && j.error) || '操作失败');
   } catch (e) { toast('网络繁忙，请稍后再试'); }
+  finally { clearTimeout(tid); }
 }
 async function savePhoneAlarm() {
   if (alBusy) return;
@@ -2462,9 +2856,10 @@ async function savePhoneAlarm() {
     payload.repeat = rVal;
   }
   alBusy = true;
+  const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
     const r = await fetch('api/alarms', {
-      method: 'POST', cache: 'no-store',
+      method: 'POST', cache: 'no-store', signal: ctl.signal,
       headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' },
       body: JSON.stringify(payload)
     });
@@ -2477,7 +2872,7 @@ async function savePhoneAlarm() {
       await loadAlarms(true);
     } else toast((j && j.error) || '创建闹钟失败');
   } catch (e) { toast('网络繁忙，请稍后再试'); }
-  finally { alBusy = false; }
+  finally { clearTimeout(tid); alBusy = false; }
 }
 async function deletePhoneAlarm(id) {
   if (alDelId !== id) {
@@ -2712,9 +3107,9 @@ function renderPhoneCds() {
     const sub = it.kind === 'countup' ? `${phCdDate(it.target_date)} 起`
       : (it.kind === 'yearly_lunar' ? `每年${(it.lunar_str || '').replace(/^农历/, '')} · ${phCdDate(it.target_date, false, true)}`
         : (it.kind === 'yearly_solar' ? `每年 · ${phCdDate(it.target_date)}` : phCdDate(it.target_date)));
-    const sure = phCdDelId === it.id, open = phCdOpenId === it.id, eid = escHtml(it.id);
+    const sure = phCdDelId === it.id, open = phCdOpenId === it.id, jid = jsAttr(it.id);
     return `<div class="cd-it${isPast ? ' past' : ''}${isTd ? ' today' : ''}${open ? ' open' : ''}" data-cat="${escHtml(it.category || 'life')}">
-      <button type="button" class="cd-it-main" aria-expanded="${open}" onclick="togglePhoneCd('${eid}')">
+      <button type="button" class="cd-it-main" aria-expanded="${open}" onclick="togglePhoneCd(${jid})">
         <div class="cd-it-l">
           <div class="cd-it-t"><i class="cd-dot"></i><span class="cd-name">${escHtml(it.title)}</span>${it.anniv_label ? `<span class="cd-tag">${escHtml(it.anniv_label)}</span>` : ''}${it.pinned ? '<span class="cd-tag pin">置顶</span>' : ''}</div>
           <div class="cd-it-sub">${escHtml(sub)}</div>
@@ -2723,15 +3118,18 @@ function renderPhoneCds() {
         <svg class="cd-chev" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="cd-it-acts">
-        <button type="button" class="cd-ibtn${it.pinned ? ' on' : ''}" onclick="pinPhoneCd('${eid}',${!it.pinned})">${it.pinned ? '取消置顶' : '置顶到屏幕主页'}</button>
-        <button type="button" class="cd-ibtn" onclick="editPhoneCd('${eid}')">编辑</button>
-        <button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="delPhoneCd('${eid}')">${sure ? '确认删除' : '删除'}</button>
+        <button type="button" class="cd-ibtn${it.pinned ? ' on' : ''}" onclick="pinPhoneCd(${jid},${!it.pinned})">${it.pinned ? '取消置顶' : '置顶到屏幕主页'}</button>
+        <button type="button" class="cd-ibtn" onclick="editPhoneCd(${jid})">编辑</button>
+        <button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="delPhoneCd(${jid})">${sure ? '确认删除' : '删除'}</button>
       </div>
     </div>`;
   }).join('') + moreHtml;
 }
 function escHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+function jsAttr(s) {
+  return escHtml(JSON.stringify(String(s == null ? '' : s)));
 }
 let phCdSeq = 0, cdPollTimer = 0;
 async function loadCds(force = false) {
@@ -2912,6 +3310,9 @@ window.tsSetTheme = pref => {
 """
 HTML_PAGE_BYTES = HTML_PAGE.encode("utf-8")
 HTML_PAGE_ETAG = f'"{hashlib.sha1(HTML_PAGE_BYTES).hexdigest()[:16]}"'
+import gzip as _ic_gzip
+HTML_PAGE_GZ = _ic_gzip.compress(HTML_PAGE_BYTES, compresslevel=6)
+HTML_PAGE_GZ_ETAG = f'"{HTML_PAGE_ETAG.strip(chr(34))}-gz"'
 
 
 _ANY_CALL = object()
@@ -2939,6 +3340,10 @@ class IntercomServer:
         self.saved_spk_vol = None
         self.saved_ambient = None
         self._last_spk_respawn = 0.0
+        self._far_rx_buf = bytearray()
+        self._far_was_active = False
+        self._call_aec = None
+        self._spk_lock = asyncio.Lock()
         self.ui_stdin_lock = asyncio.Lock()
         self.camera_lock = asyncio.Lock()
         self.mic_lock = asyncio.Lock()
@@ -2975,8 +3380,35 @@ class IntercomServer:
     def read_sensor_rot(self) -> int:
         try:
             xp, yp = self._resolve_accel_xy()
-            x = int(xp.read_text().strip())
-            y = int(yp.read_text().strip())
+            s_xp, s_yp = str(xp), str(yp)
+            if s_xp.startswith("/sys/") and s_yp.startswith("/sys/"):
+                import os as _os
+                fds = getattr(self, "_accel_rot_fds", None)
+                if not fds or fds[0] != s_xp or fds[1] != s_yp:
+                    if fds:
+                        for old_fd in (fds[2], fds[3]):
+                            try:
+                                _os.close(old_fd)
+                            except OSError:
+                                pass
+                    flags = _os.O_RDONLY | getattr(_os, "O_CLOEXEC", 0)
+                    fds = (s_xp, s_yp, _os.open(s_xp, flags), _os.open(s_yp, flags))
+                    self._accel_rot_fds = fds
+                try:
+                    x = int(_os.pread(fds[2], 32, 0).strip())
+                    y = int(_os.pread(fds[3], 32, 0).strip())
+                except OSError:
+                    for old_fd in (fds[2], fds[3]):
+                        try:
+                            _os.close(old_fd)
+                        except OSError:
+                            pass
+                    self._accel_rot_fds = None
+                    x = int(xp.read_text().strip())
+                    y = int(yp.read_text().strip())
+            else:
+                x = int(xp.read_text().strip())
+                y = int(yp.read_text().strip())
             ax, ay = abs(x), abs(y)
             # Deadband when device is lying nearly flat on its back/screen (< ~0.29g in XY plane)
             if max(ax, ay) < 150:
@@ -2999,6 +3431,29 @@ class IntercomServer:
             "flip_h": self.flip_h,
         }
 
+    @staticmethod
+    def _detect_wayland_display(runtime_dir: str = "/run/user/1000") -> str:
+        try:
+            for cand in ("wayland-1", "wayland-0"):
+                p = os.path.join(runtime_dir, cand)
+                try:
+                    if stat.S_ISSOCK(os.stat(p).st_mode):
+                        return cand
+                except OSError:
+                    pass
+            for name in sorted(os.listdir(runtime_dir)):
+                if not name.startswith("wayland-") or name.endswith(".lock"):
+                    continue
+                p = os.path.join(runtime_dir, name)
+                try:
+                    if stat.S_ISSOCK(os.stat(p).st_mode):
+                        return name
+                except OSError:
+                    pass
+        except OSError:
+            pass
+        return "wayland-1"
+
     def ubuntu_env(self):
         env = getattr(self, "_ubuntu_env", None)
         if env is None:
@@ -3008,8 +3463,8 @@ class IntercomServer:
             env["LOGNAME"] = "ubuntu"
             env["XDG_RUNTIME_DIR"] = "/run/user/1000"
             env["PULSE_SERVER"] = "unix:/run/user/1000/pulse/native"
-            env["WAYLAND_DISPLAY"] = "wayland-1"
             self._ubuntu_env = env
+        env["WAYLAND_DISPLAY"] = self._detect_wayland_display()
         return env
 
     async def send_to_ui(self, ftype: int, data: bytes, drop_if_busy: bool = False):
@@ -3031,6 +3486,10 @@ class IntercomServer:
                 pass
 
     def read_gpio_switches(self):
+        now_m = time.monotonic()
+        memo = getattr(self, "_gpio_sw_memo", None)
+        if memo is not None and (now_m - memo[0]) < 0.8:
+            return memo[1]
         shutter_closed = False
         hw_mic_muted = False
         found = 0
@@ -3049,7 +3508,9 @@ class IntercomServer:
                             break
         except Exception:
             pass
-        return shutter_closed, hw_mic_muted
+        res = (shutter_closed, hw_mic_muted)
+        self._gpio_sw_memo = (now_m, res)
+        return res
 
     def set_webkit_paused(self, paused: bool):
         if not paused and MIRROR_FLAG_PATH.exists():
@@ -3194,6 +3655,33 @@ class IntercomServer:
                         anchor_b = b if valid_b else 100
                         is_auto = mode_d.get("auto") is True and type(anchor) in (int, float) and math.isfinite(anchor) and anchor == anchor_b
                         target_bl = None
+                        if is_auto and mode_d and Path("/var/lib/thinksmart-monitor/display.json").is_file():
+                            try:
+                                als_d = json.loads(_read_regular_file(Path("/run/user/1000/thinksmart-als.json"), 4096))
+                                lux_v = als_d.get("lux") if isinstance(als_d, dict) else None
+                                at_v = als_d.get("at") if isinstance(als_d, dict) else None
+                                if (
+                                    type(lux_v) in (int, float)
+                                    and math.isfinite(lux_v)
+                                    and type(at_v) in (int, float)
+                                    and math.isfinite(at_v)
+                                    and 0.0 <= float(lux_v) <= 2000.0
+                                    and -2.0 <= time.time() - float(at_v) <= 15.0
+                                ):
+                                    lux = max(0.0, float(lux_v))
+                                    curve = ((0.1, 0), (0.35, 25), (1.0, 45), (4.0, 70), (15.0, 100))
+                                    pct = float(curve[-1][1])
+                                    if lux <= curve[0][0]:
+                                        pct = float(curve[0][1])
+                                    else:
+                                        for x0, x1 in zip(curve, curve[1:]):
+                                            if x0[0] <= lux <= x1[0]:
+                                                t = (math.log10(lux) - math.log10(x0[0])) / (math.log10(x1[0]) - math.log10(x0[0]))
+                                                pct = x0[1] + (x1[1] - x0[1]) * t
+                                                break
+                                    target_bl = 1400 + round((4095 - 1400) * max(0.0, min(100.0, pct)) / 100.0)
+                            except Exception:
+                                pass
                         if not is_auto and valid_b:
                             target_bl = 1400 + round((4095 - 1400) * max(0, min(100, b)) / 100)
                         if target_bl is None:
@@ -3240,10 +3728,10 @@ class IntercomServer:
         base_msg["shutter_closed"] = shutter_closed
         base_msg["hw_mic_muted"] = hw_mic_muted
         base_msg["in_call"] = self.in_call
+        msg_guest = {**base_msg, "is_call_owner": False}
+        msg_owner = {**base_msg, "is_call_owner": True} if self.call_owner is not None else msg_guest
         for ws in list(self.clients):
-            msg = dict(base_msg)
-            msg["is_call_owner"] = (ws is self.call_owner)
-            await self._send_json_fast(ws, msg)
+            await self._send_json_fast(ws, msg_owner if ws is self.call_owner else msg_guest)
 
     async def sync_ui_orient(self):
         data = bytes([(self.rot_deg // 90) & 3, int(self.flip_h), (self.sensor_rot // 90) & 3])
@@ -3366,7 +3854,7 @@ class IntercomServer:
                             continue
                         if payload is None:
                             payload = b"\x01" + jpg
-                        await asyncio.wait_for(ws.send_bytes(payload), timeout=0.4)
+                        await asyncio.wait_for(ws.send_bytes(payload), timeout=0.8)
                     except asyncio.TimeoutError:
                         continue
                     except Exception:
@@ -3401,7 +3889,7 @@ class IntercomServer:
                 return False
             return self._has_video_demand(shutter_closed=bool(self.read_gpio_switches()[0]))
 
-        if proc is None or proc is not self.cam_proc or not _demand_now():
+        if proc is None or proc is not self.cam_proc:
             return
         if proc.returncode is None:
             try:
@@ -3412,7 +3900,12 @@ class IntercomServer:
             rc = await asyncio.wait_for(proc.wait(), timeout=2.0)
         except Exception:
             rc = proc.returncode
-        if proc is not self.cam_proc or not _demand_now():
+        if proc is not self.cam_proc:
+            return
+        if not _demand_now():
+            async with self.camera_lock:
+                if proc is self.cam_proc:
+                    self.cam_proc, self.cam_task = None, None
             return
         now = time.monotonic()
         self.cam_restarts = [t for t in self.cam_restarts if now - t < 60] + [now]
@@ -3485,6 +3978,31 @@ class IntercomServer:
             mtask.cancel()
             await asyncio.gather(mtask, return_exceptions=True)
 
+    async def _spawn_spk_proc(self):
+        await self._kill_stale(self.spk_proc)
+        proc = await asyncio.create_subprocess_exec(
+            "/usr/bin/pacat",
+            "--playback",
+            "--device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink",
+            "--format=s16le",
+            "--rate=16000",
+            "--channels=1",
+            "--latency-msec=40",
+            user="ubuntu",
+            group="ubuntu",
+            env=self.ubuntu_env(),
+            stdin=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        if proc.stdin:
+            try:
+                proc.stdin.write(_ZERO_PCM_1280)
+                await asyncio.wait_for(proc.stdin.drain(), timeout=0.25)
+            except Exception:
+                pass
+        self.spk_proc = proc
+        return proc
+
     async def mic_read_loop(self):
         proc = self.mic_proc
         tx_buf = bytearray(1 + 1280)
@@ -3501,7 +4019,66 @@ class IntercomServer:
                     self.mic_restarts.clear()
                 if not self.listeners and not (self.in_call and self.call_owner is not None):
                     continue
-                tx_buf[1:] = _scale_pcm_s16le(pcm, 8.0)
+                if self.in_call and self.call_owner is not None:
+                    buf = getattr(self, "_far_rx_buf", None)
+                    if buf is None:
+                        buf = self._far_rx_buf = bytearray()
+                    blen = len(buf)
+                    if blen >= 1280:
+                        far_pcm = bytes(buf[:1280])
+                        del buf[:1280]
+                        self._far_was_active = True
+                    elif blen > 0:
+                        tail = _fade_out_tail_s16le(bytes(buf))
+                        buf.clear()
+                        far_pcm = tail + b"\x00" * (1280 - len(tail))
+                        self._far_was_active = False
+                    else:
+                        far_pcm = _ZERO_PCM_1280
+                        self._far_was_active = False
+
+                    spk_lock = getattr(self, "_spk_lock", None)
+                    if (self.spk_proc is None or self.spk_proc.returncode is not None) and (time.monotonic() - self._last_spk_respawn) >= 1.5:
+                        self._last_spk_respawn = time.monotonic()
+                        try:
+                            if spk_lock is not None:
+                                async with spk_lock:
+                                    if self.in_call and (self.spk_proc is None or self.spk_proc.returncode is not None):
+                                        await self._spawn_spk_proc()
+                                        aec_r = getattr(self, "_call_aec", None)
+                                        if aec_r is not None:
+                                            aec_r.reset()
+                            else:
+                                await self._spawn_spk_proc()
+                        except Exception:
+                            pass
+
+                    spk_p = self.spk_proc
+                    if spk_p is not None and spk_p.returncode is None and spk_p.stdin:
+                        try:
+                            tr = getattr(spk_p.stdin, "transport", None)
+                            if tr is None or tr.get_write_buffer_size() <= 16384:
+                                spk_p.stdin.write(far_pcm)
+                                await asyncio.wait_for(spk_p.stdin.drain(), timeout=0.25)
+                        except asyncio.TimeoutError:
+                            if self.spk_proc is spk_p:
+                                self.spk_proc = None
+                            await self._kill_stale(spk_p)
+                        except Exception:
+                            pass
+
+                    aec = getattr(self, "_call_aec", None)
+                    if aec is not None:
+                        out_pcm = await asyncio.to_thread(aec.process, pcm, far_pcm)
+                    else:
+                        out_pcm = _scale_pcm_s16le(pcm, 4.0)
+                    if len(out_pcm) >= 1280:
+                        tx_buf[1:] = out_pcm[:1280]
+                    else:
+                        tx_buf[1:1 + len(out_pcm)] = out_pcm
+                        tx_buf[1 + len(out_pcm):] = b"\x00" * (1280 - len(out_pcm))
+                else:
+                    tx_buf[1:] = _scale_pcm_s16le(pcm, 8.0)
                 targets = set(self.listeners)
                 if self.in_call and self.call_owner is not None:
                     targets.add(self.call_owner)
@@ -3510,7 +4087,7 @@ class IntercomServer:
                     try:
                         if self._ws_backpressured(ws, 32768):
                             continue
-                        await asyncio.wait_for(ws.send_bytes(tx_mv), timeout=0.25)
+                        await asyncio.wait_for(ws.send_bytes(tx_mv), timeout=0.6)
                     except asyncio.TimeoutError:
                         continue
                     except Exception:
@@ -3755,11 +4332,13 @@ class IntercomServer:
         had_stale_reset = False
         prev_amb = None
         prev_amb_owned = False
+        prev_sleep = None
         if self.in_call and (self.ui_proc is None or (self.ui_proc is not None and self.ui_proc.returncode is not None)):
             print("[intercom] Call UI died previously; resetting stale call before restarting", flush=True)
             had_stale_reset = True
             prev_amb = self.saved_ambient
             prev_amb_owned = bool(getattr(self, "saved_ambient_owned", False))
+            prev_sleep = getattr(self, "saved_sleep_session", None)
             await self._stop_call(fast=True)
         if self.in_call:
             if self.call_owner is not None and self.call_owner is not owner_ws and not self.call_owner.closed:
@@ -3788,7 +4367,7 @@ class IntercomServer:
         self.sensor_rot = self.read_sensor_rot()
         print("[intercom] Starting two-way video/audio call!", flush=True)
         self.wake_screen(hold=True)
-        self.set_webkit_paused(True)
+        await asyncio.to_thread(self.set_webkit_paused, True)
         ring_vol = None
         try:
             _rp = Path("/home/ubuntu/.local/share/thinksmart-client/alarms/ring.json")
@@ -3802,7 +4381,9 @@ class IntercomServer:
         self.saved_ambient_owned = prev_amb_owned if had_stale_reset else False
         try:
             _to = aiohttp.ClientTimeout(total=2.2)
-            async with aiohttp.ClientSession(timeout=_to, trust_env=False) as sess:
+            _sh_s = getattr(self, "local_session", None)
+            _s_cm = contextlib.nullcontext(_sh_s) if (_sh_s is not None and not _sh_s.closed) else aiohttp.ClientSession(timeout=_to, trust_env=False)
+            async with _s_cm as sess:
                 try:
                     ms_d, hs_d = await asyncio.gather(
                         self._get_json_safe(sess, "http://127.0.0.1:8091/api/music/status?lite=1", 1.5),
@@ -3813,7 +4394,12 @@ class IntercomServer:
                         if isinstance(rv, (int, float)) and not isinstance(rv, bool):
                             ms_vol_fb = f"{max(0, min(100, int(round(rv))))}%"
                         amb = ms_d.get("ambient")
-                        if isinstance(amb, dict) and isinstance(amb.get("preset"), str) and amb["preset"]:
+                        sl_sess = ms_d.get("sleep_session")
+                        self.saved_sleep_session = sl_sess if isinstance(sl_sess, dict) else (prev_sleep if had_stale_reset else None)
+                        if ms_d.get("sleep_preview") or ms_d.get("sleep_wake"):
+                            self.saved_ambient = None
+                            self.saved_ambient_owned = False
+                        elif isinstance(amb, dict) and isinstance(amb.get("preset"), str) and amb["preset"]:
                             saved_a = {"preset": amb["preset"]}
                             if isinstance(amb.get("layer"), str) and amb["layer"]:
                                 saved_a["layer"] = amb["layer"]
@@ -3836,9 +4422,15 @@ class IntercomServer:
                     async with sess.post(u, **kw) as r:
                         await r.read()
 
+                al_ringing = False
+                try:
+                    al_d = await self._get_json_safe(sess, "http://127.0.0.1:8090/api/alarms", 1.0)
+                    al_ringing = bool(isinstance(al_d, dict) and al_d.get("ringing"))
+                except Exception:
+                    al_ringing = False
                 _pause_tasks = [
                     _post_quiet("http://127.0.0.1:8090/api/end"),
-                    _post_quiet("http://127.0.0.1:8090/api/alarms/stop", json={}),
+                    _post_quiet("http://127.0.0.1:8090/api/alarms/snooze" if al_ringing else "http://127.0.0.1:8090/api/alarms/stop", json={}),
                     _post_quiet("http://127.0.0.1:8090/api/alarm-tone", json={"stop": True}),
                     _post_quiet("http://127.0.0.1:8091/api/music/control", json={"action": "pause", "source": "intercom"}),
                     _post_quiet("http://127.0.0.1:8095/api/home/messages/play", json={"stop": True}, headers={"Host": "127.0.0.1:8095"}),
@@ -3857,26 +4449,24 @@ class IntercomServer:
         self._write_call_flag(json.dumps({"vol": self.saved_spk_vol, "mute": bool(self.saved_spk_mute)}) + "\n")
         if self.saved_spk_mute:
             await self.set_speaker_mute(False)
-        await self.set_speaker_volume("85%")
+        await self.set_speaker_volume(_CALL_SPEAKER_VOL)
         if not self.read_gpio_switches()[0]:
             await self.ensure_camera_running()
-        await self.ensure_mic_running()
 
-        await self._kill_stale(self.spk_proc)
-        self.spk_proc = await asyncio.create_subprocess_exec(
-            "/usr/bin/pacat",
-            "--playback",
-            "--device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink",
-            "--format=s16le",
-            "--rate=16000",
-            "--channels=1",
-            "--latency-msec=40",
-            user="ubuntu",
-            group="ubuntu",
-            env=self.ubuntu_env(),
-            stdin=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
-        )
+        buf = getattr(self, "_far_rx_buf", None)
+        if buf is None:
+            buf = self._far_rx_buf = bytearray()
+        buf.clear()
+        self._far_was_active = False
+        old_aec = getattr(self, "_call_aec", None)
+        if old_aec is not None:
+            self._call_aec = None
+            old_aec.close()
+        self._call_aec = IntercomAec(rate=16000, delay_ms=100)
+        print(f"[intercom] Call AEC active (backend={self._call_aec._backend})", flush=True)
+
+        await self._spawn_spk_proc()
+        await self.ensure_mic_running()
 
         await self._kill_stale(self.ui_proc)
         self.ui_proc = await asyncio.create_subprocess_exec(
@@ -3886,12 +4476,20 @@ class IntercomServer:
             env=self.ubuntu_env(),
             stdin=asyncio.subprocess.PIPE,
             stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.DEVNULL,
+            stderr=None,
         )
         if owner_ws is not None and owner_ws.closed:
             raise ConnectionResetError("caller disconnected during start_call")
         await self.sync_ui_orient()
         self.ui_task = asyncio.create_task(self.ui_watch_loop())
+        if owner_ws is not None and owner_ws in self.clients:
+            shutter_closed, hw_mic_muted = self.read_gpio_switches()
+            owner_msg = self.orient_dict("status")
+            owner_msg["shutter_closed"] = shutter_closed
+            owner_msg["hw_mic_muted"] = hw_mic_muted
+            owner_msg["in_call"] = self.in_call
+            owner_msg["is_call_owner"] = True
+            await self._send_json_fast(owner_ws, owner_msg, max_buf=None, timeout=1.5)
         await self.broadcast_status()
         return True
 
@@ -3965,10 +4563,18 @@ class IntercomServer:
         self.ui_proc = None
         self.spk_proc = None
         self.ui_task = None
+        far_buf = getattr(self, "_far_rx_buf", None)
+        if far_buf is not None:
+            far_buf.clear()
+        self._far_was_active = False
+        aec_p = getattr(self, "_call_aec", None)
+        self._call_aec = None
         saved_amb = self.saved_ambient
         saved_amb_owned = getattr(self, "saved_ambient_owned", False)
+        saved_sleep_sess = getattr(self, "saved_sleep_session", None)
         self.saved_ambient = None
         self.saved_ambient_owned = False
+        self.saved_sleep_session = None
         saved_mute = getattr(self, "saved_spk_mute", None)
         self.saved_spk_mute = None
         saved_vol = self.saved_spk_vol
@@ -3978,6 +4584,8 @@ class IntercomServer:
             if ui_t and ui_t is not asyncio.current_task():
                 ui_t.cancel()
             await asyncio.gather(_kill_fast(ui_p), _kill_fast(spk_p), self.stop_mic_if_idle())
+            if aec_p is not None:
+                aec_p.close()
             if saved_vol:
                 with contextlib.suppress(Exception):
                     await self.set_speaker_volume(saved_vol)
@@ -3993,33 +4601,58 @@ class IntercomServer:
                 if m_v:
                     try:
                         v_int = max(0, min(100, int(m_v.group(1))))
-                        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=0.4 if fast else 1.2), trust_env=False) as sess:
-                            async with sess.post("http://127.0.0.1:8090/api/volume", json={"volume": v_int}) as r:
+                        _sh_s2 = getattr(self, "local_session", None)
+                        _to2 = aiohttp.ClientTimeout(total=0.4 if fast else 1.2)
+                        _s_cm2 = contextlib.nullcontext(_sh_s2) if (_sh_s2 is not None and not _sh_s2.closed) else aiohttp.ClientSession(timeout=_to2, trust_env=False)
+                        async with _s_cm2 as sess:
+                            async with sess.post("http://127.0.0.1:8090/api/volume", json={"volume": v_int}, timeout=_to2) as r:
                                 await r.read()
                     except Exception:
                         pass
             if not MIRROR_FLAG_PATH.exists():
                 self.wake_screen(hold=False)
-                self.set_webkit_paused(False)
-            if not fast and saved_amb and not MIRROR_FLAG_PATH.exists() and not Path("/run/user/1000/uxplay-audio-active").exists():
+                await asyncio.to_thread(self.set_webkit_paused, False)
+            if not fast and (saved_amb or saved_sleep_sess) and not MIRROR_FLAG_PATH.exists() and not Path("/run/user/1000/uxplay-audio-active").exists():
                 try:
-                    async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=1.5), trust_env=False) as sess:
+                    _sh_s3 = getattr(self, "local_session", None)
+                    _to3 = aiohttp.ClientTimeout(total=1.5)
+                    _s_cm3 = contextlib.nullcontext(_sh_s3) if (_sh_s3 is not None and not _sh_s3.closed) else aiohttp.ClientSession(timeout=_to3, trust_env=False)
+                    async with _s_cm3 as sess:
                         hs_d, ms_d = await asyncio.gather(
                             self._get_json_safe(sess, "http://127.0.0.1:8095/api/home/state", 1.5),
                             self._get_json_safe(sess, "http://127.0.0.1:8091/api/music/status?lite=1", 1.5),
                         )
                         if isinstance(ms_d, dict) and not ms_d.get("playing") and not ms_d.get("ambient"):
-                            allow_restore = not saved_amb_owned
-                            if saved_amb_owned and isinstance(hs_d, dict):
-                                foc_ph = ((hs_d.get("study") or {}).get("focus") or {}).get("phase")
-                                tmr_ph = ((hs_d.get("timer") or {}) if isinstance(hs_d.get("timer"), dict) else {}).get("phase")
-                                allow_restore = bool(foc_ph == "focus" or tmr_ph in ("running", "paused"))
-                            if allow_restore:
-                                async with sess.post(
-                                    "http://127.0.0.1:8095/api/home/music",
-                                    json={"action": "ambient", "rebind_owner": bool(saved_amb_owned), **saved_amb},
-                                ) as r_amb:
-                                    await r_amb.read()
+                            if saved_sleep_sess:
+                                cur_sl = ms_d.get("sleep_session")
+                                if isinstance(cur_sl, dict):
+                                    if cur_sl.get("kind") in ("playlist", "current") and ms_d.get("paused"):
+                                        async with sess.post(
+                                            "http://127.0.0.1:8091/api/music/control",
+                                            json={"action": "resume", "source": "intercom"},
+                                            timeout=_to3,
+                                        ) as r_res:
+                                            await r_res.read()
+                                    elif saved_amb:
+                                        async with sess.post(
+                                            "http://127.0.0.1:8091/api/music/ambient",
+                                            json=dict(saved_amb),
+                                            timeout=_to3,
+                                        ) as r_samb:
+                                            await r_samb.read()
+                            elif saved_amb:
+                                allow_restore = not saved_amb_owned
+                                if saved_amb_owned and isinstance(hs_d, dict):
+                                    foc_ph = ((hs_d.get("study") or {}).get("focus") or {}).get("phase")
+                                    tmr_ph = ((hs_d.get("timer") or {}) if isinstance(hs_d.get("timer"), dict) else {}).get("phase")
+                                    allow_restore = bool(foc_ph == "focus" or tmr_ph in ("running", "paused"))
+                                if allow_restore:
+                                    async with sess.post(
+                                        "http://127.0.0.1:8095/api/home/music",
+                                        json={"action": "ambient", "rebind_owner": bool(saved_amb_owned), **saved_amb},
+                                        timeout=_to3,
+                                    ) as r_amb:
+                                        await r_amb.read()
                 except Exception:
                     pass
             if not fast:
@@ -4096,9 +4729,23 @@ class IntercomServer:
                     await self.broadcast_status()
 
     async def handle_index(self, request):
+        embed_q = (request.query.get("embed") or "").strip().lower()
+        if embed_q == "msg":
+            if not _plugin_enabled("messages"):
+                return _plugin_disabled_resp(request, "家庭留言板")
+        elif embed_q == "cd":
+            if not _plugin_enabled("countdown"):
+                return _plugin_disabled_resp(request, "家庭倒数日")
+        elif not _plugin_enabled("intercom"):
+            return _plugin_disabled_resp(request, "前置摄像头可视对讲")
+        gz_b = globals().get("HTML_PAGE_GZ")
+        gz_et = globals().get("HTML_PAGE_GZ_ETAG")
+        want_gz = bool(gz_b and gz_et and accepts_gzip(request.headers.get("Accept-Encoding")))
+        use_etag = gz_et if want_gz else HTML_PAGE_ETAG
         headers = {
             "Cache-Control": "no-cache",
-            "ETag": HTML_PAGE_ETAG,
+            "ETag": use_etag,
+            "Vary": "Accept-Encoding",
             "X-Content-Type-Options": "nosniff",
             "X-Frame-Options": "SAMEORIGIN",   # 2026-11-20: 管理后台（同一网址）要嵌入本页
             "Referrer-Policy": "no-referrer",
@@ -4108,8 +4755,16 @@ class IntercomServer:
                 "media-src 'self' blob:; connect-src 'self' ws: wss:; frame-ancestors 'self'"
             ),
         }
-        if request.headers.get("If-None-Match") == HTML_PAGE_ETAG:
+        if etag_matches(request.headers.get("If-None-Match"), use_etag):
             return web.Response(status=304, headers=headers)
+        if want_gz:
+            headers["Content-Encoding"] = "gzip"
+            return web.Response(
+                body=gz_b,
+                content_type="text/html",
+                charset="utf-8",
+                headers=headers,
+            )
         return web.Response(
             body=HTML_PAGE_BYTES,
             content_type="text/html",
@@ -4118,6 +4773,8 @@ class IntercomServer:
         )
 
     async def handle_ws(self, request):
+        if not _plugin_enabled("intercom"):
+            raise web.HTTPServiceUnavailable(text="可视对讲插件已关闭")
         hdr_l = {k.lower(): v for k, v in request.headers.items()}
         if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
             raise web.HTTPForbidden()
@@ -4131,6 +4788,7 @@ class IntercomServer:
             self.all_ws.discard(ws)
             raise
 
+        guard_task = None
         try:
             if not self.clients and not self.in_call:
                 self.sensor_rot = self.read_sensor_rot()
@@ -4150,8 +4808,48 @@ class IntercomServer:
             if not shutter_closed and ws not in self.video_paused:
                 await self.ensure_camera_running()
             last_start_mono = 0.0
+            call_started_mono = 0.0
+            last_wan_chk = time.monotonic()
+            is_wan_ws = bool(request.get("ts_is_wan"))
+            is_priv_ws = bool(request.get("ts_is_privileged"))
+
+            async def _ws_guard():
+                nonlocal call_started_mono, last_wan_chk
+                while not ws.closed:
+                    await asyncio.sleep(5.0)
+                    if ws.closed:
+                        break
+                    now_g = time.monotonic()
+                    if not is_priv_ws and (now_g - last_wan_chk) >= 8.0:
+                        last_wan_chk = now_g
+                        if is_wan_ws and not _wan_access_enabled():
+                            with contextlib.suppress(Exception):
+                                await ws.close(code=1008, message=b"WAN access disabled")
+                            break
+                        if (is_wan_ws or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")) and not _wan_session_valid(request):
+                            with contextlib.suppress(Exception):
+                                await ws.close(code=1008, message=b"Session revoked")
+                            break
+                    if self.in_call and ws is self.call_owner and call_started_mono > 0 and (now_g - call_started_mono) > 1800.0:
+                        call_started_mono = 0.0
+                        with contextlib.suppress(Exception):
+                            await self.stop_call(expected_owner=ws)
+
+            guard_task = asyncio.create_task(_ws_guard())
 
             async for msg in ws:
+                now_loop_m = time.monotonic()
+                if not is_priv_ws and (now_loop_m - last_wan_chk) >= 8.0:
+                    last_wan_chk = now_loop_m
+                    if is_wan_ws and not _wan_access_enabled():
+                        await ws.close(code=1008, message=b"WAN access disabled")
+                        break
+                    if (is_wan_ws or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")) and not _wan_session_valid(request):
+                        await ws.close(code=1008, message=b"Session revoked")
+                        break
+                if self.in_call and ws is self.call_owner and call_started_mono > 0 and (now_loop_m - call_started_mono) > 1800.0:
+                    await self.stop_call(expected_owner=ws)
+                    call_started_mono = 0.0
                 if msg.type == WSMsgType.TEXT:
                     try:
                         data = json.loads(msg.data)
@@ -4177,14 +4875,16 @@ class IntercomServer:
                         last_start_mono = time.monotonic()
                         try:
                             ok = await self.start_call(owner_ws=ws)
+                            if ok:
+                                call_started_mono = time.monotonic()
                         except ConnectionResetError:
                             break
                         except Exception as exc:
                             print(f"[intercom] start_call failed: {exc}", flush=True)
-                            await self._send_json_fast(ws, {"type": "call_ended_by_device"})
+                            await self._send_json_fast(ws, {"type": "call_ended_by_device"}, timeout=1.0, max_buf=None)
                             continue
                         if not ok:
-                            await self._send_json_fast(ws, {"type": "call_busy"})
+                            await self._send_json_fast(ws, {"type": "call_busy"}, timeout=1.0, max_buf=None)
                     elif mtype == "stop_call":
                         if ws is self.call_owner or self.call_owner is None:
                             await self.stop_call(expected_owner=ws if ws is self.call_owner else None)
@@ -4212,63 +4912,22 @@ class IntercomServer:
                         if len(b) <= 1_572_865:
                             await self.send_to_ui(1, memoryview(b)[1:], drop_if_busy=True)
                     elif tag == 2 and len(b) <= 65537:
-                        if (self.spk_proc is None or self.spk_proc.returncode is not None) and (time.monotonic() - self._last_spk_respawn) >= 1.5:
-                            self._last_spk_respawn = time.monotonic()
-                            if self.spk_proc is not None and self.spk_proc.stdin:
-                                try:
-                                    self.spk_proc.stdin.close()
-                                except Exception:
-                                    pass
-                            proc = None
-                            try:
-                                proc = await asyncio.create_subprocess_exec(
-                                    "/usr/bin/pacat",
-                                    "--playback",
-                                    "--device=alsa_output.platform-c051000.sound-card.HiFi__Speaker__sink",
-                                    "--format=s16le",
-                                    "--rate=16000",
-                                    "--channels=1",
-                                    "--latency-msec=40",
-                                    user="ubuntu",
-                                    group="ubuntu",
-                                    env=self.ubuntu_env(),
-                                    stdin=asyncio.subprocess.PIPE,
-                                    stderr=asyncio.subprocess.DEVNULL,
-                                )
-                                if not self.in_call or ws is not self.call_owner or (self.spk_proc is not None and self.spk_proc.returncode is None):
-                                    if proc.stdin:
-                                        proc.stdin.close()
-                                    await self._kill_stale(proc)
-                                else:
-                                    self.spk_proc = proc
-                                    proc = None
-                            except BaseException as exc:
-                                if proc is not None:
-                                    try:
-                                        if proc.stdin:
-                                            proc.stdin.close()
-                                        proc.kill()
-                                        await proc.wait()
-                                    except Exception:
-                                        pass
-                                if isinstance(exc, asyncio.CancelledError):
-                                    raise
-                        if self.spk_proc and self.spk_proc.returncode is None:
-                            try:
-                                n = (len(b) - 1) >> 1
-                                if n > 0 and self.spk_proc.stdin:
-                                    tr = getattr(self.spk_proc.stdin, "transport", None)
-                                    if tr is not None and tr.get_write_buffer_size() > 32768:
-                                        continue
-                                    self.spk_proc.stdin.write(_scale_pcm_s16le(memoryview(b)[1:1 + n * 2], 2.5))
-                                    await asyncio.wait_for(self.spk_proc.stdin.drain(), timeout=0.5)
-                            except asyncio.TimeoutError:
-                                stale_spk = self.spk_proc
-                                self.spk_proc = None
-                                await self._kill_stale(stale_spk)
-                            except Exception:
-                                pass
+                        n = (len(b) - 1) >> 1
+                        if n > 0:
+                            scaled_far = _soft_limit_s16le(memoryview(b)[1:1 + n * 2], _CALL_SPEAKER_GAIN)
+                            buf = getattr(self, "_far_rx_buf", None)
+                            if buf is None:
+                                buf = self._far_rx_buf = bytearray()
+                            buf.extend(scaled_far)
+                            if len(buf) > 7680:
+                                drop = (len(buf) - 3840) & ~1
+                                if drop > 0:
+                                    del buf[:drop]
         finally:
+            if guard_task is not None:
+                guard_task.cancel()
+                with contextlib.suppress(BaseException):
+                    await guard_task
             self.all_ws.discard(ws)
             self.clients.discard(ws)
             self.listeners.discard(ws)
@@ -4292,6 +4951,7 @@ STUDY_PATHS = re.compile(r"^(|favicon\.svg|apple-touch-icon\.png|api/parent/(sta
 STUDY_FWD_REQ = ("content-type", "origin", "x-study-parent", "host", "if-none-match")
 STUDY_FWD_RESP = (
     "Content-Type",
+    "Vary",
     "Cache-Control",
     "ETag",
     "Referrer-Policy",
@@ -4310,24 +4970,29 @@ _ICON_CACHE = {}
 async def handle_icon(request):
     name = request.match_info["name"]
     path = ICON_DIR / name
+    now_m = time.monotonic()
+    cached = _ICON_CACHE.get(name)
     try:
-        st = os.lstat(path)
-        if not stat.S_ISREG(st.st_mode) or st.st_size > 262144:
-            raise OSError("Invalid icon")
-        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-        cached = _ICON_CACHE.get(name)
-        if cached and cached[0] == sig:
-            data = cached[1]
+        if str(ICON_DIR) == "/usr/local/share/thinksmart-intercom" and cached and len(cached) >= 4 and (now_m - cached[3]) < 2.0:
+            data, etag = cached[1], cached[2]
         else:
-            sig, data = _read_regular_bytes(path, 262144)
-            _ICON_CACHE[name] = (sig, data)
+            st = os.lstat(path)
+            if not stat.S_ISREG(st.st_mode) or st.st_size > 262144:
+                raise OSError("Invalid icon")
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+            if cached and cached[0] == sig:
+                data, etag = cached[1], cached[2]
+                _ICON_CACHE[name] = (sig, data, etag, now_m)
+            else:
+                sig, data = _read_regular_bytes(path, 262144)
+                etag = f'"{hashlib.sha1(data).hexdigest()[:16]}"'
+                _ICON_CACHE[name] = (sig, data, etag, now_m)
     except OSError:
         raise web.HTTPNotFound()
-    return web.Response(
-        body=data,
-        content_type=ICONS[name],
-        headers={"Cache-Control": "max-age=86400", "X-Content-Type-Options": "nosniff"},
-    )
+    hdrs = {"Cache-Control": "max-age=86400", "ETag": etag, "X-Content-Type-Options": "nosniff"}
+    if etag_matches(request.headers.get("If-None-Match"), etag):
+        return web.Response(status=304, headers=hdrs)
+    return web.Response(body=data, content_type=ICONS[name], headers=hdrs)
 
 
 async def handle_study_redirect(request):
@@ -4340,6 +5005,8 @@ def _via_local_tunnel(peer) -> bool:
 
 
 async def handle_study(request):
+    if not _plugin_enabled("study"):
+        return _plugin_disabled_resp(request, "书桌学习陪伴")
     tail = request.match_info.get("tail", "")
     if not STUDY_PATHS.fullmatch(tail) or request.method not in ("GET", "POST"):
         raise web.HTTPNotFound()
@@ -4352,7 +5019,9 @@ async def handle_study(request):
                 raise web.HTTPRequestEntityTooLarge(max_size=4096, actual_size=len(chunks))
         body = bytes(chunks)
     import aiohttp as _ah, contextlib as _cl, ipaddress as _ip, urllib.parse as _up
-    hdr_l = {k.lower(): v for k, v in request.headers.items()}
+    _rg = getattr(request, "get", None)
+    _pre_hdr = _rg("ts_hdr_l", None) if callable(_rg) else getattr(request, "ts_hdr_l", None)
+    hdr_l = _pre_hdr if isinstance(_pre_hdr, dict) else {k.lower(): v for k, v in request.headers.items()}
     sfs = (hdr_l.get("sec-fetch-site") or "").strip().lower()
     if sfs and sfs not in ("same-origin", "none"):
         raise web.HTTPForbidden()
@@ -4372,67 +5041,71 @@ async def handle_study(request):
                 return False
             return hn == "localhost" or "." not in hn or hn.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
 
-    _rg = getattr(request, "get", None)
+    _pre_ok = bool(_rg("ts_origin_ok", False) if callable(_rg) else getattr(request, "ts_origin_ok", False))
     allow_wan_dir = bool(_rg("ts_allow_wan_dir", False) if callable(_rg) else getattr(request, "ts_allow_wan_dir", False))
-    _peer = getattr(request, "remote", None)
-    _via_fn = globals().get("_via_local_tunnel")
-    via_tunnel = _via_fn(_peer) if _via_fn else (_peer is None or str(_peer).startswith("127.") or str(_peer) in ("::1", "::ffff:127.0.0.1"))
-    xfp = (hdr_l.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if via_tunnel else ""
-    raw_host = (hdr_l.get("host") or "").strip()
-    rh_hn = None
-    if raw_host:
-        if any(c in raw_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
-            raise web.HTTPForbidden()
-        try:
-            rh_sp = _up.urlsplit(f"//{raw_host}")
-            rh_port = rh_sp.port
-            rh_hn = (rh_sp.hostname or "").lower().rstrip(".")
-        except ValueError:
-            raise web.HTTPForbidden()
-        if not rh_hn or rh_sp.username is not None or rh_sp.password is not None or rh_sp.path or rh_sp.query or rh_sp.fragment:
-            raise web.HTTPForbidden()
-        if not allow_wan_dir and (rh_port == 18091 or xfp == "http") and not _local_hn(rh_hn):
-            raise web.HTTPForbidden()
-    xfh = (hdr_l.get("x-forwarded-host") or "").split(",")[0].strip() if (via_tunnel and rh_hn in ("127.0.0.1", "localhost", "::1")) else ""
-    in_host = xfh or raw_host
-    in_hn = None
-    if in_host:
-        if any(c in in_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
-            raise web.HTTPForbidden()
-        try:
-            in_sp = _up.urlsplit(f"//{in_host}")
-            in_port = in_sp.port
-            in_hn = (in_sp.hostname or "").lower().rstrip(".")
-        except ValueError:
-            raise web.HTTPForbidden()
-        if not in_hn or in_sp.username is not None or in_sp.password is not None or in_sp.path or in_sp.query or in_sp.fragment:
-            raise web.HTTPForbidden()
-        if not allow_wan_dir and (in_port == 18091 or xfp == "http") and not _local_hn(in_hn):
-            raise web.HTTPForbidden()
     orig = hdr_l.get("origin")
-    if orig is not None:
-        try:
-            po = _up.urlsplit(orig)
-            po_port = po.port
-        except ValueError:
-            raise web.HTTPForbidden()
-        if po.scheme not in ("http", "https") or not po.hostname or po.path or po.query or po.fragment or po.username is not None:
-            raise web.HTTPForbidden()
-        po_hn = po.hostname.lower().rstrip(".")
-        if not allow_wan_dir and po.scheme == "http" and not _local_hn(po_hn):
-            raise web.HTTPForbidden()
-        if in_hn and in_hn not in ("127.0.0.1", "localhost", "::1"):
-            if po_hn != in_hn:
+    if not _pre_ok:
+        _peer = getattr(request, "remote", None)
+        _via_fn = globals().get("_via_local_tunnel")
+        via_tunnel = _via_fn(_peer) if _via_fn else (_peer is None or str(_peer).startswith("127.") or str(_peer) in ("::1", "::ffff:127.0.0.1"))
+        xfp = (hdr_l.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if via_tunnel else ""
+        raw_host = (hdr_l.get("host") or "").strip()
+        rh_hn = None
+        if raw_host:
+            if any(c in raw_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
                 raise web.HTTPForbidden()
-            if xfp in ("http", "https") and po.scheme != xfp:
+            try:
+                rh_sp = _up.urlsplit(f"//{raw_host}")
+                rh_port = rh_sp.port
+                rh_hn = (rh_sp.hostname or "").lower().rstrip(".")
+            except ValueError:
                 raise web.HTTPForbidden()
-            def_p = 443 if po.scheme == "https" else 80
-            if (in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
+            if not rh_hn or rh_sp.username is not None or rh_sp.password is not None or rh_sp.path or rh_sp.query or rh_sp.fragment:
                 raise web.HTTPForbidden()
-        elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin"):
-            raise web.HTTPForbidden()
+            if not allow_wan_dir and (rh_port == 18091 or xfp == "http") and not _local_hn(rh_hn):
+                raise web.HTTPForbidden()
+        xfh = (hdr_l.get("x-forwarded-host") or "").split(",")[0].strip() if (via_tunnel and rh_hn in ("127.0.0.1", "localhost", "::1")) else ""
+        in_host = xfh or raw_host
+        in_hn = None
+        if in_host:
+            if any(c in in_host for c in ("/", "\\", "?", "#", "@", " ", "\t", "\r", "\n")):
+                raise web.HTTPForbidden()
+            try:
+                in_sp = _up.urlsplit(f"//{in_host}")
+                in_port = in_sp.port
+                in_hn = (in_sp.hostname or "").lower().rstrip(".")
+            except ValueError:
+                raise web.HTTPForbidden()
+            if not in_hn or in_sp.username is not None or in_sp.password is not None or in_sp.path or in_sp.query or in_sp.fragment:
+                raise web.HTTPForbidden()
+            if not allow_wan_dir and (in_port == 18091 or xfp == "http") and not _local_hn(in_hn):
+                raise web.HTTPForbidden()
+        if orig is not None:
+            try:
+                po = _up.urlsplit(orig)
+                po_port = po.port
+            except ValueError:
+                raise web.HTTPForbidden()
+            if po.scheme not in ("http", "https") or not po.hostname or po.path or po.query or po.fragment or po.username is not None:
+                raise web.HTTPForbidden()
+            po_hn = po.hostname.lower().rstrip(".")
+            if not allow_wan_dir and po.scheme == "http" and not _local_hn(po_hn):
+                raise web.HTTPForbidden()
+            if in_hn and in_hn not in ("127.0.0.1", "localhost", "::1"):
+                if po_hn != in_hn:
+                    raise web.HTTPForbidden()
+                if xfp in ("http", "https") and po.scheme != xfp:
+                    raise web.HTTPForbidden()
+                def_p = 443 if po.scheme == "https" else 80
+                if (in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
+                    raise web.HTTPForbidden()
+            elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin"):
+                raise web.HTTPForbidden()
     up = _up.urlsplit(STUDY_PARENT)
     headers = {k: v for k, v in request.headers.items() if k.lower() in STUDY_FWD_REQ and k.lower() not in ("host", "origin")}
+    # Relay the representation chosen by the upstream instead of rewriting its cache tag.
+    is_read = request.method == "GET"
+    headers["Accept-Encoding"] = (hdr_l.get("accept-encoding") or "identity") if is_read else "identity"
     if up.netloc:
         headers["Host"] = up.netloc
         if orig is not None:
@@ -4443,13 +5116,16 @@ async def handle_study(request):
         sess = (_app[_sk] if (_sk is not None and _sk in _app) else _app.get("study_session")) if _app is not None else None
         cm = _cl.nullcontext(sess) if sess else _ah.ClientSession(timeout=_ah.ClientTimeout(total=15), trust_env=False)
         async with cm as s, s.request(request.method, f"{STUDY_PARENT}/{tail}", params=request.query,
-                                      headers=headers, data=body, allow_redirects=False) as r:
+                                      headers=headers, data=body, allow_redirects=False,
+                                      auto_decompress=not is_read) as r:
             resp_chunks = bytearray()
             async for chunk in r.content.iter_chunked(65536):
                 resp_chunks.extend(chunk)
                 if len(resp_chunks) > 1048576:
                     return web.Response(status=502, text="学习陪伴响应过大", content_type="text/plain")
             out = {k: r.headers[k] for k in STUDY_FWD_RESP if k in r.headers}
+            if is_read and r.headers.get("Content-Encoding"):
+                out["Content-Encoding"] = r.headers["Content-Encoding"]
             _fr = globals().get("_admin_frameable")    # 2026-11-20: 管理后台同源嵌入（老测试只抽出本函数时没有这个助手）
             if _fr:
                 out = _fr(out)
@@ -4471,24 +5147,29 @@ def _req_allow_wan_dir(request) -> bool:
     return bool(getattr(request, "ts_allow_wan_dir", False))
 
 
-def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False) -> bool:
+def _is_local_host_name(hn: str) -> bool:
+    import ipaddress as _ip
+    if not hn or ".." in hn:
+        return False
+    try:
+        pip = _ip.ip_address(hn.split("%", 1)[0])
+        if getattr(pip, "ipv4_mapped", None) is not None:
+            pip = pip.ipv4_mapped
+        return not (pip.is_global or pip.is_multicast or pip.is_unspecified)
+    except ValueError:
+        if "%" in hn:
+            return False
+        return hn == "localhost" or "." not in hn or hn.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
+
+
+def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False, is_top_nav: bool = False) -> bool:
     import ipaddress as _ip, urllib.parse as _up
     sfs = (hdr_l.get("sec-fetch-site") or "").strip().lower()
     if sfs and sfs not in ("same-origin", "none"):
-        return False
-
-    def _local_hn(hn):
-        if not hn or ".." in hn:
+        if not (is_top_nav and sfs in ("cross-site", "same-site") and hdr_l.get("origin") is None):
             return False
-        try:
-            pip = _ip.ip_address(hn.split("%", 1)[0])
-            if getattr(pip, "ipv4_mapped", None) is not None:
-                pip = pip.ipv4_mapped
-            return not (pip.is_global or pip.is_multicast or pip.is_unspecified)
-        except ValueError:
-            if "%" in hn:
-                return False
-            return hn == "localhost" or "." not in hn or hn.endswith((".local", ".lan", ".home", ".internal", ".home.arpa"))
+
+    _local_hn = _is_local_host_name
 
     via_tunnel = _via_local_tunnel(peer)
     xfp = (hdr_l.get("x-forwarded-proto") or "").split(",")[0].strip().lower() if via_tunnel else ""
@@ -4536,11 +5217,15 @@ def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False) -> bool:
     po_hn = po.hostname.lower().rstrip(".")
     if not allow_wan_dir and po.scheme == "http" and not _local_hn(po_hn):
         return False
-    if allow_wan_dir and in_hn and in_hn not in ("127.0.0.1", "localhost", "::1"):
-        def_p = 443 if po.scheme == "https" else 80
-        return po_hn == in_hn and (po_port or def_p) == (in_port or def_p)
     if in_hn and in_hn not in ("127.0.0.1", "localhost", "::1"):
-        return po_hn == in_hn
+        if po_hn != in_hn:
+            return False
+        if xfp in ("http", "https") and po.scheme != xfp:
+            return False
+        def_p = 443 if po.scheme == "https" else 80
+        if (allow_wan_dir or in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
+            return False
+        return True
     return ((peer is None or via_tunnel) and po_hn in ("127.0.0.1", "localhost", "::1")) or (via_tunnel and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin")
 
 
@@ -4563,6 +5248,28 @@ async def keepalive_304(_req, resp):
     resp.headers.setdefault("X-Content-Type-Options", "nosniff")
     if resp.status == 304:
         resp.headers["Content-Length"] = "0"
+
+
+def _pub_msg(m):
+    d = {k: m.get(k) for k in ("id", "text", "at", "read_at")}
+    if m.get("source") == "screen":
+        d["source"] = "screen"
+    if m.get("kind") == "voice":
+        d["kind"] = "voice"
+        d["duration"] = m.get("duration") or 0
+    for k in ("who", "transcript", "tag"):   # 2026-11-12
+        if isinstance(m.get(k), str) and m.get(k):
+            d[k] = m[k][:400]
+    if isinstance(m.get("due"), (int, float)) and not isinstance(m.get("due"), bool) and math.isfinite(m["due"]) and m["due"]:
+        d["due"] = m["due"]
+        d["fired"] = bool(m.get("fired"))
+        if m.get("repeat") in ("daily", "workdays", "weekly"):
+            d["repeat"] = m["repeat"]
+            if isinstance(m.get("days"), list):
+                d["days"] = [x for x in m["days"] if type(x) is int and 1 <= x <= 7][:7]
+    if m.get("no_speech") is True:
+        d["no_speech"] = True
+    return d
 
 
 async def handle_messages(request):
@@ -4638,26 +5345,6 @@ async def handle_messages(request):
             if not isinstance(payload, dict):
                 payload = {}
                 decode_ok = False
-            def _pub_msg(m):
-                d = {k: m.get(k) for k in ("id", "text", "at", "read_at")}
-                if m.get("source") == "screen":
-                    d["source"] = "screen"
-                if m.get("kind") == "voice":
-                    d["kind"] = "voice"
-                    d["duration"] = m.get("duration") or 0
-                for k in ("who", "transcript", "tag"):   # 2026-11-12
-                    if isinstance(m.get(k), str) and m.get(k):
-                        d[k] = m[k][:400]
-                if isinstance(m.get("due"), (int, float)) and not isinstance(m.get("due"), bool) and math.isfinite(m["due"]) and m["due"]:
-                    d["due"] = m["due"]
-                    d["fired"] = bool(m.get("fired"))
-                    if m.get("repeat") in ("daily", "workdays", "weekly"):
-                        d["repeat"] = m["repeat"]
-                        if isinstance(m.get("days"), list):
-                            d["days"] = [x for x in m["days"] if type(x) is int and 1 <= x <= 7][:7]
-                if m.get("no_speech") is True:
-                    d["no_speech"] = True
-                return d
 
             if body is None:
                 out = {"messages": [_pub_msg(m) for m in (payload.get("messages") or []) if isinstance(m, dict)]}
@@ -4679,7 +5366,7 @@ async def handle_messages(request):
                 out = {"ok": bool(payload.get("ok")), "error": payload.get("error")}
                 if isinstance(m, dict):
                     out["message"] = _pub_msg(m)
-            resp = web.json_response(out, status=r_status if r_status in (200, 400, 429) else 502)
+            resp = web.json_response(out, status=r_status if r_status in (200, 400, 413, 429, 503) else 502)
             resp.headers["Cache-Control"] = "no-store"
             return resp
     except (aiohttp.ClientError, asyncio.TimeoutError):
@@ -4720,8 +5407,8 @@ async def handle_message_voice(request):
             out = {"ok": bool(payload.get("ok")) if isinstance(payload, dict) else False,
                    "error": payload.get("error") if isinstance(payload, dict) else None}
             if isinstance(m, dict):
-                out["message"] = {k: m.get(k) for k in ("id", "text", "at", "read_at", "source", "kind", "duration", "who")}
-            return web.json_response(out, status=r.status if r.status in (200, 400, 429) else 502,
+                out["message"] = _pub_msg(m)
+            return web.json_response(out, status=r.status if r.status in (200, 400, 413, 429, 503) else 502,
                                      headers={"Cache-Control": "no-store"})
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
@@ -4820,7 +5507,7 @@ async def _relay_small_post(request, home_path, limit=4096):
             except (ValueError, UnicodeDecodeError):
                 payload = {}
             return web.json_response(payload if isinstance(payload, dict) else {"ok": False},
-                                     status=r.status if r.status in (200, 400, 404) else 502, headers={"Cache-Control": "no-store"})
+                                     status=r.status if r.status in (200, 400, 404, 409, 413, 429, 503) else 502, headers={"Cache-Control": "no-store"})
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
 
@@ -4842,6 +5529,8 @@ def _client_loopback_headers(with_origin: bool = False) -> dict:
 
 
 async def handle_alarms_get(request):
+    if not _plugin_enabled("alarms"):
+        return _plugin_disabled_resp(request, "家庭闹钟提醒")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -4883,6 +5572,8 @@ async def handle_alarms_post(request):
         raise web.HTTPBadRequest()
 
     act = str(data.get("action") or "").strip()
+    if act not in ("stop", "snooze", "clear_missed") and not _plugin_enabled("alarms"):
+        return _plugin_disabled_resp(request, "家庭闹钟提醒")
     if act == "create":
         up_path = "/api/alarms/create"
         up_body = {
@@ -4927,13 +5618,15 @@ async def handle_alarms_post(request):
                 payload = {}
             return web.json_response(
                 payload if isinstance(payload, dict) else {"ok": False},
-                status=r.status if r.status in (200, 400, 404) else 502,
+                status=r.status if r.status in (200, 400, 404, 409, 413, 429, 503) else 502,
                 headers={"Cache-Control": "no-store"},
             )
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
 
 async def handle_countdowns_get(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -4959,6 +5652,8 @@ async def handle_countdowns_get(request):
 
 
 async def handle_countdown_convert(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -4969,7 +5664,7 @@ async def handle_countdown_convert(request):
     try:
         async with sess.get(f"{HOME_API}/api/home/countdowns/convert?{qs}", headers={"X-TS-Internal": "1"}) as r:
             raw = await _read_stream_bounded(r.content, 16384)
-            if len(raw) > 16384:
+            if len(raw) > 16384 or r.status not in (200, 400):
                 return web.json_response({"ok": False, "error": "换算服务不可用"}, status=502)
             return web.Response(status=r.status, body=raw, content_type="application/json", charset="utf-8", headers={"Cache-Control": "no-store"})
     except (aiohttp.ClientError, asyncio.TimeoutError):
@@ -4977,14 +5672,20 @@ async def handle_countdown_convert(request):
 
 
 async def handle_countdown_save(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     return await _relay_small_post(request, "/api/home/countdowns", 4096)
 
 
 async def handle_countdown_pin(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     return await _relay_small_post(request, "/api/home/countdowns/pin", 1024)
 
 
 async def handle_countdown_delete(request):
+    if not _plugin_enabled("countdown"):
+        return _plugin_disabled_resp(request, "家庭倒数日")
     return await _relay_small_post(request, "/api/home/countdowns/delete", 1024)
 
 
@@ -5005,6 +5706,8 @@ async def handle_tutor_redirect(request):
 
 
 async def handle_tutor_mobile(request):
+    if not _plugin_enabled("tutor"):
+        return _plugin_disabled_resp(request, "AI 黑板讲题")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5054,19 +5757,21 @@ async def handle_tutor_mobile(request):
         _po_fn = globals().get("_peer_ok")
         if (_rw_fn and _rw_fn(request)) or (_po_fn and _po_fn(_peer)):
             up_headers["X-Tutor-Entry-Base"] = f"{eff_proto}://{entry_host}"
+    is_read = request.method == "GET"
+    up_headers["Accept-Encoding"] = (hdr_l.get("accept-encoding") or "identity") if is_read else "identity"
     if "if-none-match" in hdr_l:
-        up_headers["If-None-Match"] = request.headers["If-None-Match"]
+        up_headers["If-None-Match"] = hdr_l["if-none-match"]
     if body is not None:
         up_headers["Content-Type"] = "application/json"
 
     import aiohttp as _ah, contextlib as _cl
     sess = _app_item(request, STUDY_SESSION_KEY, "study_session")
-    cm = _cl.nullcontext(sess) if sess else _ah.ClientSession(timeout=_ah.ClientTimeout(total=36), trust_env=False)
+    cm = _cl.nullcontext(sess) if sess else _ah.ClientSession(timeout=_ah.ClientTimeout(total=52), trust_env=False)
     try:
         async with cm as s, s.request(
             request.method, f"{TUTOR_API}{up_path}", params=request.query,
-            headers=up_headers, data=body, allow_redirects=False,
-            timeout=_ah.ClientTimeout(total=36 if body is not None else 20),
+            headers=up_headers, data=body, allow_redirects=False, auto_decompress=not is_read,
+            timeout=_ah.ClientTimeout(total=52 if body is not None else 20),
         ) as r:
             resp_chunks = bytearray()
             async for chunk in r.content.iter_chunked(65536):
@@ -5089,6 +5794,8 @@ async def handle_tutor_mobile(request):
                             except TypeError:
                                 srv_obj.wake_screen(hold=False)
             out_hdrs = {k: r.headers[k] for k in STUDY_FWD_RESP if k in r.headers}
+            if is_read and r.headers.get("Content-Encoding"):
+                out_hdrs["Content-Encoding"] = r.headers["Content-Encoding"]
             _fr = globals().get("_admin_frameable")    # 2026-11-20: 管理后台同源嵌入（老测试只抽出本函数时没有这个助手）
             if _fr:
                 out_hdrs = _fr(out_hdrs)
@@ -5100,11 +5807,13 @@ async def handle_tutor_mobile(request):
 
 
 async def handle_tutor_upload(request):
+    if not _plugin_enabled("tutor"):
+        return _plugin_disabled_resp(request, "AI 黑板讲题")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
-    raw = await _read_stream_bounded(request.content, 640 * 1024)
-    if not raw or len(raw) > 640 * 1024:
+    raw = await _read_stream_bounded(request.content, 2621440)
+    if not raw or len(raw) > 2621440:
         return web.json_response({"ok": False, "error": "图片过大，请重试"}, status=413)
     try:
         data = json.loads(raw.decode("utf-8"))
@@ -5147,7 +5856,7 @@ async def handle_message_delete(request):
     return await _relay_small_post(request, "/api/home/messages/delete", 1024)
 
 
-# ---- 2026-11-20 Claude：管理后台 /admin/（付总要求）。页面和接口都在 thinksmart-admin（127.0.0.1:8097），
+# ---- 2026-11-20 Claude：管理后台 /admin/。页面和接口都在 thinksmart-admin（127.0.0.1:8097），
 # 这里只原样转发，和手机页同一个网址。上传歌曲流式转发（不进内存）；完整面板的实时数据走 WebSocket。
 ADMIN_API = "http://127.0.0.1:8097"
 ADMIN_SESSION_KEY = web.AppKey("admin_session", aiohttp.ClientSession)
@@ -5158,14 +5867,21 @@ ADMIN_FWD_RESP = ("Content-Type", "Content-Length", "Content-Encoding", "Content
                   "Cache-Control", "ETag", "Last-Modified", "Location", "Retry-After", "Vary", "X-Frame-Options", "X-Content-Type-Options",
                   "Content-Security-Policy", "Referrer-Policy", "Permissions-Policy")
 ADMIN_WS_FWD = ("cookie", "origin", "user-agent", "sec-fetch-site", "x-forwarded-proto", "x-forwarded-host",
-                "x-forwarded-for", "x-real-ip", "x-ts-orig-host", "x-ts-peer", "x-ts-wan")
+                "x-forwarded-for", "x-real-ip", "x-ts-orig-host", "x-ts-peer", "x-ts-wan", "x-ts-proxy-secret")
 ADMIN_STATE_DIR = Path(os.environ.get("ADMIN_STATE", "/var/lib/thinksmart-admin"))
+_ADMIN_PROXY_SECRET_PATH = Path("/etc/thinksmart-admin-proxy.secret")
+_ADMIN_PROXY_SECRET_CACHE = {"sig": "unset", "val": ""}
 _WAN_CFG_CACHE = {"sig": "unset", "data": {}}
 _WAN_SESS_CACHE = {"sig": "unset", "data": {}}
+_WAN_AUTH_CACHE = {"sig": "unset", "data": {}}
+_DEFAULT_VPN_TUNNEL_NETS = ()
+_ADMIN_LOCAL_CONF_PATH = Path("/etc/systemd/system/thinksmart-admin.service.d/local.conf")
+_VPN_NETS_CACHE = {"key": None, "nets": ()}
 _ADMIN_WS = {"n": 0}
 _ADMIN_WS_OPEN = set()
 _ADMIN_HTTP_REQS = set()
-# 付总定的规矩（2026-11-20）：对讲页和管理后台默认仅限 VPS 隧道（本机）或家里局域网（2026-11-23 加公网外网开关）。
+_ADMIN_HTTP_SLOTS = set()
+# 访问控制规则（2026-11-20）：对讲页和管理后台默认仅限 VPS 隧道（本机）或家里局域网（2026-11-23 加公网外网开关）。
 _LAN_NETS = ("127.0.0.0/8", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "::1/128", "fe80::/10", "fc00::/7")
 
 
@@ -5195,10 +5911,174 @@ def _wan_access_enabled() -> bool:
     return bool(isinstance(d, dict) and d.get("enabled"))
 
 
+def _auth_password_configured() -> bool:
+    d = _read_cached_admin_json("auth.json", _WAN_AUTH_CACHE, {})
+    return bool(isinstance(d, dict) and d)
+
+
+def _load_vpn_tunnel_nets() -> tuple:
+    import ipaddress as _ip
+    if "ADMIN_VPN_TUNNEL_NETS" in os.environ:
+        env_raw = os.environ["ADMIN_VPN_TUNNEL_NETS"].strip()
+        cache_key = ("env", env_raw)
+        if _VPN_NETS_CACHE["key"] == cache_key:
+            return _VPN_NETS_CACHE["nets"]
+    else:
+        conf_p = _ADMIN_LOCAL_CONF_PATH
+        try:
+            st = conf_p.stat()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        cache_key = ("file", sig)
+        if _VPN_NETS_CACHE["key"] == cache_key:
+            return _VPN_NETS_CACHE["nets"]
+        env_raw = ""
+        if sig is not None:
+            with contextlib.suppress(OSError):
+                for line in conf_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    ls = line.strip()
+                    if "ADMIN_VPN_TUNNEL_NETS=" in ls and not ls.startswith("#"):
+                        rhs = ls.split("ADMIN_VPN_TUNNEL_NETS=", 1)[1].strip().strip('"').strip("'")
+                        if rhs:
+                            env_raw = rhs
+                            break
+    raw_items = list(_DEFAULT_VPN_TUNNEL_NETS) + [x.strip() for x in env_raw.split(",") if x.strip()]
+    nets = []
+    for item in raw_items:
+        with contextlib.suppress(ValueError):
+            nets.append(_ip.ip_network(item, strict=False))
+    _VPN_NETS_CACHE["key"] = cache_key
+    _VPN_NETS_CACHE["nets"] = tuple(nets)
+    return _VPN_NETS_CACHE["nets"]
+
+
+def _headers_match_trusted_vpn(headers, peer=None) -> bool:
+    nets = _load_vpn_tunnel_nets()
+    if not nets or headers is None:
+        return False
+    import ipaddress as _ip, urllib.parse as _up
+    if not _via_local_tunnel(peer):
+        return False
+    if _has_wan_header(headers):
+        return False
+    if (headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() != "https":
+        return False
+    raw_host = (headers.get("Host") or "").strip()
+    xfh = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    eff_host = raw_host
+    try:
+        rh_hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
+    except ValueError:
+        rh_hn = ""
+    if xfh and rh_hn in ("127.0.0.1", "localhost", "::1", ""):
+        eff_host = xfh
+    try:
+        port = _up.urlsplit(f"//{eff_host}").port
+    except ValueError:
+        return False
+    if port != 18443:
+        return False
+    client_ip_raw = ((headers.get("X-Real-IP") or "").strip() or (headers.get("X-Forwarded-For") or "").split(",")[-1].strip())
+    if not client_ip_raw:
+        return False
+    try:
+        ip = _ip.ip_address(client_ip_raw.split("%", 1)[0].strip())
+    except ValueError:
+        return False
+    if getattr(ip, "ipv4_mapped", None) is not None:
+        ip = ip.ipv4_mapped
+    return any(ip in net for net in nets)
+
+
+def _host_is_wan(headers, peer=None, is_trusted_vpn: bool = False) -> bool:
+    """Detect reverse proxies (LAN Lucky/Nginx IPv6 or local loopback FRP/Cloudflared/non-whitelisted :18443)."""
+    if is_trusted_vpn or headers is None:
+        return False
+    import ipaddress as _ip, urllib.parse as _up
+    xfh_raw = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
+    for raw_h in ((headers.get("Host") or "").strip(), xfh_raw):
+        if not raw_h:
+            continue
+        try:
+            hn = (_up.urlsplit(f"//{raw_h}").hostname or "").lower().rstrip(".")
+        except ValueError:
+            continue
+        if hn and not _is_local_host_name(hn):
+            return True
+    if _via_local_tunnel(peer):
+        for ip_hdr in (
+            (headers.get("X-Real-IP") or "").strip(),
+            (headers.get("X-Forwarded-For") or "").split(",")[-1].strip(),
+        ):
+            if not ip_hdr:
+                continue
+            try:
+                _ip.ip_address(ip_hdr.split("%", 1)[0].strip())
+            except ValueError:
+                continue
+            if not _peer_ok(ip_hdr):
+                return True
+    return False
+
+
+def _is_trusted_vpn_tunnel(request) -> bool:
+    return _headers_match_trusted_vpn(request.headers, getattr(request, "remote", None))
+
+
+def _is_direct_loopback_internal(request) -> bool:
+    """True only for local loopback service calls without proxy headers (e.g. thinksmart-tutor -> /ws)."""
+    import urllib.parse as _up
+    peer = getattr(request, "remote", None)
+    if not _via_local_tunnel(peer):
+        return False
+    h = request.headers
+    if any(k in h for k in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-TS-WAN")):
+        return False
+    raw_host = (h.get("Host") or "").strip()
+    if raw_host:
+        try:
+            rh_hn = (_up.urlsplit(f"//{raw_host}").hostname or "").lower().rstrip(".")
+        except ValueError:
+            return False
+        if rh_hn not in ("127.0.0.1", "localhost", "::1"):
+            return False
+    orig = h.get("Origin")
+    if orig is not None:
+        try:
+            po_hn = (_up.urlsplit(orig).hostname or "").lower().rstrip(".")
+        except ValueError:
+            return False
+        if po_hn not in ("127.0.0.1", "localhost", "::1"):
+            return False
+    return True
+
+
+def _extract_cookie_candidates(request, names=("ts_wan", "ts_admin")) -> list[str]:
+    out = []
+    hdrs = getattr(request, "headers", None)
+    raw_hdr = (hdrs.get("Cookie") if hdrs is not None else "") or ""
+    for part in raw_hdr.split(";"):
+        if "=" not in part:
+            continue
+        k, v = part.split("=", 1)
+        if k.strip() in names:
+            val = v.strip().strip('"')
+            if val and val not in out:
+                out.append(val)
+    ck = getattr(request, "cookies", None)
+    if ck is not None:
+        for nm in names:
+            cval = ck.get(nm)
+            if cval and cval not in out:
+                out.append(cval)
+    return out
+
+
 def _wan_session_valid(request) -> bool:
     sess_map = None
     now = int(time.time())
-    for tok in (request.cookies.get("ts_wan"), request.cookies.get("ts_admin")):
+    for tok in _extract_cookie_candidates(request):
         if not tok or not isinstance(tok, str) or len(tok) > 200:
             continue
         if sess_map is None:
@@ -5235,21 +6115,62 @@ def _peer_ok(remote) -> bool:
     return any(ip in net for net in _LAN_NET_OBJS)
 
 
+def _has_wan_header(headers) -> bool:
+    vals = headers.getall("X-TS-WAN", ()) if hasattr(headers, "getall") else (
+        (headers.get("X-TS-WAN"),) if headers.get("X-TS-WAN") is not None else ()
+    )
+    return any(part.strip() not in ("", "0") for raw in vals for part in str(raw).split(","))
+
+
+def _get_admin_proxy_secret() -> str:
+    p = _ADMIN_PROXY_SECRET_PATH
+    now_m = time.monotonic()
+    use_memo = (_ADMIN_PROXY_SECRET_PATH == Path("/etc/thinksmart-admin-proxy.secret"))
+    if use_memo and _ADMIN_PROXY_SECRET_CACHE.get("sig") is not None and (now_m - float(_ADMIN_PROXY_SECRET_CACHE.get("checked_mono") or 0.0)) < 1.5:
+        return _ADMIN_PROXY_SECRET_CACHE.get("val", "")
+    try:
+        if p.parent.is_symlink() or p.is_symlink():
+            return ""
+        st = p.lstat()
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+    except OSError:
+        _ADMIN_PROXY_SECRET_CACHE["sig"] = None
+        _ADMIN_PROXY_SECRET_CACHE["val"] = ""
+        _ADMIN_PROXY_SECRET_CACHE["checked_mono"] = now_m
+        return ""
+    if sig != _ADMIN_PROXY_SECRET_CACHE["sig"]:
+        val = ""
+        with contextlib.suppress(OSError, ValueError):
+            if stat.S_ISREG(st.st_mode) and st.st_size <= 512:
+                val = p.read_text(encoding="utf-8", errors="ignore").strip()
+        _ADMIN_PROXY_SECRET_CACHE["sig"] = sig
+        _ADMIN_PROXY_SECRET_CACHE["val"] = val
+    _ADMIN_PROXY_SECRET_CACHE["checked_mono"] = now_m
+    return _ADMIN_PROXY_SECRET_CACHE["val"]
+
+
 def _admin_fwd_headers(headers, peer: str) -> dict:
     """转给管理后台的请求头。隧道来的（本机地址）保留 nginx 加的访问者 IP；局域网直连的不信这些头，只报连接地址。"""
     via_tunnel = bool(peer) and _via_local_tunnel(peer)
+    trusted_vpn = _headers_match_trusted_vpn(headers, peer)
+    wan_host = _host_is_wan(headers, peer, is_trusted_vpn=trusted_vpn)
     fwd = {}
     for k, v in headers.items():
         kl = k.lower()
-        if kl not in ADMIN_FWD_REQ:
+        if kl not in ADMIN_FWD_REQ or kl in ("x-ts-wan", "x-ts-proxy-secret"):
             continue
-        if not via_tunnel and (kl.startswith("x-forwarded-") or kl == "x-real-ip" or kl == "x-ts-wan"):
+        if not via_tunnel and (kl.startswith("x-forwarded-") or kl == "x-real-ip"):
             continue
         fwd[k] = v
-    if not _peer_ok(peer):
+    if not via_tunnel and wan_host and (headers.get("X-Forwarded-Proto") or "").split(",")[0].strip().lower() == "https":
+        fwd["X-Forwarded-Proto"] = "https"
+    if (via_tunnel and _has_wan_header(headers)) or not _peer_ok(peer) or wan_host:
         fwd["X-TS-WAN"] = "1"
     fwd["X-TS-Orig-Host"] = headers.get("Host", "")
     fwd["X-TS-Peer"] = str(peer or "")
+    proxy_sec = _get_admin_proxy_secret()
+    if proxy_sec:
+        fwd["X-TS-Proxy-Secret"] = proxy_sec
     return fwd
 
 
@@ -5280,12 +6201,15 @@ async def handle_admin(request):
         raise web.HTTPServiceUnavailable()
     raw_path = request.raw_path
     path_only = raw_path.partition("?")[0]
+    unq_path = urllib.parse.unquote(path_only)
     if (
         not raw_path.startswith("/admin/")
-        or any(c in raw_path for c in ("\\", "\r", "\n", " "))
+        or "//" in path_only
+        or any(c in raw_path for c in ("\\", "\x00", "\r", "\n", " ", "#"))
+        or any(c in unq_path for c in ("\\", "\x00", "\r", "\n"))
         or "%2e" in path_only.lower()
         or "/.." in path_only
-        or ".." in urllib.parse.unquote(path_only).split("/")
+        or any(p in (".", "..") for p in unq_path.split("/"))
     ):
         raise web.HTTPNotFound()
     fwd = _admin_fwd_headers(request.headers, request.remote or "")
@@ -5299,6 +6223,10 @@ async def handle_admin(request):
         body = _body()
     else:
         fwd = {k: v for k, v in fwd.items() if k.lower() not in ("content-length", "content-type")}
+    if len(_ADMIN_HTTP_SLOTS) >= 24:
+        return web.json_response({"ok": False, "error": "后台并发请求过多，请稍后重试"}, status=429)
+    slot = object()
+    _ADMIN_HTTP_SLOTS.add(slot)
     out = None
     try:
         async with sess.request(request.method, _admin_url(raw_path), headers=fwd, data=body,
@@ -5364,6 +6292,8 @@ async def handle_admin(request):
                 request.transport.close()
             return out
         return web.json_response({"ok": False, "error": "管理后台暂时没有响应"}, status=502)
+    finally:
+        _ADMIN_HTTP_SLOTS.discard(slot)
 
 
 async def _admin_ws(request, sess, raw_path, fwd):
@@ -5402,13 +6332,31 @@ async def _admin_ws(request, sess, raw_path, fwd):
                     break
     t1 = asyncio.ensure_future(_pump(ws, up))
     t2 = asyncio.ensure_future(_pump(up, ws))
+    tasks = {t1, t2}
+    t_rev = None
+    is_wan_ws = bool(request.get("ts_is_wan"))
+    is_priv_ws = bool(request.get("ts_is_privileged"))
+    if not is_priv_ws:
+        async def _watch_wan_revoked():
+            with contextlib.suppress(asyncio.CancelledError):
+                while not ws.closed and not up.closed:
+                    await asyncio.sleep(8.0)
+                    need_sess = is_wan_ws or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")
+                    if (is_wan_ws and not _wan_access_enabled()) or (need_sess and not _wan_session_valid(request)):
+                        with contextlib.suppress(Exception):
+                            await ws.close(code=4401, message=b"revoked")
+                        with contextlib.suppress(Exception):
+                            await up.close()
+                        break
+        t_rev = asyncio.ensure_future(_watch_wan_revoked())
+        tasks.add(t_rev)
     try:
-        await asyncio.wait({t1, t2}, return_when=asyncio.FIRST_COMPLETED)
+        await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
     finally:
         _ADMIN_WS_OPEN.discard(pair)
-        for t in (t1, t2):
+        for t in tasks:
             t.cancel()
-        await asyncio.gather(t1, t2, return_exceptions=True)
+        await asyncio.gather(*tasks, return_exceptions=True)
         _ADMIN_WS["n"] -= 1
         with contextlib.suppress(Exception):
             await up.close()
@@ -5417,19 +6365,36 @@ async def _admin_ws(request, sess, raw_path, fwd):
     return ws
 
 
+_IC_STATUS_MEMO = {"key": None, "body": b"", "etag": ""}
+
+
 async def handle_intercom_status(request):
-    hdr_l = {k.lower(): v for k, v in request.headers.items()}
-    if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
+    rg = getattr(request, "get", None)
+    hdr_l = (rg("ts_hdr_l") if callable(rg) else None) or {k.lower(): v for k, v in request.headers.items()}
+    pre_ok = bool(rg("ts_origin_ok", False) if callable(rg) else False)
+    if hdr_l.get("x-intercom-msg") != "1" or (not pre_ok and not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request))):
         raise web.HTTPForbidden()
     srv = _app_item(request, INTERCOM_SRV_KEY, "intercom_srv")
     if srv is None:
         raise web.HTTPServiceUnavailable()
     shutter_closed, hw_mic_muted = srv.read_gpio_switches()
-    return web.json_response({
-        "ok": True, "in_call": bool(srv.in_call), "viewers": len(srv.clients), "listeners": len(srv.listeners),
-        "shutter_closed": bool(shutter_closed), "hw_mic_muted": bool(hw_mic_muted),
-        "mirroring": MIRROR_FLAG_PATH.exists(),
-    }, headers={"Cache-Control": "no-store"})
+    mir = MIRROR_FLAG_PATH.exists()
+    skey = (bool(srv.in_call), len(srv.clients), len(srv.listeners), bool(shutter_closed), bool(hw_mic_muted), mir)
+    if _IC_STATUS_MEMO["key"] == skey and _IC_STATUS_MEMO["etag"]:
+        raw_b, etag = _IC_STATUS_MEMO["body"], _IC_STATUS_MEMO["etag"]
+    else:
+        raw_b = json.dumps({
+            "ok": True, "in_call": skey[0], "viewers": skey[1], "listeners": skey[2],
+            "shutter_closed": skey[3], "hw_mic_muted": skey[4], "mirroring": mir,
+        }, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"ics-{hashlib.blake2b(raw_b, digest_size=6).hexdigest()}"'
+        _IC_STATUS_MEMO["key"] = skey
+        _IC_STATUS_MEMO["body"] = raw_b
+        _IC_STATUS_MEMO["etag"] = etag
+    hdrs = {"Cache-Control": "no-store", "ETag": etag}
+    if hdr_l.get("if-none-match") == etag:
+        return web.Response(status=304, headers=hdrs)
+    return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
 
 async def main():
@@ -5475,37 +6440,117 @@ async def main():
     async def intercom_guard(request, handler):
         if shutting_down[0]:
             raise web.HTTPServiceUnavailable()
+        is_trusted_vpn = _is_trusted_vpn_tunnel(request)
         via_tun = _via_local_tunnel(request.remote)
-        wan_hdr = via_tun and request.headers.get("X-TS-WAN") == "1"
+        wan_hdr = via_tun and _has_wan_header(request.headers)
         wan_dir = False
+        wan_host = False
+        wan_en_cache = None
         if not _peer_ok(request.remote):        # 2026-11-20: 只放行隧道（本机）和家里局域网（开启外网开关后放行受控公网）
-            if not _wan_access_enabled():
+            wan_en_cache = _wan_access_enabled()
+            if not wan_en_cache:
                 raise web.HTTPForbidden()
             wan_dir = True
+        elif _host_is_wan(request.headers, request.remote, is_trusted_vpn=is_trusted_vpn):
+            wan_host = True
         p_req = request.path
         is_admin_p = (p_req == "/admin" or p_req.startswith("/admin/"))
-        if wan_hdr or wan_dir:
-            if not _wan_access_enabled():
-                if is_admin_p:
+        is_wan_req = bool(wan_hdr or wan_dir or wan_host)
+        request["ts_is_wan"] = is_wan_req
+        hdr_l = {k.lower(): v for k, v in request.headers.items()}
+        sfd = (hdr_l.get("sec-fetch-dest") or "").strip().lower()
+        sfm = (hdr_l.get("sec-fetch-mode") or "").strip().lower()
+        is_ws_upg = (hdr_l.get("upgrade") or "").strip().lower() == "websocket"
+        is_api_p = p_req.startswith(("/api/", "/admin/api/", "/study/api/", "/tutor/api/")) or p_req == "/ws"
+        is_top_nav = (
+            request.method in ("GET", "HEAD")
+            and not is_ws_upg
+            and not is_api_p
+            and sfm == "navigate"
+            and sfd == "document"
+        )
+        if is_wan_req:
+            if wan_en_cache is None:
+                wan_en_cache = _wan_access_enabled()
+            if not wan_en_cache:
+                if is_admin_p or is_top_nav:
                     if p_req.startswith("/admin/api/"):
                         return web.json_response({"ok": False, "error": "外网访问未开启"}, status=403, headers={"Cache-Control": "no-store"})
                     return web.Response(
                         status=403, content_type="text/html", charset="utf-8", headers={"Cache-Control": "no-store"},
-                        text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1'><title>外网访问未开启</title><body style='font-family:system-ui;background:#0b0f17;color:#eef2f8;display:grid;place-items:center;min-height:90vh;margin:0;padding:24px;text-align:center'><div style='max-width:360px;background:#141a26;border:1px solid rgba(255,255,255,.1);border-radius:20px;padding:24px'><h3 style='margin:0 0 10px'>外网访问未开启</h3><p style='margin:0;color:#8a93a6;font-size:14px;line-height:1.6'>当前管理后台仅限家里内网及专属隧道访问。如需从公网访问，请先在内网进入后台打开「外网访问」按钮。</p></div></body>",
+                        text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台默认仅限局域网访问。如需通过公网域名、IPv6 或反向代理远程访问，请先在局域网登录管理后台，开启「外网访问」开关。</p></div></body>",
                     )
                 raise web.HTTPForbidden()
-            if not is_admin_p and not _wan_session_valid(request):
-                raise web.HTTPForbidden()
-        allow_wan_dir = ((wan_dir or wan_hdr) and (is_admin_p or _wan_session_valid(request)))
+        is_privileged = _is_direct_loopback_internal(request) or is_trusted_vpn
+        request["ts_is_privileged"] = is_privileged
+        if not is_privileged and request.method in ("GET", "HEAD") and not is_ws_upg:
+            redir = None
+            if p_req in ("/home", "/home/"):
+                redir = "/admin/#call"
+            elif p_req == "/study":
+                redir = "/admin/#study"
+            elif p_req == "/tutor":
+                redir = "/admin/#tutor"
+            elif p_req in ("/", "/study/", "/tutor/"):
+                em_q = (request.query.get("embed") or "").strip().lower()
+                if not em_q or sfd == "document":
+                    if p_req == "/":
+                        redir = f"/admin/#{em_q}" if em_q in ("msg", "cd") else "/admin/#call"
+                    elif p_req == "/study/":
+                        redir = "/admin/#study"
+                    else:
+                        redir = "/admin/#tutor"
+            if redir is not None:
+                if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=bool(is_wan_req), is_top_nav=is_top_nav):
+                    raise web.HTTPForbidden()
+                raise web.HTTPFound(redir)
+        wan_sess_ok = None
+        need_auth = is_wan_req or _auth_password_configured() or ADMIN_STATE_DIR == Path("/var/lib/thinksmart-admin")
+        if not is_admin_p:
+            if not is_privileged and p_req not in ("/favicon.svg", "/apple-touch-icon.png"):
+                if need_auth:
+                    wan_sess_ok = _wan_session_valid(request)
+                    if not wan_sess_ok:
+                        raise web.HTTPForbidden()
+        else:
+            if "//" in p_req:
+                raise web.HTTPNotFound()
+            is_pub_admin = (
+                (request.method in ("GET", "HEAD") and p_req in ("/admin", "/admin/", "/admin/favicon.svg", "/admin/icon.png", "/admin/api/session"))
+                or (request.method == "POST" and p_req == "/admin/api/login")
+            )
+            if not is_privileged and need_auth and not is_pub_admin:
+                wan_sess_ok = _wan_session_valid(request)
+                if not wan_sess_ok:
+                    p_low = p_req.lower()
+                    if p_low.startswith("/admin/api/"):
+                        return web.json_response({"ok": False, "error": "请先登录", "login": True}, status=401, headers={"Cache-Control": "no-store"})
+                    if p_low == "/admin/clash-ui" or p_low.startswith("/admin/clash-ui/"):
+                        raise web.HTTPFound("/admin/#clash")
+                    raise web.HTTPNotFound()
+        allow_wan_dir = bool(is_wan_req and (is_admin_p or (wan_sess_ok if wan_sess_ok is not None else _wan_session_valid(request))))
         request["ts_allow_wan_dir"] = allow_wan_dir
-        if not _msg_origin_ok({k.lower(): v for k, v in request.headers.items()}, request.remote, allow_wan_dir=allow_wan_dir):
+        if not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=allow_wan_dir, is_top_nav=is_top_nav):
             raise web.HTTPForbidden()
+        request["ts_hdr_l"] = hdr_l
+        request["ts_origin_ok"] = True
         return await handler(request)
+
+    async def handle_home_redirect(request):
+        qs = f"?{request.query_string}" if request.query_string else ""
+        raise web.HTTPFound(f"/{qs}")
 
     app = web.Application(client_max_size=768 * 1024, middlewares=[intercom_guard])
     app.on_response_prepare.append(keepalive_304)
-    app[STUDY_SESSION_KEY] = aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=15), trust_env=False)
+    app[STUDY_SESSION_KEY] = aiohttp.ClientSession(
+        timeout=aiohttp.ClientTimeout(total=15),
+        trust_env=False,
+        connector=aiohttp.TCPConnector(limit=16, keepalive_timeout=20.0),
+    )
+    srv.local_session = app[STUDY_SESSION_KEY]
     app.router.add_get("/", srv.handle_index)
+    app.router.add_get("/home", handle_home_redirect)
+    app.router.add_get("/home/", handle_home_redirect)
     app.router.add_get("/ws", srv.handle_ws)
     app.router.add_get(r"/{name:favicon\.svg|apple-touch-icon\.png}", handle_icon)
     app.router.add_get("/study", handle_study_redirect)
@@ -5534,7 +6579,11 @@ async def main():
     app.router.add_get("/admin", handle_admin_redirect)
     app.router.add_route("*", "/admin/{tail:.*}", handle_admin)
     app[ADMIN_SESSION_KEY] = aiohttp.ClientSession(
-        timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=3600), trust_env=False, auto_decompress=False)
+        timeout=aiohttp.ClientTimeout(total=None, sock_connect=5, sock_read=3600),
+        trust_env=False,
+        auto_decompress=False,
+        connector=aiohttp.TCPConnector(limit=24, keepalive_timeout=20.0),
+    )
 
     async def _close_study_session(app_obj):
         sess = _app_item(app_obj, STUDY_SESSION_KEY, "study_session")
@@ -5552,11 +6601,17 @@ async def main():
 
     runner = web.AppRunner(app, access_log=None, shutdown_timeout=3.0)
     await runner.setup()
-    # 2026-11-20 Claude（付总要求：VPS 节点或局域网两种进法）：除了隧道用的本机地址，也在家里局域网的 IPv4 上监听；
+    # 2026-11-20 Claude（需求约定：VPS 节点或局域网两种进法）：除了隧道用的本机地址，也在家里局域网的 IPv4 上监听；
     # 只开 IPv4（设备有公网 IPv6，不能开），来源由 intercom_guard 的 _peer_ok 只放行本机和私网地址。
     site = web.TCPSite(runner, "0.0.0.0", 18091)
     await site.start()
     print("[intercom] Listening on http://0.0.0.0:18091 (loopback tunnel + home LAN only)", flush=True)
+    def _trim_intercom_heap():
+        with contextlib.suppress(Exception):
+            import ctypes, gc
+            gc.collect()
+            ctypes.CDLL("libc.so.6").malloc_trim(0)
+    asyncio.get_running_loop().call_later(1.5, _trim_intercom_heap)
     status_task = asyncio.create_task(srv.status_loop())
     stopping = asyncio.Event()
     loop = asyncio.get_running_loop()

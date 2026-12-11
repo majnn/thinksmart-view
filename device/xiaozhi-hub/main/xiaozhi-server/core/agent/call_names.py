@@ -11,6 +11,7 @@
 
 import asyncio
 import hashlib
+import json
 import os
 import re
 import stat
@@ -43,8 +44,11 @@ def one_segment(text: str) -> str:
 
 # "嘿"常被识别成 he，有时后面还带一个日文假名，偶尔只剩一个 h（实测 "He cloud."、"Heい cloud。"、"H, cloud."）
 _PREFIXES = ["hiigh", "high", "hey", "hei", "hai", "hi", "he", "h", "嗨", "嘿"]
-# 单个 h 后面必须是停顿，否则 "hello"、"haiku" 这类词开头的 h 会被当成招呼语
-_PREFIX = "(?:" + "|".join(p if p != "h" else r"h(?=[\s,，.。!！?？、~～])" for p in _PREFIXES) + r")[\u3040-\u30ff]*"
+# 英文招呼词后面不能紧接英文字母（避免 "Haiku"、"Hermes"、"Hello" 开头被截断成 "ku"、"rmes"）
+_PREFIX = "(?:" + "|".join(
+    r"h(?=[\s,，.。!！?？、~～])" if p == "h" else (p + r"(?![\u3040-\u30ff]*[a-zA-Z])" if p.isascii() else p)
+    for p in _PREFIXES
+) + r")[\u3040-\u30ff]*"
 _SEP = r"[\s,，.。!！?？、~～]*"
 
 
@@ -126,7 +130,7 @@ class Learner:
     def start(self, session_id=None, count: int = 3, timeout: float = 90, target: str = None) -> None:
         """target：给哪个模型录入（只是记下来给后台页面用）。"""
         with self._lock:
-            self._state = {"session_id": session_id, "count": count, "until": time.time() + timeout, "samples": [],
+            self._state = {"session_id": session_id, "count": count, "until": time.monotonic() + timeout, "samples": [],
                            "target": target}
 
     def stop(self) -> None:
@@ -140,21 +144,24 @@ class Learner:
             if not st:
                 return {"active": False, "samples": [], "count": 0, "session_id": None, "seconds_left": 0,
                         "target": None}
-            left = max(0, int(st["until"] - time.time()))
+            left = max(0, int(st["until"] - time.monotonic()))
             active = left > 0 and len(st["samples"]) < st["count"]
             return {"active": active, "samples": list(st["samples"]), "count": st["count"],
                     "session_id": st["session_id"], "seconds_left": left if active else 0,
                     "target": st.get("target")}
 
     def capture(self, session_id: str, text: str):
-        """录入中且是目标设备时记下这句话，返回 (第几遍, 一共几遍)；否则返回 None。"""
+        """录入中且是目标设备时记下这句话，返回 (第几遍, 一共几遍)；仅说招呼语无有效称呼返回 (0, total)；否则返回 None。"""
         with self._lock:
             st = self._state
-            if not st or time.time() > st["until"] or len(st["samples"]) >= st["count"]:
+            if not st or time.monotonic() > st["until"] or len(st["samples"]) >= st["count"]:
                 return None
             if st["session_id"] and st["session_id"] != session_id:
                 return None
-            st["samples"].append({"text": text, "alias": extract_alias(text)})
+            alias = extract_alias(text)
+            if not alias:
+                return 0, st["count"]
+            st["samples"].append({"text": text, "alias": alias})
             return len(st["samples"]), st["count"]
 
 
@@ -175,9 +182,10 @@ def clear_cache() -> None:
 
 
 def _cache_key(conn: "ConnectionHandler", text: str):
-    # 存盘后后台改了音色、语速、音量（含 post_gain）都要重新合成，所以这些都算进来
+    # 存盘后后台改了接口地址、模型、音色、语速、音量（含 post_gain）都要重新合成，所以这些都算进来
     tts = conn.tts
-    return (type(tts).__module__, type(tts).__name__, getattr(tts, "voice", None),
+    return (type(tts).__module__, type(tts).__name__,
+            getattr(tts, "api_url", None), getattr(tts, "model", None), getattr(tts, "voice", None),
             getattr(tts, "speech_rate", None), getattr(tts, "speed", None),
             getattr(tts, "volume", None), getattr(tts, "pitch_rate", None), getattr(tts, "post_gain", None),
             getattr(conn, "sample_rate", None), text)
@@ -306,7 +314,12 @@ async def _fill_cache(conn: "ConnectionHandler", text: str) -> None:
 
     async def fill():
         try:
-            packets = await asyncio.to_thread(conn.tts.to_tts, text)
+            def _synth():
+                res_p = conn.tts.to_tts(text)
+                chk_b = getattr(conn.tts, "last_to_tts_used_backup", None)
+                return res_p, bool(chk_b()) if callable(chk_b) else False
+
+            packets, used_backup = await asyncio.to_thread(_synth)
             if isinstance(packets, str):
                 from core.utils.util import audio_to_data
                 tmp_p = packets
@@ -322,7 +335,7 @@ async def _fill_cache(conn: "ConnectionHandler", text: str) -> None:
                         os.remove(tmp_p)
                     except OSError:
                         pass
-            if packets:
+            if packets and not used_backup:
                 _put_mem_cache(key, packets)
                 await asyncio.to_thread(_save_cached, key, packets)
         except Exception as e:
@@ -349,8 +362,10 @@ async def warm_up(conn: "ConnectionHandler") -> None:
         return
     deadline = time.monotonic() + 30
     while not conn.tts and time.monotonic() < deadline:
+        if callable(getattr(conn, "_is_closing", None)) and conn._is_closing():
+            return
         await asyncio.sleep(0.2)
-    if not conn.tts:
+    if not conn.tts or (callable(getattr(conn, "_is_closing", None)) and conn._is_closing()):
         return
     text = reply_text(cfg)
     if await asyncio.to_thread(_load_cached, _cache_key(conn, text)) is None:
@@ -364,7 +379,7 @@ def schedule_warm_up(conn: "ConnectionHandler") -> None:
         asyncio.run_coroutine_threadsafe(warm_up(conn), loop)
 
 
-async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool = False) -> bool:
+async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool = False, record_dialogue: bool = True) -> bool:
     """不经过大模型，直接回一句话。TTS 还没就绪时返回 False。
 
     cache=True 用于固定的回复：第一次照常合成，同时在后台把音频缓存起来，之后直接发缓存的音频。
@@ -391,34 +406,42 @@ async def _speak(conn: "ConnectionHandler", heard: str, reply: str, cache: bool 
     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
         return "aborted"
     packets = None
-    if cache:
+    use_cache = bool(cache and getattr(conn, "audio_format", "opus") != "pcm")
+    if use_cache:
         key = _cache_key(conn, reply)
         if key in _filling:  # warm_up 正在合成：等它（比重新合成一遍快）
             try:
                 await asyncio.wait_for(asyncio.shield(_filling[key]), timeout=3)
             except Exception:
                 pass
-        packets = await asyncio.to_thread(_load_cached, key)
+        with _audio_cache_lock:
+            packets = _audio_cache.get(key)
+        if packets is None:
+            packets = await asyncio.to_thread(_load_cached, key)
     if packets:
         # 和唤醒词回复的播放方式一样
         if not (getattr(conn, "features", None) or {}).get("ready_on_tts_start"):
             await asyncio.sleep(CACHED_REPLY_DELAY)
-        if conn.client_abort or conn.sentence_id != sid:
+        if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
             return "aborted"
         await sendAudioMessage(conn, SentenceType.FIRST, packets, reply, sentence_id=sid)
         await sendAudioMessage(conn, SentenceType.LAST, [], None, sentence_id=sid)
-        conn.dialogue.put(Message(role="user", content=heard))
-        conn.dialogue.put(Message(role="assistant", content=reply))
-        from core.agent import chat_history
-        chat_history.sync(conn)
+        if record_dialogue:
+            conn.dialogue.put(Message(role="user", content=heard))
+            conn.dialogue.put(Message(role="assistant", content=reply))
+            from core.agent import chat_history
+            await asyncio.to_thread(chat_history.sync, conn)
         return True
-    if conn.client_abort or conn.sentence_id != sid:
+    if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
         return "aborted"
-    conn.dialogue.put(Message(role="user", content=heard))
-    speak_txt(conn, reply)
-    from core.agent import chat_history
-    chat_history.sync(conn)
-    if cache:
+    if record_dialogue:
+        conn.dialogue.put(Message(role="user", content=heard))
+        speak_txt(conn, reply, sentence_id=sid)
+        from core.agent import chat_history
+        await asyncio.to_thread(chat_history.sync, conn)
+    else:
+        speak_txt(conn, reply, record_dialogue=False, sentence_id=sid)
+    if use_cache:
         asyncio.create_task(_fill_cache(conn, reply))
     return True
 
@@ -435,18 +458,32 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
 
     返回 None 表示这句话已经处理完（录入了一遍，或只有称呼，已回复）；否则返回要交给模型的文字。
     """
-    if not text.lstrip().startswith("{") and not _is_wakeup_word(conn, text):
-        got = learner.capture(getattr(conn, "session_id", None), text)
+    speaker_tag = None
+    plain_text = text
+    if text.lstrip().startswith("{"):
+        try:
+            sp_obj = json.loads(text)
+            if isinstance(sp_obj, dict) and isinstance(sp_obj.get("content"), str):
+                speaker_tag = sp_obj.get("speaker") if isinstance(sp_obj.get("speaker"), str) else None
+                plain_text = sp_obj["content"]
+        except (ValueError, TypeError):
+            pass
+
+    if learner._state is not None and not plain_text.lstrip().startswith("{") and not _is_wakeup_word(conn, plain_text):
+        got = learner.capture(getattr(conn, "session_id", None), plain_text)
         if got:
             n, total = got
-            conn.logger.bind(tag=TAG).info(f"呼名录入 第 {n}/{total} 遍：{text}")
-            await _speak(conn, text, f"收到第 {n} 遍" if n < total else "录好了，请到管理后台确认")
+            if n == 0:
+                await _speak(conn, plain_text, "请说出要录入的模型称呼", record_dialogue=False)
+                return None
+            conn.logger.bind(tag=TAG).info(f"呼名录入 第 {n}/{total} 遍：{plain_text}")
+            await _speak(conn, plain_text, f"收到第 {n} 遍" if n < total else "录好了，请到管理后台确认", record_dialogue=False)
             return None
 
     cfg = conn.config.get("call_names") or {}
     if not cfg.get("enabled", True):
         return text
-    hit = match_call_name(text, cfg.get("models") or DEFAULT_MODELS)
+    hit = match_call_name(plain_text, cfg.get("models") or DEFAULT_MODELS)
     if hit is None:
         return text
     from core.agent import llm_router
@@ -460,15 +497,17 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
         ok = False
     if not ok:
         conn.logger.bind(tag=TAG).warning(f"呼名 {model}：这个模型没有配置好或加载失败，不切换")
-        if await _speak(conn, text, f"{llm_router.model_label(model)} 还没配置好，请到管理后台检查"):
+        if await _speak(conn, plain_text, f"{llm_router.model_label(model)} 还没配置好，请到管理后台检查", record_dialogue=False):
             return None
-        return rest or text
+        if rest:
+            return json.dumps({"speaker": speaker_tag, "content": rest}, ensure_ascii=False) if speaker_tag else rest
+        return text
     if rest:
         conn.logger.bind(tag=TAG).info(f"呼名 {model}：去掉称呼后交给模型：{rest}")
-        return rest
+        return json.dumps({"speaker": speaker_tag, "content": rest}, ensure_ascii=False) if speaker_tag else rest
 
     reply = reply_text(cfg)
-    if not await _speak(conn, text, reply, cache=True):
+    if not await _speak(conn, plain_text, reply, cache=True):
         conn.logger.bind(tag=TAG).warning("呼名：TTS 尚未就绪，无法回复，按普通对话处理")
         return text
     conn.logger.bind(tag=TAG).info(f"呼名 {model}：只有称呼，直接回复：{reply[:60]}")

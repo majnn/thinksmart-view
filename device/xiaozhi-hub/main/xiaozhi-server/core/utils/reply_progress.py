@@ -205,6 +205,22 @@ def put(conn, sentence_id, message, reply=True) -> bool:
         if span is None:
             if turn is not None and turn.get("interrupted"):
                 return False
+            msgs = getattr(dlg, "dialogue", None)
+            t_span = _span(conn, turn) if turn is not None else None
+            min_idx = (t_span[0] + 1) if t_span is not None else 1
+            if not reply and getattr(message, "tool_calls", None) is not None:
+                if isinstance(msgs, list) and len(msgs) > min_idx and _is_reply(msgs[-1]):
+                    prev_m = msgs.pop()
+                    if not message.content and prev_m.content:
+                        message.content = prev_m.content
+            elif reply and getattr(message, "tool_calls", None) is None:
+                if isinstance(msgs, list) and len(msgs) > min_idx and _is_reply(msgs[-1]):
+                    prev_txt = msgs[-1].content or ""
+                    new_txt = message.content or ""
+                    if new_txt and new_txt not in prev_txt:
+                        sep = "" if (not prev_txt or prev_txt[-1] in "。！？!?~～…\n ") else " "
+                        msgs[-1].content = f"{prev_txt}{sep}{new_txt}"
+                    return True
             dlg.put(message)
             return True
         messages = dlg.dialogue

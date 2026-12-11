@@ -55,8 +55,8 @@ def _lib():
         return None
 
 
-def _decode(data: bytes):
-    """MP3 → (int16 单声道样本, 采样率)；失败返回 None。"""
+def _decode(data: bytes, target_rate: Optional[int] = None):
+    """MP3 → (int16 单声道样本或字节, 采样率)；失败返回 None。"""
     lib = _lib()
     if lib is None or not data:
         return None
@@ -93,7 +93,11 @@ def _decode(data: bytes):
                 return None
         if not chunks or not rate.value:
             return None
-        pcm = np.frombuffer(b"".join(chunks), dtype=np.int16)
+        joined = chunks[0] if len(chunks) == 1 else b"".join(chunks)
+        if target_rate is not None and channels.value == 1 and rate.value == target_rate:
+            return joined[:len(joined) & ~1], rate.value
+        align_mask = ~3 if channels.value == 2 else ~1
+        pcm = np.frombuffer(joined[: len(joined) & align_mask], dtype=np.int16)
         if channels.value == 2:
             pcm = pcm.reshape(-1, 2).mean(axis=1)
         return pcm.astype(np.float32), rate.value
@@ -140,10 +144,12 @@ def _resample(x: np.ndarray, rate_in: int, rate_out: int) -> Optional[np.ndarray
 def decode_mp3(data: bytes, sample_rate: int) -> Optional[bytes]:
     """MP3 → 指定采样率的 16 位单声道 PCM 字节；做不到时返回 None（调用方改用 ffmpeg）。"""
     try:
-        got = _decode(data)
+        got = _decode(data, sample_rate)
         if got is None:
             return None
         x, rate = got
+        if isinstance(x, bytes):
+            return x
         y = _resample(x, rate, sample_rate)
         if y is None:
             return None

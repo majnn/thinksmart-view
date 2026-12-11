@@ -7,6 +7,7 @@ import json
 import logging
 import os
 import pathlib
+import stat
 import tempfile
 import uuid
 
@@ -28,6 +29,7 @@ DEFAULTS = {
     # 30/30, the other two unchanged, 1/10 false wake on 小美同学. 你好小麦 left out: 你好小妹 woke it
     # 8-9/10 at any threshold (the model can't tell 麦 from 妹 there).
     'wake_words': ['n ǐ h ǎo x iǎo zh ì @你好小智'],
+    'custom_wake_words': [],
     'kws_score': 2.0,
     'kws_threshold': 0.25,
     # beam width: with 2 a keyword easily loses its path before it is finished (哈喽阿满 woke only
@@ -46,6 +48,8 @@ DEFAULTS = {
     'brightness': 100,    # the screen's 0-100, set on the page or by voice (no automatic brightness: the user asked)
     # blank this long after the last touch or conversation (device.SCREEN_OFF_MINUTES); off: never
     'screen_off': {'enabled': True, 'minutes': 5},
+    # two-stage pure-black clock screensaver before screen-off
+    'screensaver': {'enabled': True, 'minutes': 2, 'style': 'flip', 'night_skip': True},
     'alarm_volume': 70,   # countdowns, alarms and reminders ring at this, whatever the device volume (alarms.py)
     'alarm_tone': 'coffee',   # alarms.TONES
     'bluetooth': True,    # the Bluetooth speaker switch (bt.py): off powers the adapter down
@@ -75,9 +79,29 @@ def load():
     except (ValueError, TypeError, OSError):
         log.error('%s is not valid JSON, using defaults', PATH)
     changed = False
-    if not cfg['device_id']:
+    ww = cfg.get('wake_words')
+    if not isinstance(ww, list) or not ww or not all(isinstance(w, str) and w.strip() for w in ww):
+        cfg['wake_words'] = list(DEFAULTS['wake_words'])
+    else:
+        dedup_ww = []
+        for w in ww:
+            s = w.strip()
+            if s and s not in dedup_ww:
+                dedup_ww.append(s)
+        cfg['wake_words'] = (dedup_ww or list(DEFAULTS['wake_words']))[:2]
+    cw = cfg.get('custom_wake_words')
+    if not isinstance(cw, list):
+        cfg['custom_wake_words'] = []
+    else:
+        cfg['custom_wake_words'] = [w.strip() for w in cw if isinstance(w, str) and w.strip()][:5]
+    wv = cfg.get('wake_verify')
+    if isinstance(wv, bool):
+        cfg['wake_verify'] = 'hub' if wv else ''
+    elif not isinstance(wv, str):
+        cfg['wake_verify'] = ''
+    if not isinstance(cfg.get('device_id'), str) or not cfg['device_id']:
         cfg['device_id'], changed = _mac() or uuid.uuid4().hex[:12], True
-    if not cfg['client_id']:
+    if not isinstance(cfg.get('client_id'), str) or not cfg['client_id']:
         cfg['client_id'], changed = str(uuid.uuid4()), True
     if changed:
         save(device_id=cfg['device_id'], client_id=cfg['client_id'])
@@ -94,16 +118,24 @@ def save(**values):
     try:
         fcntl.flock(lock_fd, fcntl.LOCK_EX)
         mode = 0o644
+        data = {}
         try:
             st = os.lstat(PATH)
+        except FileNotFoundError:
+            st = None
+        if st is not None:
+            if not stat.S_ISREG(st.st_mode):
+                raise OSError(f'refusing non-regular config: {PATH}')
             if st.st_mode & 0o777:
                 mode = st.st_mode & 0o777
-            with open(PATH, 'r', encoding='utf-8') as f:
-                data = json.loads(f.read())
-            if not isinstance(data, dict):
+            try:
+                rfd = os.open(PATH, os.O_RDONLY | getattr(os, 'O_NOFOLLOW', 0))
+                with os.fdopen(rfd, 'r', encoding='utf-8') as f:
+                    loaded = json.loads(f.read())
+                if isinstance(loaded, dict):
+                    data = loaded
+            except (FileNotFoundError, ValueError, OSError):
                 data = {}
-        except (FileNotFoundError, ValueError, OSError):
-            data = {}
         data.update(values)
         payload = json.dumps(data, ensure_ascii=False, indent=2)
         tmp_fd, tmp_name = tempfile.mkstemp(dir=PATH.parent, prefix='.config.', suffix='.tmp')

@@ -5,6 +5,7 @@ from datetime import datetime
 
 MEMORY_INTRO = "以下是和用户更早的聊天的摘要（那些聊天内容已经不在上下文里），需要时参考："
 FEWSHOT_INTRO = "下面是调用工具的示例，只用来说明工具怎么用，不是和用户的真实对话；用户问聊过什么、让你做过什么时不要提这些示例："
+_MEMORY_TAG_RE = re.compile(r"<memory>.*?</memory>", re.DOTALL)
 
 
 def render_fewshot(messages) -> str:
@@ -56,8 +57,11 @@ class Dialogue:
         self.dialogue.append(message)
 
     def getMessages(self, m, dialogue):
-        if m.tool_calls is not None:
-            dialogue.append({"role": m.role, "tool_calls": m.tool_calls})
+        if m.tool_calls:
+            msg_d = {"role": m.role, "tool_calls": m.tool_calls}
+            if m.content:
+                msg_d["content"] = m.content
+            dialogue.append(msg_d)
         elif m.role == "tool":
             dialogue.append(
                 {
@@ -65,11 +69,11 @@ class Dialogue:
                     "tool_call_id": (
                         str(uuid.uuid4()) if m.tool_call_id is None else m.tool_call_id
                     ),
-                    "content": m.content,
+                    "content": "" if m.content is None else m.content,
                 }
             )
         else:
-            dialogue.append({"role": m.role, "content": m.content})
+            dialogue.append({"role": m.role, "content": "" if m.content is None else m.content})
 
     def get_llm_dialogue(self) -> List[Dict[str, str]]:
         # 直接调用get_llm_dialogue_with_memory，传入None作为memory_str
@@ -149,10 +153,11 @@ class Dialogue:
 
     def get_llm_dialogue_with_memory(
             self, memory_str: str = None, voiceprint_config: dict = None,
-            current_speaker: str = None,
+            current_speaker: str = None, inject_current_time: bool = False,
     ) -> List[Dict[str, str]]:
         # 构建对话
         dialogue = []
+        has_sys_time_placeholder = False
 
         # 添加系统提示和记忆
         system_message = next(
@@ -161,27 +166,35 @@ class Dialogue:
 
         if system_message:
             full_prompt = system_message.content
+            has_sys_time_placeholder = "{{current_time}}" in full_prompt
 
-            # 替换时间占位符
-            full_prompt = full_prompt.replace(
-                "{{current_time}}", datetime.now().strftime("%H:%M")
-            )
+            # 兼容自定义模板中的 {{current_time}}；默认模板不在 system 放分钟级时间以维持前缀 KV 缓存命中
+            if has_sys_time_placeholder:
+                full_prompt = full_prompt.replace(
+                    "{{current_time}}", datetime.now().strftime("%H:%M")
+                )
 
             # [xiaozhi-hub] 工具调用示例放在系统提示里（会话内不变，放在记忆前面）
             fewshot_messages = [m for m in self.dialogue if m.role != "system" and m.is_temporary]
             if fewshot_messages:
-                full_prompt += "\n\n" + render_fewshot(fewshot_messages)
+                fs_key = tuple((id(m), m.role, m.content) for m in fewshot_messages)
+                fs_cache = getattr(self, "_fewshot_cache", None)
+                if fs_cache is not None and fs_cache[0] == fs_key:
+                    fs_txt = fs_cache[1]
+                else:
+                    fs_txt = render_fewshot(fewshot_messages)
+                    self._fewshot_cache = (fs_key, fs_txt)
+                full_prompt += "\n\n" + fs_txt
 
             # 填充记忆
             if memory_str is not None:
-                full_prompt = re.sub(
-                    r"<memory>.*?</memory>",
-                    lambda _m: f"<memory>\n{memory_str}\n</memory>",
-                    full_prompt,
-                    flags=re.DOTALL,
-                )
-                # [xiaozhi-hub] 本项目的提示词模板没有 <memory>：有记忆时追加在最后
-                if memory_str and "<memory>" not in full_prompt:
+                if "<memory>" in full_prompt:
+                    full_prompt = _MEMORY_TAG_RE.sub(
+                        lambda _m: f"<memory>\n{memory_str}\n</memory>",
+                        full_prompt,
+                    )
+                elif memory_str:
+                    # [xiaozhi-hub] 本项目的提示词模板没有 <memory>：有记忆时追加在最后
                     full_prompt += f"\n\n<memory>\n{MEMORY_INTRO}\n{memory_str}\n</memory>"
 
             # 追加说话人信息
@@ -219,6 +232,17 @@ class Dialogue:
             actual_messages = actual_messages[select_window(actual_messages, *self.window):]
         complete_actual = self._ensure_tool_calls_complete(actual_messages)
         for m in complete_actual:
+            prev_len = len(dialogue)
             self.getMessages(m, dialogue)
+            if (
+                inject_current_time
+                and system_message
+                and not has_sys_time_placeholder
+                and len(dialogue) > prev_len
+                and m.role == "user"
+            ):
+                hm = getattr(m, "_turn_hm", None)
+                if hm and isinstance(dialogue[-1].get("content"), str) and not dialogue[-1]["content"].startswith("[系统提示]"):
+                    dialogue[-1] = {**dialogue[-1], "content": f"[{hm}] {dialogue[-1]['content']}"}
 
         return dialogue

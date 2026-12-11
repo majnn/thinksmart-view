@@ -84,6 +84,11 @@ def save_custom(data: CommentedMap, path: Path = None) -> None:
             os.fsync(f.fileno())
         os.chmod(tmp, 0o600)
         os.replace(tmp, path)
+        try:
+            from core.utils.cache.manager import cache_manager, CacheType
+            cache_manager.clear(CacheType.CONFIG)
+        except Exception:
+            pass
     except BaseException:
         if os.path.exists(tmp):
             os.unlink(tmp)
@@ -100,6 +105,24 @@ def _file_sig(p: Path):
         return (str(p), st.st_ino, st.st_mtime_ns, st.st_size)
     except OSError:
         return (str(p), None)
+
+
+def load_merged_readonly(default_path: Path = None, custom_path: Path = None) -> dict:
+    """只读访问合并配置（不修改返回值时免去整树 copy.deepcopy 开销）。"""
+    import copy as _copy
+    dp = Path(default_path or default_config_path())
+    cp = Path(custom_path or custom_config_path())
+    sig = (_file_sig(dp), _file_sig(cp))
+    with _MERGED_LOCK:
+        if _MERGED_CACHE["key"] == sig and _MERGED_CACHE["val"] is not None:
+            return _MERGED_CACHE["val"]
+    default = read_config(str(dp)) or {}
+    custom = read_config(str(cp)) or {}
+    merged = merge_configs(default, custom)
+    with _MERGED_LOCK:
+        _MERGED_CACHE["key"] = sig
+        _MERGED_CACHE["val"] = _copy.deepcopy(merged)
+        return _MERGED_CACHE["val"]
 
 
 def load_merged(default_path: Path = None, custom_path: Path = None) -> dict:
@@ -231,10 +254,19 @@ def update_entry(section: str, name: str, payload: dict, merged: dict, path: Pat
     if not changes:
         return []
     with edit_custom(path) as data:
-        target = data.setdefault(section, CommentedMap()).setdefault(name, CommentedMap())
+        sec_map = _ensure_map(data, section)
+        target = _ensure_map(sec_map, name)
         for field, value in changes.items():
             target[field] = value
     return list(changes)
+
+
+def _ensure_map(mapping, key: str) -> CommentedMap:
+    cur = mapping.get(key)
+    if not isinstance(cur, dict):
+        cur = CommentedMap()
+        mapping[key] = cur
+    return cur
 
 
 def select_entry(section: str, name: str, merged: dict, path: Path = None) -> None:
@@ -243,7 +275,7 @@ def select_entry(section: str, name: str, merged: dict, path: Path = None) -> No
     if name not in (merged.get(section) or {}):
         raise KeyError(name)
     with edit_custom(path) as data:
-        data.setdefault("selected_module", CommentedMap())[section] = name
+        _ensure_map(data, "selected_module")[section] = name
 
 
 def entry_type(merged: dict, section: str, name: str = None) -> str:
@@ -261,4 +293,4 @@ def get_password_hash(path: Path = None):
 
 def set_password_hash(password_hash: str, path: Path = None) -> None:
     with edit_custom(path) as data:
-        data.setdefault("admin", CommentedMap())["password_hash"] = password_hash
+        _ensure_map(data, "admin")["password_hash"] = password_hash

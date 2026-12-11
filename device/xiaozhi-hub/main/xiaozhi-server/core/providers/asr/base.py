@@ -89,11 +89,46 @@ class ASRProviderBase(ABC):
 
     # 有序处理ASR音频
     def asr_text_priority_thread(self, conn: "ConnectionHandler"):
+        async def _flush_stream_stop():
+            conn.client_voice_stop = True
+            if getattr(conn, "asr", None) is None:
+                return
+            try:
+                stop_coro = conn.asr._send_stop_request(conn)
+            except TypeError:
+                stop_coro = conn.asr._send_stop_request()
+            await stop_coro
+
+        async def _handle_batch(batch_frames):
+            for frm in batch_frames:
+                await handleAudioMessage(conn, frm)
+
+        stashed = None
         while not conn.stop_event.is_set():
             try:
-                message = conn.asr_audio_queue.get(timeout=1)
+                if stashed is not None:
+                    message, stashed = stashed, None
+                else:
+                    message = conn.asr_audio_queue.get(timeout=1)
+                if message == ("_stream_stop",):
+                    coro = _flush_stream_stop()
+                elif isinstance(message, (bytes, bytearray)):
+                    batch = [message]
+                    while len(batch) < 8:
+                        try:
+                            nxt = conn.asr_audio_queue.get_nowait()
+                        except queue.Empty:
+                            break
+                        if isinstance(nxt, (bytes, bytearray)):
+                            batch.append(nxt)
+                        else:
+                            stashed = nxt
+                            break
+                    coro = handleAudioMessage(conn, batch[0]) if len(batch) == 1 else _handle_batch(batch)
+                else:
+                    coro = handleAudioMessage(conn, message)
                 future = asyncio.run_coroutine_threadsafe(
-                    handleAudioMessage(conn, message),
+                    coro,
                     conn.loop,
                 )
                 future.result()
@@ -105,34 +140,65 @@ class ASRProviderBase(ABC):
                 )
                 continue
 
+    @staticmethod
+    def _trim_audio_inplace(conn: "ConnectionHandler", frames: list, total_bytes: int, limit_bytes: int) -> int:
+        drop = 0
+        limit_idx = len(frames) - 1
+        while drop < limit_idx and total_bytes - len(frames[drop]) >= limit_bytes:
+            total_bytes -= len(frames[drop])
+            drop += 1
+        if drop:
+            del frames[:drop]
+        conn._asr_audio_bytes = total_bytes
+        conn._asr_audio_len = len(frames)
+        return total_bytes
+
     # 接收音频
     async def receive_audio(self, conn: "ConnectionHandler", pcm_frame, audio_have_voice):
         max_utterance_bytes = 16000 * 2 * 60
+        frames = conn.asr_audio
+        if getattr(conn, "_asr_audio_len", -1) != len(frames):
+            total_bytes = sum(len(f) for f in frames)
+            ve0 = getattr(conn, "asr_voice_end", 0)
+            conn._asr_voiced_bytes = sum(len(f) for f in frames[:ve0]) if ve0 else 0
+        else:
+            total_bytes = getattr(conn, "_asr_audio_bytes", 0)
         if conn.client_listen_mode == "manual":
             # 手动模式：缓存音频用于ASR识别（设60s上限防止漏发stop导致OOM）
-            conn.asr_audio.append(pcm_frame)
-            if len(conn.asr_audio) > 3000 or sum(len(f) for f in conn.asr_audio) > max_utterance_bytes:
-                conn.asr_audio = keep_last_bytes(conn.asr_audio, max_utterance_bytes)
+            frames.append(pcm_frame)
+            total_bytes += len(pcm_frame)
+            conn._asr_audio_bytes = total_bytes
+            conn._asr_audio_len = len(frames)
+            if len(frames) > 3000 or total_bytes > max_utterance_bytes:
+                conn.asr_audio = keep_last_bytes(frames, max_utterance_bytes)
+                conn._asr_audio_bytes = sum(len(f) for f in conn.asr_audio)
+                conn._asr_audio_len = len(conn.asr_audio)
         else:
             # 自动/实时模式：使用VAD检测
-            conn.asr_audio.append(pcm_frame)
+            frames.append(pcm_frame)
+            total_bytes += len(pcm_frame)
+            conn._asr_audio_bytes = total_bytes
+            conn._asr_audio_len = len(frames)
             if audio_have_voice:
-                conn.asr_voice_end = len(conn.asr_audio)  # [xiaozhi-hub] 最后一帧有声音的位置
+                conn.asr_voice_end = len(frames)  # [xiaozhi-hub] 最后一帧有声音的位置
+                conn._asr_voiced_bytes = total_bytes
 
             # 如果没有语音，且之前也没有声音，缓存部分音频
             if not audio_have_voice and not conn.client_have_voice:
-                conn.asr_audio = keep_last_bytes(conn.asr_audio, ASR_PREROLL_BYTES)
+                self._trim_audio_inplace(conn, frames, total_bytes, ASR_PREROLL_BYTES)
                 return
 
             if conn.asr.interface_type == InterfaceType.STREAM:
-                if getattr(self, "asr_ws", None) is not None and len(conn.asr_audio) > 30:
-                    conn.asr_audio = conn.asr_audio[-30:]
-                elif sum(len(f) for f in conn.asr_audio) > max_utterance_bytes:
-                    conn.asr_audio = keep_last_bytes(conn.asr_audio, max_utterance_bytes)
+                if getattr(self, "asr_ws", None) is not None and len(frames) > 30:
+                    conn.asr_audio = frames[-30:]
+                    conn._asr_audio_bytes = sum(len(f) for f in conn.asr_audio)
+                    conn._asr_audio_len = len(conn.asr_audio)
+                elif total_bytes > max_utterance_bytes:
+                    self._trim_audio_inplace(conn, frames, total_bytes, max_utterance_bytes)
                 return
 
             if conn.client_have_voice and not conn.client_voice_stop:
-                if sum(len(f) for f in conn.asr_audio) >= max_utterance_bytes:
+                if total_bytes >= max_utterance_bytes:
                     conn.client_voice_stop = True
 
             if not conn.client_voice_stop:
@@ -140,23 +206,23 @@ class ASRProviderBase(ABC):
 
             # 自动模式下通过VAD检测到语音停止时触发识别
             if conn.asr.interface_type != InterfaceType.STREAM and conn.client_voice_stop:
-                await send_vad_event(conn, "end")  # [xiaozhi-hub]
-                # [xiaozhi-hub] 判定说完要等约 0.8 秒静音，这段静音不用识别：只留最后有声音之后的 0.3 秒
-                # （识别耗时和音频长短成正比，板子上约省 0.25 秒；0.3 秒以内结尾的字不受影响）
+                last_voice_ms = getattr(conn, "vad_last_voice_time", 0)
                 voice_end = getattr(conn, "asr_voice_end", 0) or len(conn.asr_audio)
                 voiced_bytes = sum(len(f) for f in conn.asr_audio[:voice_end])
                 pcm_bytes = b"".join(conn.asr_audio[:voice_end]) + b"".join(conn.asr_audio[voice_end:])[:ASR_TAIL_BYTES]
-                # 检查是否有足够的语音数据（兼容刚开麦无预卷时 0.25s 以上的短确认词如「好」「确定」「停」）
-                if len(pcm_bytes) > 1920 * 15 or voiced_bytes >= 16000 * 2 * 25 // 100:
-                    segments = getattr(conn, "asr_segments", None) or []
-                    start = getattr(conn, "asr_segment_start", 0)
-                    # 最后一段切完后没再说话：剩下的只是静音，不用再识别
-                    done = len(pcm_bytes) if segments and voice_end <= start else \
-                        sum(len(f) for f in conn.asr_audio[:start])
-                    await self.handle_voice_stop(conn, [pcm_bytes], segments=segments, segmented_bytes=done)
+                has_enough = len(pcm_bytes) > 1920 * 15 or voiced_bytes >= 16000 * 2 * 25 // 100
+                segments = list(getattr(conn, "asr_segments", None) or [])
+                start = getattr(conn, "asr_segment_start", 0)
+                done = len(pcm_bytes) if segments and voice_end <= start else sum(len(f) for f in conn.asr_audio[:start])
+                conn._last_utterance_voice_ms = last_voice_ms
+                conn.reset_audio_states()
+                await send_vad_event(conn, "end")  # [xiaozhi-hub]
+                if has_enough:
+                    await self.handle_voice_stop(
+                        conn, [pcm_bytes], segments=segments, segmented_bytes=done
+                    )
                 else:
                     await send_vad_event(conn, "empty")  # [xiaozhi-hub] 太短（咳一声）：不识别
-                conn.reset_audio_states()
 
     def _maybe_decode_segment(self, conn: "ConnectionHandler"):
         """[xiaozhi-hub] 边说边识别：句中停顿够长（segment_pause_ms）就把这一段先送去识别，
@@ -169,7 +235,10 @@ class ASRProviderBase(ABC):
         voice_end = getattr(conn, "asr_voice_end", 0)
         if voice_end <= start:
             return  # 这次停顿已经切过了，或者上次切完还没再说话
-        silent = sum(len(f) for f in conn.asr_audio[voice_end:])
+        if getattr(conn, "_asr_audio_len", -1) == len(conn.asr_audio):
+            silent = getattr(conn, "_asr_audio_bytes", 0) - getattr(conn, "_asr_voiced_bytes", 0)
+        else:
+            silent = sum(len(f) for f in conn.asr_audio[voice_end:])
         if silent < pause_ms * 32:
             return
         end, kept = voice_end, 0
@@ -186,21 +255,27 @@ class ASRProviderBase(ABC):
 
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes],
-                                segments=None, segmented_bytes: int = 0):
+                                segments=None, segmented_bytes: int = 0, *, last_voice_ms=None):
         """并行处理ASR和声纹识别
 
         [xiaozhi-hub] segments：说话期间已经送去识别的前几段（future），asr_audio_task 的前 segmented_bytes
         字节就是它们；这里只识别剩下的部分，再按顺序拼起来。"""
+        conn._client_listening = False
+        conn._turn_processing = True
         try:
             total_start_time = time.monotonic()
             # [xiaozhi-hub] 识别要 1～2 秒，期间设备可能打断了这一句（唤醒词、按钮）：识别完代次变了就丢掉
             gen = turn_gen.current(conn)
+            if last_voice_ms is None:
+                last_voice_ms = getattr(conn, "_last_utterance_voice_ms", 0) or getattr(conn, "vad_last_voice_time", 0)
 
             # 数据已经是PCM直接使用
-            pcm_data = asr_audio_task
-            combined_pcm_data = b"".join(pcm_data)
+            combined_pcm_data = asr_audio_task[0] if len(asr_audio_task) == 1 else b"".join(asr_audio_task)
+            pcm_data = [combined_pcm_data]
             if segments:
                 asr_audio_task = [combined_pcm_data[segmented_bytes:]]
+            else:
+                asr_audio_task = pcm_data
 
             # 定义ASR任务
             if segments and len(asr_audio_task[0]) < 3200:
@@ -275,7 +350,7 @@ class ASRProviderBase(ABC):
             if text_len > 0 and reply_echo.during_reply(conn):
                 logger.bind(tag=TAG).info(
                     f"回复期间识别: {content_for_length_check} | 峰值 {reply_echo.level_db(pcm_data):.1f} dBFS")
-                if reply_echo.is_echo(conn, content_for_length_check):
+                if reply_echo.is_echo(conn, content_for_length_check, last_voice_ms=last_voice_ms):
                     logger.bind(tag=TAG).info(f"忽略回声识别: {content_for_length_check}")
                     text_len = 0
 
@@ -294,6 +369,8 @@ class ASRProviderBase(ABC):
             import traceback
 
             logger.bind(tag=TAG).debug(f"异常详情: {traceback.format_exc()}")
+        finally:
+            conn._turn_processing = False
 
     def _build_enhanced_text(self, text: str, speaker_name: Optional[str]) -> str:
         """构建包含说话人信息的文本（仅用于纯文本ASR）"""

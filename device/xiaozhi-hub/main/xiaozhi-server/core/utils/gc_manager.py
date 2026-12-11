@@ -88,9 +88,22 @@ class GlobalGCManager:
 
             def do_gc():
                 with self._lock:
-                    before = len(gc.get_objects())
+                    before = gc.get_count()
                     collected = gc.collect()
-                    after = len(gc.get_objects())
+                    try:
+                        import ctypes
+                        ctypes.CDLL("libc.so.6").malloc_trim(0)
+                    except Exception:
+                        pass
+                    try:
+                        from core.agent import chat_history
+                        db_inst = getattr(chat_history, "_db", None)
+                        if db_inst is not None:
+                            with db_inst._lock:
+                                db_inst._conn.execute("PRAGMA optimize")
+                    except Exception:
+                        pass
+                    after = gc.get_count()
                     return before, collected, after
 
             before, collected, after = await loop.run_in_executor(None, do_gc)

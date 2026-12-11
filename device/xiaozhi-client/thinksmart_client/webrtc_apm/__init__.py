@@ -315,9 +315,8 @@ class WebRTCAudioProcessing:
 
     def __init__(self):
         """初始化音频处理模块。"""
-        # 确保库已按当前平台加载
+        # 确保库已按当前平台加载（首次加载时已初始化函数签名）
         _ensure_library_loaded()
-        _init_function_signatures()
 
         self._handle = _lib.WebRTC_APM_Create()
         if not self._handle:

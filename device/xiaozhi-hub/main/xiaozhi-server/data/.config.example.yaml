@@ -1,0 +1,41 @@
+# ThinkSmart View 小麦网关私有配置模板（脱敏示例）
+# 设备端实际运行路径：/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml (权限 0600)
+# 严禁在此模板中填写真实 API Key、密码或私有域名！
+
+server:
+  ip: 127.0.0.1
+  port: 16689
+  http_port: 16688
+  auth_key: "REPLACE_WITH_RANDOM_32_CHAR_SECRET"
+
+selected_module:
+  VAD: SileroVAD
+  ASR: SherpaXASR
+  LLM: DeepSeekLLM
+  TTS: EdgeTTS
+  Memory: nomem
+  Intent: function_call
+
+wakeup_words:
+  - 你好小智
+  - 小爱同学
+  - 你好豆包
+
+LLM:
+  DeepSeekLLM:
+    type: openai
+    base_url: https://api.deepseek.com
+    model_name: deepseek-v4-flash
+    api_key: "YOUR_DEEPSEEK_API_KEY"
+  OpenAILLM:
+    type: openai
+    base_url: https://api.openai.com/v1
+    model_name: gpt-5-mini
+    api_key: "YOUR_OPENAI_API_KEY"
+
+plugins:
+  web_search:
+    base_url: "https://api.deepseek.com/anthropic/v1"
+    api_key: "YOUR_SEARCH_API_KEY"
+    model: "deepseek-v4-flash"
+    max_uses: 5

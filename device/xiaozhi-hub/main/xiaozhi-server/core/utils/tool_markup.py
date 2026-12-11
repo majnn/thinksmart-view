@@ -53,12 +53,15 @@ class ToolMarkupFilter:
     def __init__(self):
         self._buf = ""
         self._in_call = False
+        self._call_scope = None
         self._skip_break = False  # 上一个标记后面的换行还没等到
         self.removed = 0  # 去掉的标记个数，用于记日志
 
     def feed(self, text):
         if not text:
             return ""
+        if not self._buf and not self._in_call and not self._skip_break and "<" not in text:
+            return text
         buf = self._buf + text
         out = []
         pos = self._eat_break(buf, 0) if self._skip_break else 0
@@ -71,9 +74,23 @@ class ToolMarkupFilter:
             self.removed += 1
             kind = _kind(m)
             if kind == "begin":
+                if not self._in_call:
+                    if m.group("token") is not None:
+                        self._call_scope = "token"
+                    else:
+                        tag_l = (m.group("tag") or "").lower()
+                        self._call_scope = "calls" if "calls" in tag_l else ("invoke" if "invoke" in tag_l else "param")
                 self._in_call = True
             elif kind == "end":
                 self._in_call = False
+                self._call_scope = None
+            elif self._in_call and m.group("token") is None and m.group("close"):
+                tag_l = (m.group("tag") or "").lower()
+                if (self._call_scope == "invoke" and "invoke" in tag_l) or (
+                    self._call_scope == "param" and ("param" in tag_l or "invoke" in tag_l)
+                ):
+                    self._in_call = False
+                    self._call_scope = None
             pos = self._eat_break(buf, m.end())
         rest = buf[pos:]
         self._buf = ""
@@ -98,5 +115,7 @@ class ToolMarkupFilter:
 
 def strip_tool_markup(text):
     """一次性过滤整段文字。"""
+    if not text or "<" not in text:
+        return text or ""
     f = ToolMarkupFilter()
     return f.feed(text) + f.flush()

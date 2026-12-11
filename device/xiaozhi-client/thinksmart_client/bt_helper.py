@@ -117,6 +117,7 @@ class Helper:
         self.window_timer = None
         self.pending = None           # GLib source id of the coalesced state report
         self.last = None
+        self.desired_power = None
         self.agent = Agent(self.bus, self)
         self.registered = False
 
@@ -173,6 +174,8 @@ class Helper:
             a = self.props(self.adapter, ADAPTER)
             if a.get('Alias') in (None, '', a.get('Name')):
                 self.set_prop(self.adapter, ADAPTER, 'Alias', dbus.String(NAME))
+            if self.desired_power is not None:
+                self.set_prop(self.adapter, ADAPTER, 'Powered', dbus.Boolean(self.desired_power))
             if not self.window_open():
                 self.close_window()
         except dbus.DBusException as e:
@@ -185,6 +188,7 @@ class Helper:
 
     def open_window(self, seconds):
         seconds = max(1, min(WINDOW, int(seconds)))
+        self.desired_power = True
         self.set_prop(self.adapter, ADAPTER, 'Powered', dbus.Boolean(True))
         self.set_prop(self.adapter, ADAPTER, 'PairableTimeout', dbus.UInt32(seconds))
         self.set_prop(self.adapter, ADAPTER, 'DiscoverableTimeout', dbus.UInt32(seconds))
@@ -197,6 +201,15 @@ class Helper:
         if self.window_timer:
             GLib.source_remove(self.window_timer)
         self.window_timer = GLib.timeout_add_seconds(seconds, self._window_over)
+        if not getattr(self, 'tick_timer', None):
+            self.tick_timer = GLib.timeout_add_seconds(1, self._window_tick)
+
+    def _window_tick(self):
+        if self.window_open():
+            self.report()
+            return True
+        self.tick_timer = None
+        return False
 
     def _window_over(self):
         self.window_timer = None
@@ -205,6 +218,9 @@ class Helper:
 
     def close_window(self):
         self.window_until = 0.0
+        if getattr(self, 'tick_timer', None):
+            GLib.source_remove(self.tick_timer)
+            self.tick_timer = None
         if getattr(self, 'pair_close_timer', None):
             GLib.source_remove(self.pair_close_timer)
             self.pair_close_timer = None
@@ -225,6 +241,8 @@ class Helper:
         if not isinstance(msg, dict):
             return
         cmd = msg.get('cmd')
+        if cmd == 'power':
+            self.desired_power = bool(msg.get('on'))
         try:
             if not self.adapter:
                 self.setup()
@@ -248,7 +266,10 @@ class Helper:
             elif cmd == 'pause':
                 for path, ifaces in self.objects().items():
                     if PLAYER in ifaces and ifaces[PLAYER].get('Status') == 'playing':
-                        dbus.Interface(self.bus.get_object(BUS, path), PLAYER).Pause()
+                        try:
+                            dbus.Interface(self.bus.get_object(BUS, path), PLAYER).Pause(timeout=2.0)
+                        except dbus.DBusException:
+                            pass
             else:
                 raise RuntimeError(f'unknown command {cmd!r}')
         except (dbus.DBusException, RuntimeError, ValueError, TypeError) as e:
@@ -324,6 +345,11 @@ class Helper:
         self.close_window()
         return False
 
+    _STATE_PROPS = frozenset({
+        'Powered', 'Discoverable', 'Alias', 'Name',
+        'Paired', 'Connected', 'Address', 'State', 'Device', 'Status', 'Track',
+    })
+
     def _changed(self, iface, changed, _invalidated, path=None):
         if iface == DEVICE and changed.get('Paired') and path:
             # a phone just paired in the window: trust it (reconnects later) and close the window
@@ -334,7 +360,8 @@ class Helper:
                 self.pair_close_timer = GLib.timeout_add_seconds(2, self._pair_close_over)
         if iface == DEVICE and changed.get('Connected') and path:
             GLib.timeout_add_seconds(AUDIO_AFTER, lambda p=str(path): self.ensure_audio(p) and False)
-        self.report()
+        if iface in (ADAPTER, DEVICE, TRANSPORT, PLAYER) and (_invalidated or self._STATE_PROPS.intersection(changed)):
+            self.report()
 
     def ensure_audio(self, path):
         """A phone that connected (right after pairing, often) without opening the music channel: the
@@ -358,10 +385,15 @@ class Helper:
             out({'error': f'setup: {e}'})
         return False
 
+    def _removed(self, _path, ifaces):
+        if any(k in ifaces for k in (ADAPTER, DEVICE, TRANSPORT, PLAYER)):
+            self.report()
+
     def _added(self, path, ifaces):
         if ADAPTER in ifaces:
             GLib.idle_add(self._safe_setup)
-        self.report()
+        if any(k in ifaces for k in (ADAPTER, DEVICE, TRANSPORT, PLAYER)):
+            self.report()
 
     def _owner(self, _name, _old, new):
         # bluetoothd restarted: our agent registration went with it
@@ -376,7 +408,7 @@ class Helper:
                                      bus_name=BUS, path_keyword='path')
         self.bus.add_signal_receiver(self._added, signal_name='InterfacesAdded',
                                      dbus_interface='org.freedesktop.DBus.ObjectManager', bus_name=BUS)
-        self.bus.add_signal_receiver(lambda *_a: self.report(), signal_name='InterfacesRemoved',
+        self.bus.add_signal_receiver(self._removed, signal_name='InterfacesRemoved',
                                      dbus_interface='org.freedesktop.DBus.ObjectManager', bus_name=BUS)
         self.bus.add_signal_receiver(self._owner, signal_name='NameOwnerChanged', dbus_interface='org.freedesktop.DBus',
                                      arg0=BUS)
@@ -385,8 +417,6 @@ class Helper:
         except dbus.DBusException as e:
             out({'error': f'setup: {e}'})
         self.report()
-        # the window's seconds left, while it is open
-        GLib.timeout_add_seconds(1, lambda: (self.report() if self.window_open() else None) or True)
         threading.Thread(target=self._stdin, daemon=True).start()
         self.loop.run()
 

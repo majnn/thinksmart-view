@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
+from config.config_loader import get_project_dir
 from core.utils.dialogue import Message
 from core.utils.util import audio_to_data
 from core.providers.tts.dto.dto import SentenceType
@@ -46,9 +47,9 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
     if isinstance(audio_params, dict) and audio_params:
         format = audio_params.get("format")
         conn.logger.bind(tag=TAG).debug(f"客户端音频格式: {format}")
-        conn.audio_format = format
         srv_ap = dict(conn.welcome_msg.get("audio_params") or {})
         if format in ("opus", "pcm"):
+            conn.audio_format = format
             srv_ap["format"] = format
         conn.welcome_msg = {**conn.welcome_msg, "audio_params": srv_ap}
     features = msg_json.get("features")
@@ -61,6 +62,12 @@ async def handleHelloMessage(conn: "ConnectionHandler", msg_json):
         if features.get("aec"):
             conn.logger.bind(tag=TAG).debug("客户端启用了服务端AEC")
             conn.client_aec = True
+        if (
+            getattr(conn, "_prompt_emoji_enabled", None) is not None
+            and bool(features.get("emoji", True)) != conn._prompt_emoji_enabled
+            and conn.config.get("prompt") is not None
+        ):
+            await asyncio.to_thread(conn._init_prompt_enhancement)
 
     welcome = conn.welcome_msg
     if isinstance(features, dict) and features.get("vad_end"):
@@ -79,6 +86,13 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     enable_wakeup_words_response_cache = (conn.config or {}).get(
         "enable_wakeup_words_response_cache", False
     )
+    if not enable_wakeup_words_response_cache:
+        return False
+
+    _, filtered_text = remove_punctuation_and_length(text)
+    wakeup_words = (conn.config or {}).get("wakeup_words") or ()
+    if not isinstance(wakeup_words, (list, tuple, set)) or filtered_text not in wakeup_words:
+        return False
 
     # 等待tts初始化，最多等待3秒
     start_time = time.time()
@@ -89,24 +103,16 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     else:
         return False
 
-    if not enable_wakeup_words_response_cache:
-        return False
-
-    _, filtered_text = remove_punctuation_and_length(text)
-    wakeup_words = conn.config.get("wakeup_words") or ()
-    if not isinstance(wakeup_words, (list, tuple, set)) or filtered_text not in wakeup_words:
-        return False
-
     # 获取当前音色
     voice = getattr(conn.tts, "voice", "default")
     if not voice:
         voice = "default"
 
     # 获取唤醒词回复配置
-    response = wakeup_words_config.get_wakeup_response(voice)
+    response = await asyncio.to_thread(wakeup_words_config.get_wakeup_response, voice)
     default_resp = {
         "voice": "default",
-        "file_path": "config/assets/wakeup_words_short.wav",
+        "file_path": os.path.join(get_project_dir(), "config", "assets", "wakeup_words_short.wav"),
         "time": 0,
         "text": "我在这里哦！",
     }
@@ -166,8 +172,17 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
             if not result or len(result) == 0:
                 return
 
-            # 生成TTS音频
-            tts_result = await asyncio.to_thread(conn.tts.to_tts, result)
+            # 在合成前捕获当前音色与采样率，防止热重载切换音色后写入错误缓存键
+            voice = getattr(conn.tts, "voice", "default") or "default"
+            sample_rate = getattr(conn, "sample_rate", 24000)
+
+            # 生成TTS音频（捕获线程内是否走备用合成，避免备用音色永久污染本机唤醒词缓存）
+            def _synth_wakeup():
+                res_w = conn.tts.to_tts(result)
+                chk_fn = getattr(conn.tts, "last_to_tts_used_backup", None)
+                return res_w, bool(chk_fn()) if callable(chk_fn) else False
+
+            tts_result, used_backup_tts = await asyncio.to_thread(_synth_wakeup)
             if isinstance(tts_result, str):
                 tmp_tts_file = tts_result
                 try:
@@ -175,35 +190,33 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
                         tmp_tts_file,
                         is_opus=True,
                         use_cache=False,
-                        sample_rate=int(getattr(conn, "sample_rate", 24000) or 24000),
+                        sample_rate=int(sample_rate or 24000),
                     )
                 finally:
                     try:
                         os.remove(tmp_tts_file)
                     except OSError:
                         pass
-            if not tts_result:
+            if not tts_result or used_backup_tts:
                 return
 
-            # 获取当前音色
-            voice = getattr(conn.tts, "voice", "default")
-
-            # 使用链接的sample_rate
-            wav_bytes = opus_datas_to_wav_bytes(tts_result, sample_rate=conn.sample_rate)
-            file_path = wakeup_words_config.generate_file_path(voice)
-            tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
-            try:
-                with open(tmp_path, "wb") as f:
-                    f.write(wav_bytes)
-                os.replace(tmp_path, file_path)
-            except Exception:
+            def _persist_wakeup_audio():
+                wav_bytes = opus_datas_to_wav_bytes(tts_result, sample_rate=sample_rate)
+                file_path = wakeup_words_config.generate_file_path(voice)
+                tmp_path = f"{file_path}.{uuid.uuid4().hex}.tmp"
                 try:
-                    os.remove(tmp_path)
-                except OSError:
-                    pass
-                raise
-            # 更新配置
-            wakeup_words_config.update_wakeup_response(voice, file_path, result)
+                    with open(tmp_path, "wb") as f:
+                        f.write(wav_bytes)
+                    os.replace(tmp_path, file_path)
+                except Exception:
+                    try:
+                        os.remove(tmp_path)
+                    except OSError:
+                        pass
+                    raise
+                wakeup_words_config.update_wakeup_response(voice, file_path, result)
+
+            await asyncio.to_thread(_persist_wakeup_audio)
     except Exception as e:
         if getattr(conn, "logger", None):
             conn.logger.bind(tag=TAG).warning(f"生成唤醒回复音频失败: {e}")

@@ -33,9 +33,18 @@ class ServerPluginExecutor(ToolExecutor):
             call_args = arguments
             if isinstance(arguments, dict):
                 try:
-                    sig = inspect.signature(func_item.func)
-                    if not any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values()):
-                        call_args = {k: v for k, v in arguments.items() if k in sig.parameters}
+                    meta = getattr(func_item, "_sig_meta", None)
+                    if meta is None or meta[0] is not func_item.func:
+                        sig = inspect.signature(func_item.func)
+                        has_varkw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in sig.parameters.values())
+                        meta = (func_item.func, has_varkw, frozenset(sig.parameters.keys()))
+                        try:
+                            func_item._sig_meta = meta
+                        except Exception:
+                            pass
+                    if not meta[1]:
+                        allowed_k = meta[2]
+                        call_args = {k: v for k, v in arguments.items() if k in allowed_k}
                 except (ValueError, TypeError):
                     call_args = arguments
 

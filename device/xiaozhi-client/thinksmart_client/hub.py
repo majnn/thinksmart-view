@@ -120,6 +120,12 @@ class Hub:
             await ws.close()
         if reader is not None and reader is not asyncio.current_task():
             try:
-                await reader
+                await asyncio.wait_for(reader, timeout=1.2)
+            except asyncio.TimeoutError:
+                reader.cancel()
+                try:
+                    await reader
+                except (asyncio.CancelledError, Exception):
+                    pass
             except Exception:
                 pass

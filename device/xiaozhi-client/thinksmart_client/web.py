@@ -1,5 +1,7 @@
 """The page the kiosk shows (127.0.0.1 only): static files, an event stream and button actions."""
 import asyncio
+import contextlib
+import gzip
 import hashlib
 import json
 import logging
@@ -12,7 +14,7 @@ from urllib.parse import urlencode, urlsplit
 import aiohttp
 from aiohttp import web
 
-from . import __version__, net_ctl, settings_api, update
+from . import __version__, alarms, net_ctl, plugins as _plugins, settings_api, update
 from .app import ROOT, Client, local_ip
 
 for _disp_dir in ('/usr/local/bin', str(ROOT.parent / 'kiosk')):
@@ -23,11 +25,31 @@ try:
 except Exception:
     _ts_display = None
 
+from thinksmart_http import accepts_gzip, etag_matches
+
 log = logging.getLogger(__name__)
 WEB = ROOT / 'web'
 # changes on every restart (every deploy restarts the client): the page reloads itself when it
 # reconnects to a different run, so the kiosk never keeps running an old app.js
 BUILD = str(int(time.time()))
+_BUILD_MEMO = {'at': 0.0, 'val': ''}
+
+
+def _current_build() -> str:
+    now_m = time.monotonic()
+    if _BUILD_MEMO['val'] and now_m - _BUILD_MEMO['at'] < 10.0:
+        return _BUILD_MEMO['val']
+    acc = [BUILD]
+    for fn in ('index.html', 'app.css', 'app.js', 'settings.js'):
+        try:
+            st = os.lstat(WEB / 'v2' / fn)
+            acc.append(f'{st.st_ino}:{st.st_mtime_ns}:{st.st_size}')
+        except OSError:
+            pass
+    val = BUILD if len(acc) == 1 else f"{BUILD}-{hashlib.blake2b('|'.join(acc).encode(), digest_size=4).hexdigest()}"
+    _BUILD_MEMO['at'] = now_m
+    _BUILD_MEMO['val'] = val
+    return val
 
 
 def _make_client_display(client: Client):
@@ -118,17 +140,42 @@ def make_app(client: Client, display_ctl=None):
     app = web.Application(client_max_size=32768, middlewares=[_security_mw])
     display = display_ctl if display_ctl is not None else _make_client_display(client)
     client.display = display
-    _http_sess: aiohttp.ClientSession | None = None
+    _http_sess = None
+    _timeout_cache = {}
+
+    def _timeout_for(sec: float):
+        t = _timeout_cache.get(sec)
+        if t is None:
+            t = aiohttp.ClientTimeout(total=sec)
+            _timeout_cache[sec] = t
+        return t
 
     def _get_session() -> aiohttp.ClientSession:
         nonlocal _http_sess
         if _http_sess is None or _http_sess.closed:
-            _http_sess = aiohttp.ClientSession(trust_env=False)
+            conn_cls = getattr(aiohttp, 'TCPConnector', None)
+            if callable(conn_cls):
+                _http_sess = aiohttp.ClientSession(
+                    connector=conn_cls(limit=16, keepalive_timeout=60),
+                    trust_env=False,
+                )
+            else:
+                _http_sess = aiohttp.ClientSession(trust_env=False)
         return _http_sess
+
+    app['_ts_get_http_session'] = _get_session
+    app['_ts_timeout_for'] = _timeout_for
 
     async def _close_session(_app):
         if _http_sess is not None and not _http_sess.closed:
             await _http_sess.close()
+        cli_sess = getattr(client, '_http_sess', None)
+        if cli_sess is not None and not cli_sess.closed:
+            await cli_sess.close()
+        if display is not None and callable(getattr(display, 'close', None)):
+            await display.close()
+        if callable(getattr(client, '_close_phase_socket', None)):
+            client._close_phase_socket()
 
     app.on_cleanup.append(_close_session)
 
@@ -155,26 +202,43 @@ def make_app(client: Client, display_ctl=None):
         '.svg': ('image/svg+xml', None),
         '.png': ('image/png', None),
     }
-    _static_ram: dict[Path, tuple[tuple[int, int, int], bytes, str]] = {}
+    _static_ram: dict[Path, tuple[tuple[int, int, int], float, bytes, bytes | None, str, str]] = {}
+    _COMPRESS_EXTS = frozenset({'.html', '.css', '.js', '.json', '.svg'})
 
     def _prime_ram_file(path: Path):
+        now_m = time.monotonic()
+        is_prod_asset = False
+        with contextlib.suppress(Exception):
+            is_prod_asset = (WEB == ROOT / 'web') and str(path).startswith((str(WEB), '/usr/local/share/thinksmart-kiosk/'))
+        hit = _static_ram.get(path)
+        if is_prod_asset and hit is not None and (now_m - hit[1]) < 2.0:
+            return hit
         try:
             st = path.stat()
             if st.st_size > 1024 * 1024:
                 return None
             sig = (st.st_ino, st.st_mtime_ns, st.st_size)
-            hit = _static_ram.get(path)
             if hit is None or hit[0] != sig:
                 raw = path.read_bytes()
                 etag = f'"{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
-                hit = (sig, raw, etag)
+                gz = None
+                if path.suffix.lower() in _COMPRESS_EXTS and len(raw) >= 512:
+                    comp = gzip.compress(raw, compresslevel=6, mtime=0)
+                    if len(comp) < len(raw):
+                        gz = comp
+                gz_etag = f'"{etag[1:-1]}-gz"' if gz is not None else etag
+                hit = (sig, now_m, raw, gz, etag, gz_etag)
                 _static_ram[path] = hit
-            return hit
+            elif is_prod_asset:
+                _static_ram[path] = (sig, now_m, hit[2], hit[3], hit[4], hit[5])
+            return _static_ram[path]
         except OSError:
             return None
 
     def _serve_ram_file(request, path: Path, content_type: str, charset: str | None = 'utf-8', extra_headers: dict | None = None):
         if 'Range' in request.headers:
+            if not path.is_file():
+                raise web.HTTPNotFound()
             hdrs = {'Cache-Control': 'no-cache', **(extra_headers or {})}
             return web.FileResponse(path, headers=hdrs)
         hit = _prime_ram_file(path)
@@ -183,12 +247,20 @@ def make_app(client: Client, display_ctl=None):
                 hdrs = {'Cache-Control': 'no-cache', **(extra_headers or {})}
                 return web.FileResponse(path, headers=hdrs)
             raise web.HTTPNotFound()
-        _, raw, etag = hit
-        hdrs = {'Cache-Control': 'no-cache', 'ETag': etag}
+        _, _, raw, gz, etag, gz_etag = hit
+        want_gz = gz is not None and accepts_gzip(request.headers.get('Accept-Encoding'))
+        out_etag = gz_etag if want_gz else etag
+        hdrs = {'Cache-Control': 'no-cache', 'ETag': out_etag}
+        if gz is not None:
+            hdrs['Vary'] = 'Accept-Encoding'
         if extra_headers:
             hdrs.update(extra_headers)
-        if request.headers.get('If-None-Match') == etag:
+        inm = request.headers.get('If-None-Match')
+        if etag_matches(inm, out_etag):
             return web.Response(status=304, headers=hdrs)
+        if want_gz:
+            hdrs['Content-Encoding'] = 'gzip'
+            return web.Response(body=gz, content_type=content_type, charset=charset, headers=hdrs)
         return web.Response(body=raw, content_type=content_type, charset=charset, headers=hdrs)
 
     for _warm_p in (
@@ -198,6 +270,7 @@ def make_app(client: Client, display_ctl=None):
         WEB / 'v2' / 'settings.js',
         Path('/usr/local/share/thinksmart-kiosk/qrcode.js'),
         ROOT.parent / 'kiosk' / 'web' / 'qrcode.js',
+        *sorted((WEB / 'logos').glob('*.svg')),
     ):
         _prime_ram_file(_warm_p)
 
@@ -215,37 +288,107 @@ def make_app(client: Client, display_ctl=None):
         mime, cs = _V2_MIMES.get(ext, ('application/octet-stream', None))
         return _serve_ram_file(request, WEB / 'v2' / name, mime, cs)
 
+    async def static_logos(request):
+        name = request.match_info.get('name') or ''
+        if not name or '/' in name or '\\' in name or name in ('.', '..'):
+            raise web.HTTPNotFound()
+        ext = os.path.splitext(name)[1].lower()
+        mime, cs = _V2_MIMES.get(ext, ('application/octet-stream', None))
+        return _serve_ram_file(request, WEB / 'logos' / name, mime, cs)
+
+    def _client_snap(brief_flag: bool) -> dict:
+        try:
+            return dict(client.snapshot(brief=brief_flag))
+        except TypeError:
+            s = dict(client.snapshot())
+            if brief_flag:
+                s.pop('thread', None)
+                s.pop('models', None)
+            return s
+
+    _last_sse = [None, None, b'']
+
     async def events(request):
+        cur_build = _current_build()
+        brief = request.query.get('brief') == '1'
+        no_level = request.query.get('nolevel') == '1'
         if request.query.get('once') == '1':
-            snap = dict(client.snapshot())
-            if request.query.get('brief') == '1':
-                snap.pop('thread', None)
-                snap.pop('models', None)
-            payload = {**snap, 'build': BUILD, 'version': __version__, 'update': update.read()}
+            snap = _client_snap(brief)
+            payload = {**snap, 'build': cur_build, 'version': __version__, 'update': update.read()}
             body = f'event: snapshot\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n'.encode('utf-8')
-            return web.Response(body=body, headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'})
+            hdrs = {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'}
+            req_origin = (request.headers.get('Origin') or '').strip()
+            if req_origin and _local_origin_ok(request):
+                hdrs['Access-Control-Allow-Origin'] = req_origin
+            return web.Response(body=body, headers=hdrs)
         resp = web.StreamResponse(headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'})
         await resp.prepare(request)
         q = asyncio.Queue()
+        no_lvl_set = getattr(client.events, 'no_level_queues', None)
+        while len(client.events.queues) >= 16:
+            victim = next(iter(client.events.queues))
+            client.events.queues.discard(victim)
+            if isinstance(no_lvl_set, set):
+                no_lvl_set.discard(victim)
+            with contextlib.suppress(Exception):
+                victim.put_nowait((None, None))
         client.events.queues.add(q)
+        if no_level and isinstance(no_lvl_set, set):
+            no_lvl_set.add(q)
         try:
-            q.put_nowait(('snapshot', {**client.snapshot(), 'build': BUILD, 'version': __version__,
+            q.put_nowait(('snapshot', {**_client_snap(brief), 'build': cur_build, 'version': __version__,
                                        'update': update.read()}))
             while True:
                 try:
                     event, data = await asyncio.wait_for(q.get(), timeout=15)
-                    await resp.write(f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'.encode())
                 except asyncio.TimeoutError:
-                    await resp.write(b': keepalive\n\n')
-        except (ConnectionError, OSError, asyncio.CancelledError):
+                    if request.transport is None or request.transport.is_closing():
+                        break
+                    is_blanked = False
+                    force_ka = request.query.get('keepalive') == '1'
+                    try:
+                        if not force_ka and display is not None:
+                            snap_d = display.snapshot()
+                            is_blanked = isinstance(snap_d, dict) and not snap_d.get('screen_on', True)
+                    except Exception:
+                        is_blanked = False
+                    if not is_blanked:
+                        await asyncio.wait_for(resp.write(b': keepalive\n\n'), timeout=10.0)
+                    continue
+                if event is None:
+                    break
+                if no_level and event == 'level':
+                    continue
+                if event == _last_sse[0] and data is _last_sse[1]:
+                    frame = _last_sse[2]
+                else:
+                    frame = f'event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n'.encode()
+                    _last_sse[0] = event
+                    _last_sse[1] = data
+                    _last_sse[2] = frame
+                await asyncio.wait_for(resp.write(frame), timeout=10.0)
+        except (ConnectionError, OSError, asyncio.CancelledError, asyncio.TimeoutError):
             pass
         finally:
             client.events.queues.discard(q)
+            if isinstance(no_lvl_set, set):
+                no_lvl_set.discard(q)
         return resp
 
     def action(coro_fn):
         async def handler(_request):
             asyncio.create_task(coro_fn())
+            return web.json_response({'ok': True})
+        return handler
+
+    def ptt_action(coro_fn):
+        async def handler(request):
+            seq = None
+            if request.body_exists:
+                body, _ = await _json_dict(request)
+                if isinstance(body, dict) and type(body.get('seq')) is int:
+                    seq = body['seq']
+            asyncio.create_task(coro_fn(seq))
             return web.json_response({'ok': True})
         return handler
 
@@ -271,21 +414,31 @@ def make_app(client: Client, display_ctl=None):
         except (TypeError, ValueError, OverflowError) as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         if display is not None:
-            try:
-                display.save({'auto': False})
-            except OSError:
-                pass
-            display.clear_preview()
+            if getattr(client, 'display', None) is not display:
+                try:
+                    await asyncio.to_thread(display.save, {'auto': False})
+                except OSError:
+                    pass
+                display.clear_preview()
+            if getattr(client, 'display', None) is None and hasattr(client, 'events') and callable(getattr(display, 'snapshot', None)):
+                client.events.publish('display', display.snapshot())
         return web.json_response({'ok': True, 'brightness': value})
 
-    async def display_state(_request):
+    async def display_state(request):
         if display is None:
             b = client.brightness()
-            return web.json_response({
+            snap = {
                 'auto': False, 'level': b.get('level', 100), 'lux': None,
                 'sensor_ok': False, 'dimmed': bool(b.get('dimmed')), 'screen_off': False, 'screen_on': True,
-            }, headers={'Cache-Control': 'no-store'})
-        return web.json_response(display.snapshot(), headers={'Cache-Control': 'no-store'})
+            }
+        else:
+            snap = display.snapshot()
+        raw = json.dumps(snap, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"dp-{hashlib.blake2b(raw, digest_size=6).hexdigest()}"'
+        hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+        if etag_matches(request.headers.get('If-None-Match'), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def display_change(request):
         if not _local_origin_ok(request):
@@ -311,19 +464,36 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': str(e) or '暂时无法保存屏幕设置'}, status=503)
         return web.json_response({'ok': True, **value}, headers={'Cache-Control': 'no-store'})
 
+    _local_etag_cache: dict[str, tuple[str, dict]] = {}
+
     async def _fetch_local_json(url: str, host_hdr: str, method: str = 'GET', payload: dict | None = None, timeout_s: float = 3.0):
         try:
             sess = _get_session()
             hdrs = {'Host': host_hdr}
+            can_etag = (method == 'GET' and payload is None)
+            hit_e = _local_etag_cache.get(url) if can_etag else None
+            if hit_e is not None:
+                hdrs['If-None-Match'] = hit_e[0]
             if payload is not None:
                 hdrs['Content-Type'] = 'application/json'
             req_fn = sess.post if method == 'POST' else sess.get
-            kw = {'headers': hdrs, 'timeout': aiohttp.ClientTimeout(total=timeout_s)}
+            kw = {'headers': hdrs, 'timeout': _timeout_for(timeout_s)}
             if payload is not None:
                 kw['json'] = payload
             async with req_fn(url, **kw) as r:
+                if can_etag and r.status == 304 and hit_e is not None:
+                    return dict(hit_e[1])
                 if r.status == 200:
-                    return await r.json(content_type=None)
+                    data = await r.json(content_type=None)
+                    if can_etag and isinstance(data, dict):
+                        et = r.headers.get('ETag') if hasattr(r, 'headers') else None
+                        if et:
+                            if len(_local_etag_cache) >= 24 and url not in _local_etag_cache:
+                                _local_etag_cache.clear()
+                            _local_etag_cache[url] = (et, data)
+                    elif method == 'POST':
+                        _local_etag_cache.clear()
+                    return data
         except Exception:
             return None
         return None
@@ -333,45 +503,64 @@ def make_app(client: Client, display_ctl=None):
         device's own services are asked, read-only, and only for the card's kind."""
         kind = str(request.query.get('kind') or 'all').strip().lower()
         city = str(request.query.get('city') or '').strip()[:24]
-        alarm_v = client.alarm_view()
+        need_bright = kind in ('device', 'brightness', 'all')
+        alarm_v = client.alarm_view() if kind in ('device', 'schedule', 'all') else {'items': []}
+        b_snap = None
+        if need_bright:
+            b_snap = dict(display.snapshot()) if display is not None else dict(client.brightness())
+            if time.monotonic() - getattr(client, '_brightness_set_at', 0.0) < 2.5:
+                cb = client.brightness()
+                if isinstance(cb, dict) and cb.get('level') is not None:
+                    b_snap['level'] = cb['level']
+                    b_snap['auto'] = False
         out = {
             'ok': True,
             'device': {
                 'volume': client.volume,
                 'alarm_volume': client.alarm_volume,
-                'brightness': display.snapshot() if display is not None else client.brightness(),
-                'alarms': (alarm_v.get('items') or [])[:4],
+                'brightness': b_snap if b_snap is not None else {'level': 50, 'auto': False},
+                'alarms': sorted(alarm_v.get('items') or [], key=lambda i: str(i.get('label') or '').startswith('吃药提醒 · '))[:4],
             },
         }
-        need_home = kind in ('music', 'schedule', 'timer', 'study', 'message', 'countdown', 'all')
+        need_home = kind in ('timer', 'message', 'all')
+        need_mus = kind in ('music', 'all')
         need_cd = kind == 'countdown'
         need_wx = kind in ('weather', 'all')
-        need_sb = kind in ('server', 'all')
-        need_srv = kind == 'server'
-        w_url = ('http://127.0.0.1:8095/api/home/weather/detail?' + urlencode({'city': city})
-                 if city else 'http://127.0.0.1:8095/api/home/weather/detail')
-
-        async def _none():
-            return None
-
-        hs, cj, wj, sb, sj = await asyncio.gather(
-            _fetch_local_json('http://127.0.0.1:8095/api/home/state', '127.0.0.1:8095', timeout_s=2.5) if need_home else _none(),
-            _fetch_local_json('http://127.0.0.1:8095/api/home/countdowns', '127.0.0.1:8095', timeout_s=2.5) if need_cd else _none(),
-            _fetch_local_json(w_url, '127.0.0.1:8095', timeout_s=4.5) if need_wx else _none(),
-            _fetch_local_json('http://127.0.0.1:8092/api/badge', '127.0.0.1:8092', timeout_s=2.5) if need_sb else _none(),
-            _fetch_local_json('http://127.0.0.1:8092/api/state', '127.0.0.1:8092', timeout_s=4.0) if need_srv else _none(),
-        )
-        if need_home:
-            if isinstance(hs, dict):
-                out['home'] = {k: hs.get(k) for k in ('music', 'timer', 'study', 'countdowns', 'messages')}
-            elif kind == 'music':
-                ms = await _fetch_local_json('http://127.0.0.1:8091/api/music/status', '127.0.0.1:8091', timeout_s=2.5)
-                if isinstance(ms, dict):
-                    out['home'] = {'music': ms}
+        need_sb = kind in ('server', 'all') and _plugins.is_plugin_enabled('monitor')
+        need_srv = kind == 'server' and _plugins.is_plugin_enabled('monitor')
+        hs = ms = cj = wj = sb = sj = None
+        if need_home or need_mus or need_cd or need_wx or need_sb or need_srv:
+            w_url = ('http://127.0.0.1:8095/api/home/weather/detail?' + urlencode({'city': city})
+                     if city else 'http://127.0.0.1:8095/api/home/weather/detail')
+            slots = []
+            coros = []
+            if need_home:
+                slots.append('hs'); coros.append(_fetch_local_json('http://127.0.0.1:8095/api/home/state', '127.0.0.1:8095', timeout_s=2.5))
+            if need_mus:
+                slots.append('ms'); coros.append(_fetch_local_json('http://127.0.0.1:8091/api/music/status?omit_heavy=1', '127.0.0.1:8091', timeout_s=2.2))
+            if need_cd:
+                slots.append('cj'); coros.append(_fetch_local_json('http://127.0.0.1:8095/api/home/countdowns', '127.0.0.1:8095', timeout_s=2.5))
+            if need_wx:
+                slots.append('wj'); coros.append(_fetch_local_json(w_url, '127.0.0.1:8095', timeout_s=4.5))
+            if need_sb:
+                slots.append('sb'); coros.append(_fetch_local_json('http://127.0.0.1:8092/api/badge', '127.0.0.1:8092', timeout_s=2.5))
+            if need_srv:
+                slots.append('sj'); coros.append(_fetch_local_json('http://127.0.0.1:8092/api/state', '127.0.0.1:8092', timeout_s=4.0))
+            fetched = dict(zip(slots, await asyncio.gather(*coros)))
+            hs = fetched.get('hs')
+            ms = fetched.get('ms')
+            cj = fetched.get('cj')
+            wj = fetched.get('wj')
+            sb = fetched.get('sb')
+            sj = fetched.get('sj')
+        if need_home and isinstance(hs, dict):
+            out['home'] = {k: hs.get(k) for k in ('music', 'timer', 'countdowns', 'messages')}
+        if need_mus and isinstance(ms, dict):
+            out.setdefault('home', {})['music'] = ms
         if need_cd and isinstance(cj, dict):
             out['countdowns'] = [c for c in (cj.get('items') or cj.get('countdowns') or []) if isinstance(c, dict)][:4]
         if need_wx:
-            if not (isinstance(wj, dict) and wj.get('ok')):
+            if not city and not (isinstance(wj, dict) and wj.get('ok')):
                 wj = await _fetch_local_json('http://127.0.0.1:8095/api/home/weather', '127.0.0.1:8095', timeout_s=2.5)
             if isinstance(wj, dict) and wj.get('ok'):
                 now_w = wj.get('now') or {}
@@ -397,7 +586,12 @@ def make_app(client: Client, display_ctl=None):
                              for c in (sj.get('carriers') or [])[:3] if isinstance(c, dict)],
                 'traffic': {'used': tr.get('used_bytes'), 'limit': tr.get('limit_bytes')} if tr.get('available') else None,
             }
-        return web.json_response(out, headers={'Cache-Control': 'no-store'})
+        raw = json.dumps(out, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"rc-{hashlib.blake2b(raw, digest_size=8).hexdigest()}"'
+        hdrs = {'Cache-Control': 'no-store', 'ETag': etag}
+        if etag_matches(request.headers.get('If-None-Match'), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def rich_music_control(request):
         if not _local_origin_ok(request):
@@ -410,7 +604,7 @@ def make_app(client: Client, display_ctl=None):
             return web.json_response({'ok': False, 'error': '不支持的控制动作'}, status=400)
         res = await _fetch_local_json('http://127.0.0.1:8091/api/music/control', '127.0.0.1:8091',
                                       method='POST', payload={'action': act}, timeout_s=4.0)
-        ms = await _fetch_local_json('http://127.0.0.1:8091/api/music/status', '127.0.0.1:8091', timeout_s=2.5)
+        ms = await _fetch_local_json('http://127.0.0.1:8091/api/music/status?omit_heavy=1', '127.0.0.1:8091', timeout_s=2.5)
         return web.json_response({'ok': bool(res and res.get('ok', True)), 'music': ms}, headers={'Cache-Control': 'no-store'})
 
     async def screen_off(request):
@@ -422,6 +616,71 @@ def make_app(client: Client, display_ctl=None):
         except (TypeError, ValueError, OverflowError) as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, 'screen_off': value})
+
+    async def screensaver_set(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        changes = {k: body[k] for k in ('enabled', 'minutes', 'style', 'night_skip') if k in body}
+        if not changes:
+            return web.json_response({'ok': False, 'error': '缺少屏保参数'}, status=400)
+        try:
+            value = await client.set_screensaver(**changes)
+        except (TypeError, ValueError, OverflowError) as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        return web.json_response({'ok': True, 'screensaver': value})
+
+    async def screensaver_preview(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        raw = await request.text()
+        style = None
+        if raw and raw.strip():
+            try:
+                body = json.loads(raw, parse_constant=_reject_json_const)
+            except (ValueError, TypeError):
+                return web.json_response({'ok': False, 'error': '请求内容无法解析'}, status=400)
+            if not isinstance(body, dict):
+                return web.json_response({'ok': False, 'error': '无效参数'}, status=400)
+            style = body.get('style')
+        try:
+            res = await client.preview_screensaver(style=style)
+        except (TypeError, ValueError) as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=503)
+        return web.json_response({'ok': True, **res})
+
+    async def screensaver_wake(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        res = await client.wake_screensaver()
+        return web.json_response({'ok': True, **res})
+
+    async def screensaver_keep(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        res = await client.keep_screensaver()
+        return web.json_response({'ok': True, **res})
+
+    async def screensaver_hold(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        raw_hold = body.get('hold', False)
+        if not isinstance(raw_hold, bool):
+            return web.json_response({'ok': False, 'error': 'hold must be a bool'}, status=400)
+        try:
+            res = await client.set_screensaver_hold(raw_hold)
+        except ValueError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=400)
+        except OSError as e:
+            return web.json_response({'ok': False, 'error': str(e)}, status=503)
+        return web.json_response({'ok': True, **res})
 
     async def volume(request):
         body, err = await _json_dict(request)
@@ -482,12 +741,55 @@ def make_app(client: Client, display_ctl=None):
         client.clear_missed()
         return web.json_response({'ok': True})
 
+    _alarms_memo = {'key': None, 'etag': '', 'raw': b''}
+
     async def alarms_list(request):
+        day = request.query.get('day')
+        if day is not None:
+            offsets = {'all': None, 'today': 0, 'tomorrow': 1}
+            if day not in offsets:
+                return web.json_response({'ok': False, 'error': '无效的闹钟日期'}, status=400)
+            synced = bool(client.clock_ok)
+            items = client.alarms.scheduled_alarms(offsets[day]) if synced else []
+            if items is None:
+                return web.json_response({'ok': False, 'error': '暂时无法读取闹钟'}, status=503)
+            return web.json_response({'ok': True, 'synced': synced, 'items': items},
+                                     headers={'Cache-Control': 'no-store'})
+        fast_key = None
+        if (
+            isinstance(client, Client)
+            and getattr(client, 'alarms', None) is not None
+            and not getattr(client, 'ring', None)
+            and getattr(client.alarm_view, '__func__', None) is Client.alarm_view
+        ):
+            al_obj = client.alarms
+            al_obj._sync_external()
+            now_s = time.time()
+            day_ord = int((now_s + 28800) // 86400)
+            item_key = tuple(
+                (i['id'], i.get('at'), i.get('snooze'), i.get('label'), i.get('kind'),
+                 max(0, round(t - now_s)) if t - now_s < 301 else round(t - now_s) // 60)
+                for i in al_obj.items
+                for t in (alarms.due(i),)
+                if t is not None
+            )
+            miss_l = al_obj.missed
+            miss_key = (len(miss_l), miss_l[-1].get('noted') if miss_l else 0)
+            fast_key = (
+                getattr(al_obj, '_rev', 0), day_ord, bool(client.clock_ok),
+                client.alarm_volume, client.alarm_tone, item_key, miss_key,
+            )
+            if fast_key == _alarms_memo['key'] and _alarms_memo['etag']:
+                etag = _alarms_memo['etag']
+                hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
+                if etag_matches(request.headers.get('If-None-Match'), etag):
+                    return web.Response(status=304, headers=hdrs)
+                return web.Response(body=_alarms_memo['raw'], content_type='application/json', charset='utf-8', headers=hdrs)
         view = client.alarm_view()
         items = [
             {k: i[k] for k in ('id', 'kind', 'type', 'label', 'at', 'when', 'in', 'repeat', 'snoozed')
              if i.get(k) not in (None, '', False)}
-            for i in (view.get('items') or [])[:24]
+            for i in (view.get('items') or [])[:48]
         ]
         missed = [
             {k: m[k] for k in ('kind', 'label', 'at', 'why', 'noted') if m.get(k) not in (None, '')}
@@ -497,22 +799,24 @@ def make_app(client: Client, display_ctl=None):
             'ok': True,
             'synced': bool(view.get('synced')),
             'ringing': bool(view.get('ringing')),
-            'ringing_info': view.get('ringing'),
+            'ringing_info': None,
             'volume': view.get('volume', 70),
             'tone': view.get('tone', 'coffee'),
             'tones': view.get('tones') or {},
             'missed': missed,
             'items': items,
         }
-        sig_src = json.dumps(
-            {'s': payload['synced'], 'r': payload['ringing'], 'ri': payload['ringing_info'],
-             'v': payload['volume'], 't': payload['tone'], 'm': missed, 'i': items},
-            ensure_ascii=False, sort_keys=True, separators=(',', ':'),
-        )
-        etag = f'"al-{hashlib.sha1(sig_src.encode("utf-8")).hexdigest()[:16]}"'
-        if request.headers.get('If-None-Match') == etag:
-            return web.Response(status=304, headers={'ETag': etag, 'Cache-Control': 'no-store'})
-        return web.json_response(payload, headers={'ETag': etag, 'Cache-Control': 'no-store'})
+        payload['ringing_info'] = view.get('ringing')
+        raw = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"al-{hashlib.sha1(raw).hexdigest()[:16]}"'
+        if fast_key is not None:
+            _alarms_memo['key'] = fast_key
+            _alarms_memo['etag'] = etag
+            _alarms_memo['raw'] = raw
+        hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
+        if etag_matches(request.headers.get('If-None-Match'), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def alarm_create(request):
         if not _local_origin_ok(request):
@@ -553,9 +857,14 @@ def make_app(client: Client, display_ctl=None):
 
     _wifi_lock = asyncio.Lock()
 
-    async def airplay_get(_request):
+    async def airplay_get(request):
         st = await client.refresh_airplay()
-        return web.json_response(st, headers={'Cache-Control': 'no-store'})
+        raw = json.dumps(st, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        etag = f'"ap-{hashlib.blake2b(raw, digest_size=6).hexdigest()}"'
+        hdrs = {'ETag': etag, 'Cache-Control': 'no-store'}
+        if etag_matches(request.headers.get('If-None-Match'), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers=hdrs)
 
     async def airplay_post(request):
         if not _local_origin_ok(request):
@@ -568,6 +877,35 @@ def make_app(client: Client, display_ctl=None):
         st = await client.set_airplay(body['enabled'])
         return web.json_response(st, status=200 if st.get('ok') else 502, headers={'Cache-Control': 'no-store'})
 
+    async def plugins_get(request):
+        if request.query.get('lite') == '1':
+            flags = _plugins.effective_flags()
+            raw = json.dumps({'ok': True, 'lite': True, 'flags': flags}, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+            return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
+        res = await _plugins.call_plugin_ctl_async({'action': 'status'})
+        raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        return web.Response(body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
+
+    async def plugins_post(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        payload, verr = _plugins.validate_ctl_payload(body)
+        if verr is not None or payload is None:
+            return web.json_response({'ok': False, 'error': verr or '参数格式错误'}, status=400, headers={'Cache-Control': 'no-store'})
+        res = await _plugins.call_plugin_ctl_async(payload, timeout=35.0)
+        if res.get('ok'):
+            if hasattr(client, 'sync_plugins_now'):
+                client.sync_plugins_now(res.get('flags'), sync_airplay=True)
+            else:
+                client.events.publish('plugins', {'flags': res.get('flags', {})})
+            if (payload.get('action') == 'preset' or 'airplay' in (payload.get('plugins') or {})) and not isinstance(getattr(client, 'airplay_state', None), dict):
+                asyncio.create_task(client.refresh_airplay(force=True))
+        raw = json.dumps(res, ensure_ascii=False, separators=(',', ':')).encode('utf-8')
+        return web.Response(status=200 if res.get('ok') else 502, body=raw, content_type='application/json', charset='utf-8', headers={'Cache-Control': 'no-store'})
+
     async def wifi_get(request):
         cmd = (request.query.get('cmd') or 'wifi_status').strip()
         loop = asyncio.get_running_loop()
@@ -576,6 +914,9 @@ def make_app(client: Client, display_ctl=None):
         elif cmd == 'scan':
             rescan = request.query.get('rescan') != '0'
             res = await loop.run_in_executor(None, net_ctl.wifi_scan_sync, rescan)
+        elif cmd == 'detail':
+            ssid = request.query.get('ssid') or ''
+            res = await loop.run_in_executor(None, net_ctl.wifi_detail_sync, ssid)
         else:
             return web.json_response({'ok': False, 'reason': 'unknown'}, status=400)
         return web.json_response(res, headers={'Cache-Control': 'no-store'})
@@ -592,12 +933,24 @@ def make_app(client: Client, display_ctl=None):
             res = await loop.run_in_executor(None, net_ctl.wifi_status_sync)
         elif cmd == 'scan':
             res = await loop.run_in_executor(None, net_ctl.wifi_scan_sync, body.get('rescan') is not False)
+        elif cmd in ('wifi_detail', 'detail'):
+            res = await loop.run_in_executor(None, net_ctl.wifi_detail_sync, str(body.get('ssid') or ''))
         elif cmd == 'connect':
             async with _wifi_lock:
                 res = await loop.run_in_executor(None, net_ctl.wifi_connect_sync, body, None)
         elif cmd == 'forget':
             async with _wifi_lock:
                 res = await loop.run_in_executor(None, net_ctl.wifi_forget_sync, body)
+        elif cmd == 'set_dns':
+            async with _wifi_lock:
+                res = await loop.run_in_executor(None, net_ctl.wifi_set_dns_sync, body)
+        elif cmd == 'test_dns':
+            res = await loop.run_in_executor(None, net_ctl.wifi_test_dns_sync, body)
+        elif cmd == 'set_proxy':
+            async with _wifi_lock:
+                res = await loop.run_in_executor(None, net_ctl.wifi_set_proxy_sync, body)
+        elif cmd == 'test_proxy':
+            res = await loop.run_in_executor(None, net_ctl.wifi_test_proxy_sync, body)
         else:
             return web.json_response({'ok': False, 'reason': 'unknown'}, status=400)
         return web.json_response(res, headers={'Cache-Control': 'no-store'})
@@ -606,10 +959,13 @@ def make_app(client: Client, display_ctl=None):
         return web.json_response({'version': __version__, 'ringing': bool(client.ring), **client.health()})
 
     async def prewarm(_request):
+        intercom_busy = bool(callable(getattr(client, '_intercom_active', None)) and client._intercom_active())
         if (
             not getattr(getattr(client, 'hub', None), 'connected', True)
             and getattr(client, 'state', '') == 'idle'
+            and getattr(client, 'mic_on', True) is not False
             and not getattr(client, 'ring', None)
+            and not intercom_busy
             and hasattr(client, 'ensure_connected')
             and callable(getattr(getattr(client, 'hub', None), 'connect', None))
         ):
@@ -648,14 +1004,54 @@ def make_app(client: Client, display_ctl=None):
         return web.json_response({'ok': True, 'finished': finished})
 
     async def navigate_page(request):
+        if not _local_origin_ok(request):
+            return web.json_response({'ok': False, 'error': '仅限本机界面操作'}, status=403)
         body, err = await _json_dict(request)
         if err is not None:
             return err
+        target_page = body.get('page', 'home')
+        nav_pid = _plugins.plugin_for_nav_page(target_page)
+        if nav_pid and not _plugins.is_plugin_enabled(nav_pid):
+            return web.json_response({'ok': False, 'error': '该功能已在插件中心关闭'}, status=409,
+                                     headers={'Cache-Control': 'no-store'})
         try:
-            res = client.navigate_screen(body.get('page', 'home'), body.get('section'), body.get('city'))
+            q_val = body.get('query')
+            if q_val is not None:
+                try:
+                    res = client.navigate_screen(target_page, body.get('section'), body.get('city'), q_val)
+                except TypeError:
+                    res = client.navigate_screen(target_page, body.get('section'), body.get('city'))
+            else:
+                res = client.navigate_screen(target_page, body.get('section'), body.get('city'))
         except ValueError as e:
             return web.json_response({'ok': False, 'error': str(e)}, status=400)
         return web.json_response({'ok': True, **res})
+
+    async def internal_voice_say(request):
+        if request.remote not in ('127.0.0.1', '::1', '::ffff:127.0.0.1'):
+            return web.json_response({'ok': False, 'error': '仅限本机调用'}, status=403)
+        if request.headers.get('Origin') is not None or request.headers.get('X-TS-Internal') != '1':
+            return web.json_response({'ok': False, 'error': '仅限内部服务调用'}, status=403)
+        body, err = await _json_dict(request)
+        if err is not None:
+            return err
+        if body.get('clear_cache') is True:
+            return web.json_response({'ok': True, 'cleared': 0})
+        if isinstance(body.get('cancel_tag'), str):
+            ctag = body['cancel_tag'].strip()[:40]
+            if not ctag:
+                return web.json_response({'ok': False, 'error': 'cancel_tag 不能为空'}, status=400)
+            cancelled = client.cancel_internal_say(ctag) if hasattr(client, 'cancel_internal_say') else 0
+            return web.json_response({'ok': True, 'cancelled': cancelled})
+        text = body.get('text')
+        from_duck = body.get('from_duck') is True
+        tag = body.get('tag').strip()[:40] if isinstance(body.get('tag'), str) else ''
+        if not isinstance(text, str) or not text.strip():
+            return web.json_response({'ok': False, 'error': '缺少播报文本'}, status=400)
+        if hasattr(client, 'say_internal'):
+            asyncio.create_task(client.say_internal(text.strip()[:240], tag=tag, from_duck=from_duck))
+            return web.json_response({'ok': True, 'queued': True})
+        return web.json_response({'ok': False, 'error': '语音客户端未就绪'}, status=503)
 
     app.router.add_get('/', index)
     app.router.add_get('/v2', index)
@@ -666,9 +1062,10 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/end', action(client.end))
     app.router.add_post('/api/listening/finish', listening_finish)
     app.router.add_post('/api/navigate', navigate_page)
+    app.router.add_post('/api/voice/say', internal_voice_say)
     app.router.add_post('/api/abort', action(client.abort))
-    app.router.add_post('/api/ptt/start', action(client.ptt_start))
-    app.router.add_post('/api/ptt/stop', action(client.ptt_stop))
+    app.router.add_post('/api/ptt/start', ptt_action(client.ptt_start))
+    app.router.add_post('/api/ptt/stop', ptt_action(client.ptt_stop))
     app.router.add_post('/api/model', model)
     app.router.add_post('/api/text', text)
     app.router.add_post('/api/brightness', brightness)
@@ -678,6 +1075,11 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_get('/api/rich/context', rich_context)
     app.router.add_post('/api/rich/music', rich_music_control)
     app.router.add_post('/api/screen-off', screen_off)
+    app.router.add_post('/api/screensaver', screensaver_set)
+    app.router.add_post('/api/screensaver/preview', screensaver_preview)
+    app.router.add_post('/api/screensaver/wake', screensaver_wake)
+    app.router.add_post('/api/screensaver/keep', screensaver_keep)
+    app.router.add_post('/api/screensaver/hold', screensaver_hold)
     app.router.add_post('/api/volume', volume)
     app.router.add_post('/api/alarm-volume', alarm_volume)
     app.router.add_post('/api/alarm-tone', alarm_tone)
@@ -689,6 +1091,8 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/bluetooth', bluetooth)
     app.router.add_get('/api/airplay', airplay_get)
     app.router.add_post('/api/airplay', airplay_post)
+    app.router.add_get('/api/plugins', plugins_get)
+    app.router.add_post('/api/plugins', plugins_post)
     app.router.add_get('/api/wifi', wifi_get)
     app.router.add_post('/api/wifi', wifi_post)
     settings_api.register(app, client, _local_origin_ok)   # 设置页的全部参数
@@ -699,6 +1103,7 @@ def make_app(client: Client, display_ctl=None):
     app.router.add_post('/api/power-off', power_off)
     app.router.add_post('/api/restart', restart_client)
     app.router.add_get('/static/v2/{name}', static_v2)
+    app.router.add_get('/static/logos/{name}', static_logos)
     app.router.add_static('/static/', WEB)
 
     async def revalidate(request, response):
@@ -707,5 +1112,13 @@ def make_app(client: Client, display_ctl=None):
         if request.path.startswith('/static/'):
             response.headers['Cache-Control'] = 'no-cache'
         response.headers.setdefault('X-Content-Type-Options', 'nosniff')
+    async def _close_sse_streams(_app):
+        for q in list(client.events.queues):
+            try:
+                q.put_nowait((None, None))
+            except Exception:
+                pass
+
     app.on_response_prepare.append(revalidate)
+    app.on_shutdown.append(_close_sse_streams)
     return app

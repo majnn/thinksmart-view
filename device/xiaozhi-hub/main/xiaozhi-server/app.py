@@ -21,7 +21,7 @@ NATIVE_MERGED_MODULES = {
   "config.logger": "日志瘦身与脱敏：server.log 轮转收紧至 2MB×2(.gz) 防 eMMC 膨胀，关闭 diagnose 防异常泄露密钥",
   "core.agent.chat_history": "聊天库封顶：WAL 自动检查点收紧至 256 页并自动裁剪已总结超 300 条的旧记录防 eMMC 膨胀",
 }
-_HUB_STATUS_PATH = "/run/user/1000/xiaozhi-hub-overrides.json"
+_HUB_STATUS_PATH = os.path.join(os.environ.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}", "xiaozhi-hub-overrides.json")
 _LAST_HUB_TRIM_MONO = 0.0
 
 

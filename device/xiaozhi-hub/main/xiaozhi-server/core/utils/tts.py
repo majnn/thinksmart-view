@@ -119,7 +119,7 @@ class MarkdownCleaner:
             re.compile(r'(?P<table_block>(?:^[^\n]*\|[^\n]*\n)+)', re.MULTILINE),
             _replace_table_block
         ),
-        (re.compile(r'^\s*[*+-]\s*', re.MULTILINE), '- '),  # 列表
+        (re.compile(r'^\s*[*+-]\s+', re.MULTILINE), '- '),  # 列表（须带空格，严禁误改 -12 / +3.5% 等正负数值）
         (re.compile(r'\$\$.*?\$\$', re.DOTALL), ''),  # 块级公式
         (
             re.compile(r'(?<![A-Za-z0-9])\$([^\n$]+)\$(?![A-Za-z0-9])'),
@@ -127,14 +127,16 @@ class MarkdownCleaner:
         ),
         (re.compile(r'\n{2,}'), '\n'),  # 多余空行
     ]
+    _MD_TRIGGER_RE = re.compile(r'[`#*_!\[\]>|+\-$\n]')
 
     @staticmethod
     def clean_markdown(text: str) -> str:
         """
         主入口方法：依序执行所有正则，移除或替换 Markdown 元素
         """
-        for regex, replacement in MarkdownCleaner.REGEXES:
-            text = regex.sub(replacement, text)
+        if text and MarkdownCleaner._MD_TRIGGER_RE.search(text):
+            for regex, replacement in MarkdownCleaner.REGEXES:
+                text = regex.sub(replacement, text)
 
         # 去除emoji表情
         text = check_emoji(text)

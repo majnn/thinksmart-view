@@ -34,6 +34,8 @@ _lib.speex_echo_cancellation.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctype
 _lib.speex_echo_ctl.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_void_p]
 _lib.speex_echo_state_reset.argtypes = [ctypes.c_void_p]
 SPEEX_ECHO_SET_SAMPLING_RATE = 24
+_SCALE_32768 = np.float32(32768.0) if callable(getattr(np, 'float32', None)) else 32768.0
+_INV_32768 = np.float32(1.0 / 32768.0) if callable(getattr(np, 'float32', None)) else (1.0 / 32768.0)
 
 
 class LinearAec:
@@ -52,7 +54,7 @@ class LinearAec:
         n = _i16(near)
         f = _i16(far)
         _lib.speex_echo_cancellation(self._st, n.ctypes.data, f.ctypes.data, self._out.ctypes.data)
-        return self._out.astype(np.float32) / 32768
+        return self._out.astype(np.float32) * _INV_32768
 
     def reset(self):
         _lib.speex_echo_state_reset(self._st)
@@ -64,4 +66,6 @@ class LinearAec:
 
 
 def _i16(x):
-    return np.ascontiguousarray(np.clip(x * 32768, -32768, 32767).astype(np.int16))
+    tmp = x * _SCALE_32768
+    np.clip(tmp, -32768.0, 32767.0, out=tmp)
+    return np.ascontiguousarray(tmp.astype(np.int16))

@@ -90,15 +90,46 @@ def is_agent(config: dict, name: str) -> bool:
 # ---------- 数据库 ----------
 
 class ChatDB:
+    class _Batch:
+        def __init__(self, db_obj):
+            self._db = db_obj
+
+        def __enter__(self):
+            self._db._lock.acquire()
+            try:
+                self._db._conn.execute("BEGIN IMMEDIATE")
+            except BaseException:
+                self._db._lock.release()
+                raise
+            return self._db
+
+        def __exit__(self, exc_type, exc, tb):
+            try:
+                if exc_type is None:
+                    self._db._conn.execute("COMMIT")
+                else:
+                    self._db._conn.execute("ROLLBACK")
+            finally:
+                self._db._lock.release()
+            return False
+
     def __init__(self, path: Path):
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
+        self._mem_cache = {}
+        self._prog_cache = {}
+        self._data_ver = None
         # 聊天记录和记忆只给自己看（同目录的 .config.yaml 也是 600）。先建好库文件、设好权限，
         # SQLite 新建 -wal、-shm 时照库文件的权限来；以前按默认 umask 建出来的也一并改掉
         self.path.touch(mode=0o600, exist_ok=True)
         self._private()
+        try:
+            self._ino = self.path.stat().st_ino
+        except OSError:
+            self._ino = None
         self._conn = sqlite3.connect(str(self.path), check_same_thread=False, isolation_level=None)
+        self._conn.execute("PRAGMA busy_timeout=5000")
         self._conn.execute("PRAGMA journal_mode=WAL")
         self._conn.execute("PRAGMA synchronous=NORMAL")
         self._conn.execute("PRAGMA wal_autocheckpoint=256")
@@ -190,14 +221,27 @@ class ChatDB:
 
     def delete_ids(self, ids) -> None:
         ids = list(ids)
-        if ids:
-            self._execute_write(f"DELETE FROM messages WHERE id IN ({','.join('?' * len(ids))})", ids)
+        if not ids:
+            return
+        with self._lock:
+            for idx in range(0, len(ids), 500):
+                chunk = ids[idx:idx + 500]
+                self._conn.execute(f"DELETE FROM messages WHERE id IN ({','.join('?' * len(chunk))})", chunk)
 
     def recent(self, device, model, limit: int) -> List[dict]:
         rows = self._fetchall(
             "SELECT id, role, content, tool_calls, tool_call_id, created FROM messages "
             "WHERE device=? AND model=? ORDER BY id DESC LIMIT ?", (device, model, int(limit)))
         return [_row(r) for r in reversed(rows)]
+
+    def recent_display(self, device, model, limit: int) -> List[dict]:
+        rows = self._fetchall(
+            "SELECT id, role, content, created FROM messages "
+            "WHERE device=? AND model=? AND role IN ('user', 'assistant') "
+            "AND (tool_calls IS NULL OR tool_calls = '') ORDER BY id DESC LIMIT ?",
+            (device, model, int(limit)),
+        )
+        return [{"id": r[0], "role": r[1], "content": r[2], "tool_calls": None, "created": r[3]} for r in reversed(rows)]
 
     def after(self, device, model, after_id: int, limit: int = None) -> List[dict]:
         sql = ("SELECT id, role, content, tool_calls, tool_call_id, created FROM messages "
@@ -214,20 +258,47 @@ class ChatDB:
     def models(self, device) -> List[str]:
         return [r[0] for r in self._fetchall("SELECT DISTINCT model FROM messages WHERE device=?", (device,))]
 
+    def batch(self):
+        return self._Batch(self)
+
+    def _sync_ext_ver_locked(self) -> None:
+        r = self._conn.execute("PRAGMA data_version").fetchone()
+        dv = r[0] if r else None
+        if dv != self._data_ver:
+            self._data_ver = dv
+            self._mem_cache.clear()
+            self._prog_cache.clear()
+
     def memory(self, device) -> dict:
         """这台设备的记忆：{summary, version, source, updated}。version 每写一次加 1（总结时据此判断期间有没有被改过）；
         source：summary（自动总结）、manual（后台手改）、cleared（被清空）。"""
-        r = self._fetchone("SELECT summary, version, source, updated FROM device_memory WHERE device=?", (device,))
-        return {"summary": r[0], "version": r[1], "source": r[2], "updated": r[3]} if r else \
-            {"summary": "", "version": 0, "source": "", "updated": None}
+        with self._lock:
+            self._sync_ext_ver_locked()
+            cached = self._mem_cache.get(device)
+            if cached is not None:
+                return dict(cached)
+            r = self._conn.execute("SELECT summary, version, source, updated FROM device_memory WHERE device=?", (device,)).fetchone()
+            val = {"summary": r[0], "version": r[1], "source": r[2], "updated": r[3]} if r else \
+                {"summary": "", "version": 0, "source": "", "updated": None}
+            self._mem_cache[device] = dict(val)
+            return val
 
     def progress(self, device) -> Dict[str, int]:
         """每个模型的消息总结到了哪条（id）。"""
-        rows = self._fetchall("SELECT model, upto FROM memory_progress WHERE device=?", (device,))
-        return {m: u for m, u in rows}
+        with self._lock:
+            self._sync_ext_ver_locked()
+            cached = self._prog_cache.get(device)
+            if cached is not None:
+                return dict(cached)
+            rows = self._conn.execute("SELECT model, upto FROM memory_progress WHERE device=?", (device,)).fetchall()
+            val = {m: u for m, u in rows}
+            self._prog_cache[device] = dict(val)
+            return val
 
-    def set_memory(self, device, summary: str, source: str, expect_version: int = None, progress: dict = None) -> bool:
+    def set_memory(self, device, summary: str, source: str, expect_version: int = None, progress: dict = None,
+                   verify_ids=None) -> bool:
         """写记忆（版本加 1）和总结进度。expect_version 不为空时，记忆期间被改过（版本变了）就不写，返回 False。"""
+        v_ids = sorted({int(x) for x in (verify_ids or ()) if x is not None})
         with self._lock:
             c = self._conn
             c.execute("BEGIN IMMEDIATE")
@@ -237,6 +308,15 @@ class ChatDB:
                 if expect_version is not None and version != expect_version:
                     c.execute("ROLLBACK")
                     return False
+                if v_ids:
+                    q_marks = ",".join("?" * len(v_ids))
+                    cnt_row = c.execute(
+                        f"SELECT COUNT(*) FROM messages WHERE device=? AND id IN ({q_marks})",
+                        (device, *v_ids),
+                    ).fetchone()
+                    if not cnt_row or cnt_row[0] != len(v_ids):
+                        c.execute("ROLLBACK")
+                        return False
                 c.execute("INSERT INTO device_memory (device, summary, version, source, updated) VALUES (?,?,?,?,?) "
                           "ON CONFLICT (device) DO UPDATE SET summary=excluded.summary, version=excluded.version, "
                           "source=excluded.source, updated=excluded.updated",
@@ -245,6 +325,9 @@ class ChatDB:
                     c.execute("INSERT INTO memory_progress (device, model, upto) VALUES (?,?,?) "
                               "ON CONFLICT (device, model) DO UPDATE SET upto=excluded.upto", (device, model, int(upto)))
                 c.execute("COMMIT")
+                self._mem_cache.pop(device, None)
+                if progress:
+                    self._prog_cache.pop(device, None)
                 return True
             except BaseException:
                 c.execute("ROLLBACK")
@@ -263,16 +346,50 @@ class ChatDB:
                 n = c.execute("DELETE FROM messages WHERE device=?", (device,)).rowcount
                 c.execute("DELETE FROM memory_progress WHERE device=?", (device,))
                 r = c.execute("SELECT version FROM device_memory WHERE device=?", (device,)).fetchone()
-                if r and r[0]:
-                    c.execute(
-                        "UPDATE device_memory SET summary=?, version=?, source=?, updated=? WHERE device=?",
-                        ("", int(r[0]) + 1, "cleared", time.time(), device),
-                    )
+                next_ver = (int(r[0]) + 1) if (r and r[0] is not None) else 1
+                c.execute(
+                    "INSERT INTO device_memory(device, summary, version, source, updated) VALUES(?, '', ?, 'cleared', ?) "
+                    "ON CONFLICT(device) DO UPDATE SET summary='', version=excluded.version, source='cleared', updated=excluded.updated",
+                    (device, next_ver, time.time()),
+                )
                 c.execute("COMMIT")
+                self._mem_cache.pop(device, None)
+                self._prog_cache.pop(device, None)
+                if n > 0:
+                    try:
+                        fl = c.execute("PRAGMA freelist_count").fetchone()
+                        if fl and int(fl[0] or 0) > 64:
+                            c.execute("VACUUM")
+                            c.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+                    except sqlite3.Error:
+                        pass
                 return n
             except BaseException:
                 c.execute("ROLLBACK")
                 raise
+
+    def clear_model(self, device: str, model: str) -> int:
+        """只清这台设备在单个模型下的聊天记录与该模型总结进度。"""
+        with self._lock:
+            c = self._conn
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                n = c.execute("DELETE FROM messages WHERE device=? AND model=?", (device, model)).rowcount
+                c.execute("DELETE FROM memory_progress WHERE device=? AND model=?", (device, model))
+                c.execute("COMMIT")
+                self._prog_cache.pop(device, None)
+                return n
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+
+    def existing_ids(self, ids) -> set:
+        id_list = [int(i) for i in ids if i is not None]
+        if not id_list:
+            return set()
+        marks = ",".join("?" * len(id_list))
+        rows = self._fetchall(f"SELECT id FROM messages WHERE id IN ({marks})", tuple(id_list))
+        return {int(r[0]) for r in rows}
 
     def clear_memory(self, device) -> None:
         """只清记忆：总结清空，但总结进度留着，截掉的旧对话不会再被总结回来。"""
@@ -303,6 +420,8 @@ class ChatDB:
 
     def close(self) -> None:
         with self._lock:
+            self._mem_cache.clear()
+            self._prog_cache.clear()
             self._conn.close()
 
 
@@ -311,19 +430,36 @@ def _row(r) -> dict:
             "tool_call_id": r[4], "created": r[5]}
 
 
+_db_auto = False
+
+
 def db() -> ChatDB:
-    global _db
+    global _db, _db_auto
     with _db_lock:
+        if _db is not None and _db_auto:
+            try:
+                cur_ino = _db.path.stat().st_ino
+            except OSError:
+                cur_ino = None
+            if cur_ino is not None and _db._ino is not None and cur_ino != _db._ino:
+                old_db = _db
+                try:
+                    old_db.close()
+                except Exception:
+                    pass
+                _db = ChatDB(old_db.path)
         if _db is None:
             _db = ChatDB(Path(get_project_dir()) / "data" / "chat.db")
+            _db_auto = True
         return _db
 
 
 def set_db(instance: Optional[ChatDB]) -> None:
     """测试用：换成临时库。"""
-    global _db
+    global _db, _db_auto
     with _db_lock:
         _db = instance
+        _db_auto = False
 
 
 # ---------- 截断窗口 ----------
@@ -334,13 +470,28 @@ def estimate_tokens(text) -> int:
         return 0
     if not isinstance(text, str):
         text = json.dumps(text, ensure_ascii=False)
-    wide = sum(1 for c in text if ord(c) > 127)
-    return wide + (len(text) - wide + 3) // 4
+    if text.isascii():
+        return (len(text) + 3) // 4
+    ascii_n = len(text.encode("ascii", "ignore"))
+    wide = len(text) - ascii_n
+    return wide + (ascii_n + 3) // 4
 
 
 def _msg_tokens(m) -> int:
-    get = m.get if isinstance(m, dict) else lambda k: getattr(m, k, None)
-    return estimate_tokens(get("content")) + estimate_tokens(get("tool_calls")) + 4
+    if isinstance(m, dict):
+        return estimate_tokens(m.get("content")) + estimate_tokens(m.get("tool_calls")) + 4
+    c = getattr(m, "content", None)
+    tc = getattr(m, "tool_calls", None)
+    cached = getattr(m, "_tok_cache", None)
+    if cached is not None and cached[0] is c and cached[1] is tc and tc is None:
+        return cached[2]
+    val = estimate_tokens(c) + estimate_tokens(tc) + 4
+    if tc is None:
+        try:
+            m._tok_cache = (c, None, val)
+        except Exception:
+            pass
+    return val
 
 
 def select_window(messages: list, max_messages: int, max_tokens: int) -> int:
@@ -410,12 +561,22 @@ def load(conn, dialogue, name: str) -> None:
         except Exception as e:
             logger.bind(tag=TAG).error(f"读取聊天记录失败: {e}")
             return
+        while rows and rows[0]["role"] != "user":
+            rows.pop(0)
         dialogue.chat_key = (device, name)
         dialogue.chat_ids = set()
         loaded = []
+        today_ymd = time.strftime("%Y-%m-%d")
         for r in rows:
             m = Message(role=r["role"], content=r["content"], tool_calls=r["tool_calls"], tool_call_id=r["tool_call_id"])
-            m.db_id, m.db_content = r["id"], r["content"]
+            m.db_id, m.db_content, m.db_created = r["id"], r["content"], r.get("created")
+            if m.role == "user" and isinstance(m.db_created, (int, float)) and m.db_created > 0:
+                try:
+                    lt = time.localtime(float(m.db_created))
+                    ymd = time.strftime("%Y-%m-%d", lt)
+                    m._turn_hm = time.strftime("%H:%M", lt) if ymd == today_ymd else time.strftime("%m-%d %H:%M", lt)
+                except Exception:
+                    pass
             dialogue.chat_ids.add(r["id"])
             loaded.append(m)
         # 接在系统提示和示例后面（顺序其实无所谓：发给模型时系统提示、示例、对话分三段取）
@@ -437,23 +598,54 @@ def sync(conn, dialogue=None) -> None:
     with _sync_lock:
         try:
             store = db()
-            present = set()
-            for m in list(dialogue.dialogue):
-                if not _storable(m):
-                    continue
-                msg_id = getattr(m, "db_id", None)
-                if msg_id is None:
-                    m.db_id = store.insert(device, name, m.role, m.content, m.tool_calls, m.tool_call_id)
-                    m.db_content = m.content
-                    dialogue.chat_ids.add(m.db_id)
-                elif m.content != getattr(m, "db_content", None):
-                    store.update_content(msg_id, m.content)
-                    m.db_content = m.content
-                present.add(m.db_id)
-            gone = dialogue.chat_ids - present
-            if gone:
-                store.delete_ids(gone)
-                dialogue.chat_ids -= gone
+            storable_msgs = [m for m in list(dialogue.dialogue) if _storable(m)]
+            prog_id = int(store.progress(device).get(name, 0) or 0)
+            probe_last = 0
+            probe_ids = set()
+            has_changes = False
+            for m in storable_msgs:
+                mid = getattr(m, "db_id", None)
+                if mid is None or (mid < probe_last and mid > prog_id) or m.content != getattr(m, "db_content", None):
+                    has_changes = True
+                    break
+                if mid > probe_last:
+                    probe_last = mid
+                probe_ids.add(mid)
+            if not has_changes and not (dialogue.chat_ids - probe_ids):
+                return
+            with store.batch():
+                last_id = 0
+                present = set()
+                for m in storable_msgs:
+                    msg_id = getattr(m, "db_id", None)
+                    if msg_id is None:
+                        ts = getattr(m, "db_created", None)
+                        if ts is None:
+                            ts = time.time()
+                        m.db_id = store.insert(
+                            device, name, m.role, m.content, m.tool_calls, m.tool_call_id, created=ts
+                        )
+                        m.db_content = m.content
+                        m.db_created = ts
+                        dialogue.chat_ids.add(m.db_id)
+                    elif msg_id < last_id and msg_id > prog_id:
+                        # 跨轮延迟返回的工具消息插入到了已落库消息之前：重插后续未总结消息以保证 ORDER BY id 与内存顺序一致
+                        ts = getattr(m, "db_created", None)
+                        m.db_id = store.insert(
+                            device, name, m.role, m.content, m.tool_calls, m.tool_call_id, created=ts
+                        )
+                        m.db_content = m.content
+                        dialogue.chat_ids.add(m.db_id)
+                    elif m.content != getattr(m, "db_content", None):
+                        store.update_content(msg_id, m.content)
+                        m.db_content = m.content
+                    if m.db_id is not None and m.db_id > last_id:
+                        last_id = m.db_id
+                    present.add(m.db_id)
+                gone = dialogue.chat_ids - present
+                if gone:
+                    store.delete_ids(gone)
+                    dialogue.chat_ids -= gone
         except Exception as e:
             logger.bind(tag=TAG).error(f"保存聊天记录失败: {e}")
 
@@ -513,10 +705,18 @@ def pending_summary(device: str, cfg: dict, config: dict):
     for name in sorted(store.models(device)):
         if is_agent(config, name):
             continue
-        rows = store.after(device, name, progress.get(name, 0))
+        rows = store.after(
+            device, name, progress.get(name, 0),
+            limit=SUMMARY_BATCH + max(int(cfg["max_messages"]) * 2, 60),
+        )
         start = select_window(rows, int(cfg["max_messages"]), int(cfg["max_tokens"]))
         batch += [{**r, "model": name} for r in rows[:start]]
-    return batch[:SUMMARY_BATCH], mem
+    if len(batch) > SUMMARY_BATCH:
+        cut = SUMMARY_BATCH
+        while cut > 0 and batch[cut]["role"] != "user" and batch[cut]["model"] == batch[cut - 1]["model"]:
+            cut -= 1
+        batch = batch[:cut if cut > 0 else SUMMARY_BATCH]
+    return batch, mem
 
 
 def _looks_like_error(text: str) -> bool:
@@ -533,7 +733,42 @@ def summarize_now(llm, device: str, cfg: dict, config: dict) -> bool:
     if not rows:
         return False
     prompt = (f"【已有记忆】\n{mem['summary'] or '无'}\n\n【较早的对话】\n{_transcript(rows)}")
-    text = llm.response_no_stream(SUMMARY_PROMPT.format(chars=cfg["summary_chars"]), prompt)
+    sys_p = SUMMARY_PROMPT.format(chars=cfg["summary_chars"])
+    text = ""
+    try:
+        from core.utils import mac_failover as _mf
+        pri_t = _mf._target(getattr(llm, "base_url", ""))
+        _, def_t = _mf._default_llm_info(config)
+        is_mac_pri = bool(pri_t and def_t and pri_t == def_t and _mf.has_backup("llm"))
+    except Exception:
+        _mf = None
+        is_mac_pri = False
+    if is_mac_pri and _mf.use_backup("llm"):
+        bak_llm = _mf.backup_llm()
+        if bak_llm is not None:
+            try:
+                text = (bak_llm.response_no_stream(sys_p, prompt) or "").strip()
+            except Exception:
+                text = ""
+        if not text:
+            text = llm.response_no_stream(sys_p, prompt)
+            if text and not _looks_like_error(text):
+                _mf.note_ok("llm")
+    else:
+        try:
+            text = llm.response_no_stream(sys_p, prompt)
+            if is_mac_pri and text and not _looks_like_error(text):
+                _mf.note_ok("llm")
+        except Exception as sum_exc:
+            if is_mac_pri and _mf._llm_failover_worthy(sum_exc):
+                _mf.mark_failed("llm", type(sum_exc).__name__)
+                bak_llm = _mf.backup_llm()
+                if bak_llm is not None:
+                    text = bak_llm.response_no_stream(sys_p, prompt)
+                else:
+                    raise
+            else:
+                raise
     text = (text or "").strip()
     if not text:
         return False
@@ -547,9 +782,12 @@ def summarize_now(llm, device: str, cfg: dict, config: dict) -> bool:
     progress = {}
     for r in rows:
         progress[r["model"]] = max(progress.get(r["model"], 0), r["id"])
-    if not store.exists(rows[-1]["id"]):
+    row_ids = [r["id"] for r in rows]
+    if not store.exists(row_ids[-1]):
         return False  # 这批记录已被清除
-    if not store.set_memory(device, text[:limit], "summary", expect_version=mem["version"], progress=progress):
+    if not store.set_memory(
+        device, text[:limit], "summary", expect_version=mem["version"], progress=progress, verify_ids=row_ids
+    ):
         logger.bind(tag=TAG).info(f"设备 {device}：总结期间记忆被修改或清除，这次的结果不要了")
         return False
     keep_n = max(int(cfg.get("retain_messages", 300)), int(cfg["display_limit"]), int(cfg["max_messages"]))
@@ -590,6 +828,11 @@ def maybe_summarize(conn) -> None:
         except Exception as e:
             logger.bind(tag=TAG).error(f"总结聊天记录失败: {e}")
         finally:
+            try:
+                hard_cap = max(int(cfg.get("retain_messages", 300)) * 4, int(cfg["display_limit"]) * 4, 1200)
+                db().prune_old(device, key[1], keep_recent=hard_cap, max_id=None)
+            except Exception:
+                pass
             with _summarizing_lock:
                 _summarizing.discard(device)
 
@@ -635,12 +878,12 @@ def _summary_llm(conn, name: str, cfg: dict):
 
 def _display_text(content) -> str:
     """用户的话可能是带说话人的 JSON（{"speaker", "content"}），只取正文。"""
-    text = content or ""
+    text = content if isinstance(content, str) else str(content or "")
     if text.startswith("{") and text.endswith("}"):
         try:
             data = json.loads(text)
-            if isinstance(data, dict) and "content" in data:
-                return str(data["content"])
+            if isinstance(data, dict) and isinstance(data.get("content"), str):
+                return data["content"]
         except ValueError:
             pass
     return text
@@ -654,8 +897,13 @@ def history(device: str, limit: int, models: List[str] = None) -> Dict[str, list
     out = {}
     for name in models or store.models(device):
         items = []
-        # 多取一些：工具消息不显示
-        for r in store.recent(device, name, limit * 3):
+        # 优先仅查询无 tool_calls 的 user/assistant 行，免扫大体积 tool JSON
+        rows_iter = (
+            store.recent_display(device, name, limit + 16)
+            if hasattr(store, "recent_display")
+            else store.recent(device, name, limit * 3)
+        )
+        for r in rows_iter:
             if r["role"] not in ("user", "assistant") or r["tool_calls"]:
                 continue
             text = _display_text(r["content"])
@@ -682,7 +930,7 @@ def _clear_dialogue(dialogue) -> None:
             dialogue.chat_ids = set()
 
 
-def clear_dialogues(connections) -> None:
+def clear_dialogues(connections, model: Optional[str] = None) -> None:
     """清在线连接里网关这边各模型的对话（留系统提示和示例）。Claude Code、Grok Bot 自己的会话不碰。"""
     from core.utils import reply_progress, turn_gen
     for conn in connections:
@@ -691,22 +939,71 @@ def clear_dialogues(connections) -> None:
         dialogues = [getattr(conn, "dialogue", None)] + list((st.get("dialogues") or {}).values())
         for d in dialogues:
             if d is not None:
+                key = getattr(d, "chat_key", None)
+                if model and key and key[1] != model:
+                    continue
                 _clear_dialogue(d)
         with reply_progress._lock:
             reply_turns = getattr(conn, "reply_turns", None)
             if reply_turns:
                 for t in reply_turns.values():
                     if isinstance(t, dict):
+                        t_dlg = t.get("dialogue")
+                        t_key = getattr(t_dlg, "chat_key", None) if t_dlg is not None else None
+                        if model and t_key and t_key[1] != model:
+                            continue
                         t["drop"] = True
                         t["interrupted"] = True
 
 
-def clear(device: str, config: dict, memory_only: bool = False, connections=None) -> dict:
-    """清除这台设备在网关本机存的聊天记录（所有模型）和记忆。connections：在线连接列表。
+def reconcile_online(conn, dialogue, model_name: str = "") -> None:
+    """热重载后核对在线对话缓存：若库里对应消息已被外部后台清空或恢复覆盖，则从 chat.db 重新装载。"""
+    if dialogue is None:
+        return
+    key = getattr(dialogue, "chat_key", None)
+    if key is None:
+        if model_name:
+            load(conn, dialogue, model_name)
+        return
+    ids = getattr(dialogue, "chat_ids", None)
+    if not ids:
+        return
+    try:
+        store = db()
+        alive = store.existing_ids(ids)
+        tail = store.recent(key[0], key[1], 1) if hasattr(store, "recent") else None
+    except Exception:
+        return
+    last_mem = next((m for m in reversed(getattr(dialogue, "dialogue", ())) if _storable(m)), None)
+    tail_mismatch = False
+    if tail is not None:
+        if not tail:
+            tail_mismatch = True
+        else:
+            last_row = tail[-1]
+            if last_row["id"] != max(ids) or (
+                last_mem is not None
+                and getattr(last_mem, "db_id", None) == last_row["id"]
+                and getattr(last_mem, "db_content", last_mem.content) != last_row["content"]
+            ):
+                tail_mismatch = True
+    if max(ids) not in alive:
+        need_reload = True
+    else:
+        need_reload = tail_mismatch
+    if need_reload:
+        if conn is not None:
+            conn._session_pinned_memory = None
+            conn._session_pinned_memory_ver = None
+        _clear_dialogue(dialogue)
+        dialogue.chat_key = None
+        load(conn, dialogue, key[1])
+    elif len(alive) != len(ids) and isinstance(ids, set):
+        ids.intersection_update(alive)
 
-    只清本机：Claude Code、Grok Bot 有自己的上下文和记忆（在它们的会话里、在云端），不插手
-    （用户 2026-11-01 定）。返回 {"deleted": 条数, "agents": [这台设备聊过的 Claude Code / Grok Bot 的名字]}，
-    用来告诉用户它们那边没动。"""
+
+def clear(device: str, config: dict, memory_only: bool = False, connections=None, model: Optional[str] = None) -> dict:
+    """清除这台设备在网关本机存的聊天记录（全部或指定模型）和记忆。connections：在线连接列表。"""
     from core.agent import llm_router
 
     store = db()
@@ -714,8 +1011,15 @@ def clear(device: str, config: dict, memory_only: bool = False, connections=None
         store.clear_memory(device)
         logger.bind(tag=TAG).info(f"设备 {device}：已清除记忆")
         return {"deleted": 0, "agents": []}
+    if model:
+        with _sync_lock:
+            deleted = store.clear_model(device, model)
+            clear_dialogues(connections or [], model=model)
+        logger.bind(tag=TAG).info(f"设备 {device} 模型 {model}：已清除 {deleted} 条聊天记录")
+        return {"deleted": deleted, "agents": []}
     agents = sorted({llm_router.model_label(m) for m in store.models(device) if is_agent(config, m)})
-    deleted = store.clear(device)
-    clear_dialogues(connections or [])
+    with _sync_lock:
+        deleted = store.clear(device)
+        clear_dialogues(connections or [])
     logger.bind(tag=TAG).info(f"设备 {device}：已清除本机存的 {deleted} 条聊天记录和记忆")
     return {"deleted": deleted, "agents": agents}

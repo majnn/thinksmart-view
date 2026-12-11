@@ -1,6 +1,7 @@
 """设备端MCP客户端定义"""
 
 import asyncio
+import threading
 from concurrent.futures import Future
 from typing import Optional
 from core.utils.util import sanitize_tool_name
@@ -17,6 +18,7 @@ class MCPClient:
         self.tools = {}  # sanitized_name -> tool_data
         self.name_mapping = {}
         self.ready = False
+        self.ready_event = threading.Event()
         self.call_results = {}  # To store Futures for tool call responses
         self.next_id = 10
         self.lock = asyncio.Lock()
@@ -54,6 +56,10 @@ class MCPClient:
     async def set_ready(self, status: bool):
         async with self.lock:
             self.ready = status
+            if status:
+                self.ready_event.set()
+            else:
+                self.ready_event.clear()
 
     async def add_tool(self, tool_data: dict):
         async with self.lock:
@@ -95,6 +101,7 @@ class MCPClient:
 
     def cancel_all_pending(self, exception: Optional[Exception] = None):
         self.ready = False
+        self.ready_event.set()
         err = exception or ConnectionError("MCP连接已关闭")
         for call_id in list(self.call_results.keys()):
             future = self.call_results.pop(call_id, None)

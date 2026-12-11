@@ -36,6 +36,7 @@ LEGACY_KEYS = {}
 
 _pool = {}  # 条目名 -> (创建时的配置, 实例)
 _pool_lock = threading.Lock()
+_retired_pending = []
 _store = None
 
 
@@ -197,7 +198,9 @@ def _apply_intent(conn: "ConnectionHandler", name: str, live: bool = True) -> No
             from core.providers.tools.unified_tool_handler import UnifiedToolHandler
 
             conn.func_handler = UnifiedToolHandler(conn)
+            fh = conn.func_handler
             loop = getattr(conn, "loop", None)
+            async_deferred = False
             if loop is not None and callable(getattr(loop, "is_running", None)) and loop.is_running():
                 try:
                     running_loop = None
@@ -206,15 +209,29 @@ def _apply_intent(conn: "ConnectionHandler", name: str, live: bool = True) -> No
                     except RuntimeError:
                         pass
                     if running_loop is loop:
-                        loop.create_task(conn.func_handler._initialize())
+                        async def _finish_init_on_loop():
+                            try:
+                                await fh._initialize()
+                                if getattr(conn, "func_handler", None) is fh:
+                                    if callable(getattr(fh, "upload_functions_desc", None)):
+                                        fh.upload_functions_desc()
+                                    if not any(getattr(m, "is_temporary", False) for m in conn.dialogue.dialogue):
+                                        conn._inject_tool_call_fewshot()
+                            except Exception as e_in:
+                                logger.bind(tag=TAG).warning(f"异步初始化工具处理器失败: {e_in}")
+
+                        loop.create_task(_finish_init_on_loop())
+                        async_deferred = True
                     else:
-                        fut = asyncio.run_coroutine_threadsafe(conn.func_handler._initialize(), loop)
+                        fut = asyncio.run_coroutine_threadsafe(fh._initialize(), loop)
                         fut.result(timeout=5)
                 except Exception as e:
                     logger.bind(tag=TAG).warning(f"初始化工具处理器失败: {e}")
-            if callable(getattr(conn.func_handler, "upload_functions_desc", None)):
-                conn.func_handler.upload_functions_desc()
-        if not any(getattr(m, "is_temporary", False) for m in conn.dialogue.dialogue):
+            if not async_deferred and callable(getattr(fh, "upload_functions_desc", None)):
+                fh.upload_functions_desc()
+        else:
+            async_deferred = False
+        if not async_deferred and not any(getattr(m, "is_temporary", False) for m in conn.dialogue.dialogue):
             conn._inject_tool_call_fewshot()
     logger.bind(tag=TAG).info(f"设备 {_device_key(conn)} 的意图识别跟着模型改为 {mode}")
 
@@ -229,11 +246,57 @@ def model_label(name: str) -> str:
 
 
 def _retire(instance) -> None:
+    if instance is None:
+        return
     if callable(getattr(instance, "shutdown", None)):
         try:
             instance.shutdown()
         except Exception as e:
             logger.bind(tag=TAG).warning(f"旧模型实例退役出错: {e}")
+    else:
+        hc = getattr(instance, "_http_client", None)
+        if hc is not None and callable(getattr(hc, "close", None)):
+            try:
+                hc.close()
+            except Exception:
+                pass
+
+
+def defer_retire(instance) -> None:
+    if instance is None:
+        return
+    with _pool_lock:
+        if not any(x is instance for x in _retired_pending):
+            _retired_pending.append(instance)
+
+
+def flush_retired(exclude_conn=None) -> int:
+    with _pool_lock:
+        if not _retired_pending:
+            return 0
+    try:
+        from core.admin import connections
+        active = set()
+        for item in connections.snapshot():
+            c_on = connections.get(item.get("session_id"))
+            if c_on is None or c_on is exclude_conn:
+                continue
+            if getattr(c_on, "llm", None) is not None:
+                active.add(id(c_on.llm))
+    except Exception:
+        return 0
+    ready = []
+    with _pool_lock:
+        keep = []
+        for inst in _retired_pending:
+            if id(inst) in active:
+                keep.append(inst)
+            else:
+                ready.append(inst)
+        _retired_pending[:] = keep
+    for inst in ready:
+        _retire(inst)
+    return len(ready)
 
 
 def get_instance(conn: "ConnectionHandler", name: str):
@@ -256,11 +319,28 @@ def get_instance(conn: "ConnectionHandler", name: str):
         old = _pool.get(name)
         if old and old[0] == entry:
             _retire(instance)
+            hc = getattr(instance, "_http_client", None)
+            if hc is not None and callable(getattr(hc, "close", None)):
+                try:
+                    hc.close()
+                except Exception:
+                    pass
             return old[1]
         _pool[name] = (entry, instance)
+        evicted_cap = []
+        while len(_pool) > 16:
+            ev_k = next((k for k in _pool if k != name), None)
+            if ev_k is None:
+                break
+            _, ev_inst = _pool.pop(ev_k)
+            evicted_cap.append(ev_inst)
     if old:
         logger.bind(tag=TAG).info(f"模型 {name} 的配置有变化，旧实例退役")
         _retire(old[1])
+    for ev_inst in evicted_cap:
+        defer_retire(ev_inst)
+    if evicted_cap:
+        flush_retired()
     logger.bind(tag=TAG).info(f"已创建模型实例 {name}")
     return instance
 
@@ -310,19 +390,22 @@ def _dialogue_for(conn: "ConnectionHandler", name: str):
 
 
 def on_conn_open(conn: "ConnectionHandler") -> None:
-    """连接建立时：通知默认实例，再切到这台设备上次用的模型（还可用的话）。"""
+    """连接建立时：通知默认实例，再切到这台设备上次用的模型（还可用的话），只为生效模型加载一次历史。"""
     st = _state(conn)
     st["current"] = default_name(conn)
-    chat_history.load(conn, conn.dialogue, st["current"])
     if conn.llm is not None:
         _attach(conn, conn.llm)
     name = remembered(conn)
+    switched = False
     if name and name != st["current"] and model_ready(_server_config(conn), name):
         try:
-            switch(conn, name, remember=False, live=False)
-            logger.bind(tag=TAG).info(f"设备 {_device_key(conn)} 沿用上次的模型 {name}")
+            switched = bool(switch(conn, name, remember=False, live=False))
+            if switched:
+                logger.bind(tag=TAG).info(f"设备 {_device_key(conn)} 沿用上次的模型 {name}")
         except Exception as e:
             logger.bind(tag=TAG).error(f"切换到上次的模型 {name} 失败，使用默认模型: {e}")
+    if not switched:
+        chat_history.load(conn, conn.dialogue, st["current"])
     if st["current"]:
         _apply_intent(conn, st["current"], live=False)
     from core.agent import call_names
@@ -337,6 +420,8 @@ def switch(conn: "ConnectionHandler", name: str, remember: bool = True, live: bo
     st = _state(conn)
     if st["current"] != name or conn.llm is None:
         instance = get_instance(conn, name)
+        if instance is None:
+            return False
         _attach(conn, instance)
         if st["current"]:
             st["dialogues"][st["current"]] = conn.dialogue
@@ -350,6 +435,8 @@ def switch(conn: "ConnectionHandler", name: str, remember: bool = True, live: bo
         # 已经在用这个模型，但后台改过它的设置（实例要重建）：换成新实例，对话照旧。
         # 默认模型不在这里换：它由后台热加载重建，已连接的设备照旧用旧实例到重连（同 _apply 的说明）
         instance = get_instance(conn, name)
+        if instance is None:
+            return False
         if instance is not conn.llm:
             _attach(conn, instance)
             conn.llm = instance
@@ -380,3 +467,4 @@ def on_conn_close(conn: "ConnectionHandler") -> None:
                 instance.on_conn_close(conn)
             except Exception as e:
                 logger.bind(tag=TAG).error(f"LLM 连接关闭钩子出错: {e}")
+    flush_retired(exclude_conn=conn)

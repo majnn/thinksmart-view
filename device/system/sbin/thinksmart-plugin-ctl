@@ -1,0 +1,505 @@
+#!/opt/thinksmart-addons/venv/bin/python -B
+"""Privileged root helper for ThinkSmart View Plugin Switch Center.
+
+Manages /etc/thinksmart-plugins.json and optional systemd units safely.
+Strictly blocks modifying any core/audio/tunnel red-line unit via FORBIDDEN_UNITS.
+"""
+from __future__ import annotations
+
+import json
+import os
+from contextlib import contextmanager
+try:
+    import fcntl
+except ImportError:
+    fcntl = None
+try:
+    import pwd
+except ImportError:
+    pwd = None
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+os.environ.setdefault('PYTHONDONTWRITEBYTECODE', '1')
+
+for _cand in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / 'bin')):
+    if os.path.isdir(_cand) and _cand not in sys.path:
+        sys.path.insert(0, _cand)
+
+import thinksmart_plugins as tp
+
+
+def _no_systemctl() -> bool:
+    return os.environ.get('TS_PLUGIN_CTL_NO_SYSTEMCTL') == '1'
+
+
+@contextmanager
+def _switch_lock():
+    if fcntl is None:
+        yield
+        return
+    path = (tp.plugins_file_path().parent / '.thinksmart-plugin-ctl.lock'
+            if _no_systemctl() else Path('/run/thinksmart-plugin-ctl.lock'))
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_CREAT | os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+    try:
+        end = time.monotonic() + 4.0
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= end:
+                    raise RuntimeError('另一处正在调整插件，请稍后重试') from None
+                time.sleep(0.05)
+        yield
+    finally:
+        os.close(fd)
+
+
+def _ubuntu_user_env() -> tuple[str, dict[str, str]] | None:
+    if pwd is None:
+        return None
+    target = os.environ.get('THINKSMART_USER', 'ubuntu').strip() or 'ubuntu'
+    try:
+        pw = pwd.getpwnam(target)
+    except KeyError:
+        return None
+    rt = f'/run/user/{pw.pw_uid}'
+    env = {
+        'HOME': pw.pw_dir,
+        'XDG_RUNTIME_DIR': rt,
+        'DBUS_SESSION_BUS_ADDRESS': f'unix:path={rt}/bus',
+    }
+    return target, env
+
+
+def _run_sys_cmd(scope: str, args: list[str], timeout: int = 12) -> tuple[int, str, str]:
+    if _no_systemctl():
+        return 0, '', ''
+    if scope == 'user':
+        info = _ubuntu_user_env()
+        if not info:
+            return 1, '', 'ubuntu user missing'
+        target, uenv = info
+        cmd = [
+            'runuser', '-u', target, '--', 'env',
+            f"HOME={uenv['HOME']}",
+            f"XDG_RUNTIME_DIR={uenv['XDG_RUNTIME_DIR']}",
+            f"DBUS_SESSION_BUS_ADDRESS={uenv['DBUS_SESSION_BUS_ADDRESS']}",
+            'systemctl', '--user', *args,
+        ]
+    else:
+        cmd = ['systemctl', *args]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        return r.returncode, (r.stdout or '').strip(), (r.stderr or '').strip()
+    except (OSError, subprocess.SubprocessError) as exc:
+        return 1, '', str(exc)[:160]
+
+
+def _proc_pss_mb(pid: int) -> float | None:
+    if pid <= 0:
+        return None
+    try:
+        with open(f'/proc/{pid}/smaps_rollup', 'r', encoding='utf-8', errors='ignore') as f:
+            for line in f:
+                if line.startswith('Pss:'):
+                    kb = int(line.split()[1])
+                    return round(kb / 1024.0, 1)
+    except OSError:
+        return None
+    return None
+
+
+_UNIT_PROPERTIES = ('-p', 'ActiveState', '-p', 'UnitFileState', '-p', 'LoadState', '-p', 'MainPID')
+
+
+def _query_unit_properties(scope: str, units: tuple[str, ...]) -> dict:
+    if not units or _no_systemctl():
+        return {}
+    rc, report, _ = _run_sys_cmd(scope, ['show', '-p', 'Id', *_UNIT_PROPERTIES, *units], timeout=6)
+    results = {}
+    if rc == 0:
+        for block in report.split('\n\n'):
+            props = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+            if 'Id' in props:
+                results[props['Id']] = props
+    return results
+
+
+def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None = None) -> tuple[bool | None, bool | None, float | None]:
+    if not units:
+        return None, None, None
+    if _no_systemctl():
+        return None, None, None
+    any_active = False
+    any_enabled = False
+    total_pss = 0.0
+    got_pss = False
+    has_service = any(not u.endswith('.socket') for u in units if u not in tp.FORBIDDEN_UNITS)
+    for u in units:
+        if u in tp.FORBIDDEN_UNITS:
+            continue
+        props = (snapshot or {}).get(u)
+        rc = 0
+        if props is None:
+            rc, out, _ = _run_sys_cmd(scope, ['show', *_UNIT_PROPERTIES, u], timeout=5)
+            props = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        if rc == 0 and 'ActiveState' in props:
+            act = props.get('ActiveState') == 'active'
+            uf = props.get('UnitFileState', '')
+            en = act or (uf not in ('disabled', 'masked', 'not-found', ''))
+            raw_pid = props.get('MainPID', '0')
+            pid = int(raw_pid) if raw_pid.isdigit() else 0
+            if act and (not has_service or not u.endswith('.socket')):
+                any_active = True
+            if en:
+                any_enabled = True
+            if pid > 0:
+                pss = _proc_pss_mb(pid)
+                if pss is not None:
+                    total_pss += pss
+                    got_pss = True
+        else:
+            rc_a, _, _ = _run_sys_cmd(scope, ['is-active', '--quiet', u], timeout=4)
+            rc_e, out_e, _ = _run_sys_cmd(scope, ['is-enabled', u], timeout=4)
+            if rc_a == 0 and (not has_service or not u.endswith('.socket')):
+                any_active = True
+            if out_e not in ('disabled', 'masked', 'not-found', ''):
+                any_enabled = True
+    return any_active, any_enabled, (round(total_pss, 1) if got_pss else None)
+
+
+def _assert_spec_safe(spec: dict) -> str | None:
+    for u in spec.get('units', ()):
+        if u in tp.FORBIDDEN_UNITS:
+            return f'安全红线禁止操作核心单元: {u}'
+    return None
+
+
+def _units_missing(scope: str, units: tuple[str, ...], snapshot: dict | None = None) -> bool:
+    """Return True when every controllable unit in spec has no installed unit file."""
+    if _no_systemctl() or not units:
+        return False
+    for u in units:
+        if u in tp.FORBIDDEN_UNITS:
+            continue
+        props = (snapshot or {}).get(u)
+        if props is None:
+            rc, out, _ = _run_sys_cmd(scope, ['show', '-p', 'LoadState', '-p', 'UnitFileState', '-p', 'ActiveState', u], timeout=5)
+            if rc != 0:
+                return False
+            props = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
+        if props.get('ActiveState') == 'active':
+            return False
+        if props.get('LoadState', '') not in ('', 'not-found'):
+            return False
+        if props.get('UnitFileState', '') not in ('', 'not-found'):
+            return False
+    return True
+
+
+def _apply_unit_state(spec: dict, want_on: bool) -> str | None:
+    err = _assert_spec_safe(spec)
+    if err:
+        return err
+    scope = spec.get('scope')
+    units = tuple(spec.get('units') or ())
+    if scope not in ('system', 'user') or not units:
+        return None
+    if _no_systemctl():
+        return None
+
+    missing = _units_missing(scope, units)
+
+    if want_on:
+        if missing:
+            return f'{spec["id"]} 未安装（缺少 {" / ".join(units)}），无法启用'[:160]
+        activation = tuple(u for u in units if u.endswith('.socket')) or units
+        rc, _, se = _run_sys_cmd(scope, ['unmask', *units], timeout=6)
+        if rc == 0:
+            rc, _, se = _run_sys_cmd(scope, ['enable', '--now', *activation], timeout=18)
+        if rc != 0:
+            return f'{spec["id"]} 启动失败: {se or "systemctl error"}'[:160]
+    else:
+        if missing:
+            return None
+        # Stop the listening socket before the service it can start.
+        sockets = tuple(u for u in units if u.endswith('.socket'))
+        services = tuple(u for u in units if not u.endswith('.socket'))
+        for group in (sockets, services):
+            if group:
+                rc, _, se = _run_sys_cmd(scope, ['disable', '--now', *group], timeout=12)
+                if rc:
+                    return f'{spec["id"]} 停止失败: {se or "systemctl error"}'[:160]
+        if spec['id'] == 'airplay':
+            info = _ubuntu_user_env()
+            if info:
+                rt = info[1]['XDG_RUNTIME_DIR']
+                for flag in ('uxplay-mirroring-active', 'uxplay-audio-active'):
+                    try:
+                        os.unlink(os.path.join(rt, flag))
+                    except OSError:
+                        pass
+    return None
+
+
+def _write_plugins_file(flags: dict[str, bool]) -> Path:
+    import tempfile
+    target = tp.plugins_file_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        'version': 1,
+        'updated_at': int(time.time()),
+        'plugins': {spec['id']: bool(flags.get(spec['id'], True)) for spec in tp.PLUGIN_SPECS},
+    }
+    raw = (json.dumps(payload, ensure_ascii=False, indent=2) + '\n').encode('utf-8')
+    fd, tmp_name = tempfile.mkstemp(prefix='.thinksmart-plugins.', dir=str(target.parent))
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(tmp_name, 0o644)
+        os.replace(tmp_name, str(target))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    return target
+
+
+def collect_status(raw_flags: dict[str, bool] | None = None) -> dict:
+    tp._CACHE.update({'path': '', 'sig': None, 'flags': None})
+    cfg_exists = tp.plugins_file_path().is_file()
+    raw = dict(raw_flags) if raw_flags is not None else tp.load_plugin_flags()
+    raw_live = dict(raw)
+    active_mb = 0.0
+    saved_est_mb = 0.0
+    live_meta: dict[str, tuple[bool | None, bool | None, float | None]] = {}
+    sys_units = tuple(
+        unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == 'system'
+        for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
+    )
+    user_units = tuple(
+        unit for spec in tp.PLUGIN_SPECS if spec['kind'] == 'service' and spec['scope'] == 'user'
+        for unit in spec['units'] if unit not in tp.FORBIDDEN_UNITS
+    )
+    if _no_systemctl():
+        snapshots = {
+            'system': _query_unit_properties('system', sys_units),
+            'user': _query_unit_properties('user', user_units),
+        }
+    else:
+        snapshots = {}
+        def _fill_sys():
+            snapshots['system'] = _query_unit_properties('system', sys_units)
+        def _fill_usr():
+            snapshots['user'] = _query_unit_properties('user', user_units)
+        t_sys = threading.Thread(target=_fill_sys, daemon=True)
+        t_usr = threading.Thread(target=_fill_usr, daemon=True)
+        t_sys.start()
+        t_usr.start()
+        t_sys.join()
+        t_usr.join()
+    for spec in tp.PLUGIN_SPECS:
+        pid = spec['id']
+        en = bool(raw.get(pid, True))
+        act = None
+        u_en = None
+        pss = None
+        if spec['kind'] == 'service':
+            unit_tuple = tuple(spec['units'])
+            act, u_en, pss = _query_unit_live(spec['scope'], unit_tuple, snapshots[spec['scope']])
+            missing = _units_missing(spec['scope'], unit_tuple, snapshots[spec['scope']])
+            # Import the live state on installations without a saved plugin profile.
+            if not cfg_exists and u_en is not None:
+                en = u_en
+            if missing:
+                en = False
+            if pss is not None:
+                active_mb += pss
+            if not (u_en if u_en is not None else en):
+                saved_est_mb += float(spec.get('est_mb') or 0)
+        else:
+            missing = False
+        raw_live[pid] = en
+        live_meta[pid] = (act, u_en, pss, not missing)
+
+    eff = tp.effective_flags(flags=raw_live)
+    items = []
+    for spec in tp.PLUGIN_SPECS:
+        pid = spec['id']
+        en = bool(raw_live.get(pid, True))
+        eff_en = bool(eff.get(pid, True))
+        act, u_en, pss, installed = live_meta[pid]
+        items.append({
+            'id': pid,
+            'kind': spec['kind'],
+            'group': spec['group'],
+            'name': spec['name'],
+            'desc': spec['desc'],
+            'warn': spec.get('warn', ''),
+            'parent': spec.get('parent', ''),
+            'scope': spec['scope'],
+            'units': list(spec['units']),
+            'est_mb': spec['est_mb'],
+            'enabled': en,
+            'effective': eff_en,
+            'installed': installed,
+            'active': act,
+            'unit_enabled': u_en,
+            'pss_mb': pss,
+            'mcp_tools': list(spec['mcp_tools']),
+            'home_tile': spec.get('home_tile', ''),
+            'admin_view': spec.get('admin_view', ''),
+        })
+    return {
+        'ok': True,
+        'live': not _no_systemctl(),
+        'config_exists': cfg_exists,
+        'flags': eff,
+        'raw_flags': {it['id']: it['enabled'] for it in items},
+        'groups': [dict(g) for g in tp.PLUGIN_GROUPS],
+        'plugins': items,
+        'presets': [],
+        'core': [dict(c) for c in tp.CORE_LOCKED],
+        'active_service_mb': round(active_mb, 1) if not _no_systemctl() else None,
+        'saved_est_mb': round(saved_est_mb, 1),
+    }
+
+
+def handle_request(req: object) -> dict:
+    if not isinstance(req, dict):
+        return {'ok': False, 'error': '请求必须是 JSON 对象'}
+    action = str(req.get('action') or 'status').strip()
+    if action == 'status':
+        return collect_status()
+
+    if action == 'apply':
+        try:
+            with _switch_lock():
+                raw = tp.load_plugin_flags()
+                errors = [
+                    err for spec in tp.PLUGIN_SPECS
+                    if spec['kind'] == 'service' and not _units_missing(spec['scope'], tuple(spec['units']))
+                    if (err := _apply_unit_state(spec, raw[spec['id']]))
+                ]
+        except (OSError, RuntimeError) as exc:
+            return {'ok': False, 'error': str(exc)}
+        return _status_with_errors(errors)
+
+    if action == 'preset':
+        return {'ok': False, 'error': '已取消快捷场景模板，请手动逐项开关插件'}
+    if action != 'set':
+        return {'ok': False, 'error': f'不支持的操作: {action}'}
+    updates, err = tp.expand_plugin_updates(req.get('plugins'))
+    if err or updates is None:
+        return {'ok': False, 'error': err or '缺少 plugins 开关字典'}
+
+    try:
+        with _switch_lock():
+            errors = _set_switches(updates)
+    except (OSError, RuntimeError) as exc:
+        return {'ok': False, 'error': str(exc)}
+    return _status_with_errors(errors)
+
+
+def _set_switches(updates: dict[str, bool]) -> list[str]:
+    profile_exists = tp.plugins_file_path().is_file()
+    current = tp.load_plugin_flags() if profile_exists else collect_status()['raw_flags']
+    new_flags = {**current, **updates}
+    attempted = []
+    errors = []
+    for spec in tp.PLUGIN_SPECS:
+        pid = spec['id']
+        if pid in updates and spec['kind'] == 'service':
+            attempted.append(spec)
+            err = _apply_unit_state(spec, new_flags[pid])
+            if err:
+                errors.append(err)
+                break
+    if not errors and (new_flags != current or not profile_exists):
+        try:
+            _write_plugins_file(new_flags)
+        except OSError as exc:
+            errors.append(f'保存插件配置失败: {exc.strerror or exc}')
+    if errors:
+        for spec in reversed(attempted):
+            err = _apply_unit_state(spec, current[spec['id']])
+            if err:
+                errors.append(f'恢复 {err}')
+    return errors
+
+
+def _status_with_errors(errors: list[str]) -> dict:
+    st = collect_status()
+    if errors:
+        st['ok'] = False
+        st['error'] = '; '.join(errors)[:220]
+    return st
+
+
+def _serve_sock() -> int:
+    raw = sys.stdin.buffer.read(8193)
+    if len(raw) > 8192:
+        resp = {'ok': False, 'error': '请求体积过大'}
+    else:
+        try:
+            req = json.loads(raw.decode('utf-8', errors='replace').strip() or '{}')
+        except Exception:
+            resp = {'ok': False, 'error': '非法 JSON 请求'}
+        else:
+            if isinstance(req, dict) and req.get('action') in ('status', 'set'):
+                resp = handle_request(req)
+            else:
+                resp = {'ok': False, 'error': '仅支持读取状态和修改已登记的插件'}
+    sys.stdout.buffer.write((json.dumps(resp, ensure_ascii=False, separators=(',', ':')) + '\n').encode('utf-8'))
+    sys.stdout.buffer.flush()
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    cmd = args[0] if args else 'status'
+    if cmd == 'serve-sock':
+        return _serve_sock()
+    if cmd == 'status':
+        res = handle_request({'action': 'status'})
+    elif cmd == 'apply':
+        res = handle_request({'action': 'apply'})
+    elif cmd == 'preset':
+        res = {'ok': False, 'error': '已取消快捷场景模板，请手动逐项开关插件'}
+    elif cmd == 'set':
+        plg: dict[str, bool] = {}
+        for item in args[1:]:
+            if '=' not in item:
+                res = {'ok': False, 'error': f'参数格式错误: {item}，应为 id=on|off'}
+                print(json.dumps(res, ensure_ascii=False, separators=(',', ':')))
+                return 2
+            k, v = item.split('=', 1)
+            vl = v.strip().lower()
+            if vl in ('1', 'true', 'on', 'yes'):
+                plg[k.strip()] = True
+            elif vl in ('0', 'false', 'off', 'no'):
+                plg[k.strip()] = False
+            else:
+                res = {'ok': False, 'error': f'开关值无效: {item}'}
+                print(json.dumps(res, ensure_ascii=False, separators=(',', ':')))
+                return 2
+        res = handle_request({'action': 'set', 'plugins': plg})
+    else:
+        res = {'ok': False, 'error': f'未知子命令: {cmd}'}
+    print(json.dumps(res, ensure_ascii=False, separators=(',', ':')))
+    return 0 if res.get('ok') else 1
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

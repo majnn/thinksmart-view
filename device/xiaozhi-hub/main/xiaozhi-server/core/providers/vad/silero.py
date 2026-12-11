@@ -7,6 +7,9 @@ from core.providers.vad.base import VADProviderBase
 
 TAG = __name__
 logger = setup_logging()
+_HAS_REAL_NP = callable(getattr(np, "float32", None)) and callable(getattr(np, "multiply", None))
+_VAD_INV_32768 = np.float32(1.0 / 32768.0) if _HAS_REAL_NP else (1.0 / 32768.0)
+_DEFAULT_SR_TENSOR = np.array(16000, dtype=np.int64) if _HAS_REAL_NP else None
 
 
 class VADProvider(VADProviderBase):
@@ -38,17 +41,29 @@ class VADProvider(VADProviderBase):
 
         self.frame_window_threshold = 3
         self._sr_tensor = np.array(16000, dtype=np.int64)
+        try:
+            self._output_names = [o.name for o in self.session.get_outputs()]
+        except Exception:
+            self._output_names = None
 
     def _init_connection_state(self, conn):
         """为连接初始化独立的 VAD 状态"""
-        if not hasattr(conn, "_vad_state"):
+        if (
+            getattr(conn, "_vad_state", None) is not None
+            and getattr(conn, "_vad_context", None) is not None
+            and getattr(conn, "_vad_input", None) is not None
+        ):
+            return
+        if getattr(conn, "_vad_state", None) is None:
             conn._vad_state = np.zeros((2, 1, 128), dtype=np.float32)
-        if not hasattr(conn, "_vad_context"):
+        if getattr(conn, "_vad_context", None) is None:
             conn._vad_context = np.zeros((1, 64), dtype=np.float32)
+        if getattr(conn, "_vad_input", None) is None:
+            conn._vad_input = np.zeros((1, 576), dtype=np.float32)
 
     def release_conn_resources(self, conn):
         """释放连接的 VAD 资源（连接关闭时调用）"""
-        for attr in ("_vad_state", "_vad_context"):
+        for attr in ("_vad_state", "_vad_context", "_vad_input"):
             if hasattr(conn, attr):
                 try:
                     delattr(conn, attr)
@@ -63,8 +78,10 @@ class VADProvider(VADProviderBase):
         try:
             self._init_connection_state(conn)
 
-            # pcm_frame已经是处理后的PCM数据
-            conn.client_audio_buffer.extend(pcm_frame)
+            # pcm_frame已经是处理后的PCM数据（截断奇数残余字节，避免永久错位 int16 采样边界）
+            even_len = len(pcm_frame) & ~1
+            if even_len:
+                conn.client_audio_buffer.extend(pcm_frame[:even_len])
 
             client_have_voice = (
                 conn.client_voice_window.count(True) >= self.frame_window_threshold
@@ -73,21 +90,37 @@ class VADProvider(VADProviderBase):
                 chunk = conn.client_audio_buffer[: 512 * 2]
                 del conn.client_audio_buffer[: 512 * 2]
 
-                audio_int16 = np.frombuffer(chunk, dtype=np.int16)
-                audio_float32 = audio_int16.astype(np.float32) / 32768.0
-                audio_input = np.concatenate(
-                    [conn._vad_context, audio_float32.reshape(1, -1)], axis=1
-                ).astype(np.float32)
-
-                ort_inputs = {
-                    "input": audio_input,
-                    "state": conn._vad_state,
-                    "sr": getattr(self, "_sr_tensor", np.array(16000, dtype=np.int64)),
-                }
-                out, state = self.session.run(None, ort_inputs)
-
-                conn._vad_state = state
-                conn._vad_context = audio_input[:, -64:]
+                if _HAS_REAL_NP:
+                    vad_in = conn._vad_input
+                    vad_in[0, :64] = conn._vad_context[0]
+                    np.multiply(
+                        np.frombuffer(chunk, dtype=np.int16),
+                        _VAD_INV_32768,
+                        out=vad_in[0, 64:],
+                        casting="unsafe",
+                    )
+                    ort_inputs = {
+                        "input": vad_in,
+                        "state": conn._vad_state,
+                        "sr": getattr(self, "_sr_tensor", _DEFAULT_SR_TENSOR) if _DEFAULT_SR_TENSOR is not None else np.array(16000, dtype=np.int64),
+                    }
+                    out, state = self.session.run(getattr(self, "_output_names", None), ort_inputs)
+                    conn._vad_state = state
+                    conn._vad_context[0] = vad_in[0, -64:]
+                else:
+                    audio_int16 = np.frombuffer(chunk, dtype=np.int16)
+                    audio_float32 = audio_int16.astype(np.float32) / 32768.0
+                    audio_input = np.concatenate(
+                        [conn._vad_context, audio_float32.reshape(1, -1)], axis=1
+                    ).astype(np.float32)
+                    ort_inputs = {
+                        "input": audio_input,
+                        "state": conn._vad_state,
+                        "sr": getattr(self, "_sr_tensor", _DEFAULT_SR_TENSOR) if _DEFAULT_SR_TENSOR is not None else np.array(16000, dtype=np.int64),
+                    }
+                    out, state = self.session.run(getattr(self, "_output_names", None), ort_inputs)
+                    conn._vad_state = state
+                    conn._vad_context = audio_input[:, -64:]
                 speech_prob = out.item()
 
                 # 双阈值判断

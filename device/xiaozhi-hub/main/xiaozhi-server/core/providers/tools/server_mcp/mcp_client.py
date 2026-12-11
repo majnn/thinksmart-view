@@ -94,8 +94,9 @@ class ServerMCPClient:
             return
 
         self._shutdown_evt.set()
+        wait_sec = 20 if self._ready_evt.is_set() else 1.5
         try:
-            await asyncio.wait_for(self._worker_task, timeout=20)
+            await asyncio.wait_for(self._worker_task, timeout=wait_sec)
         except asyncio.TimeoutError:
             self._worker_task.cancel()
             try:

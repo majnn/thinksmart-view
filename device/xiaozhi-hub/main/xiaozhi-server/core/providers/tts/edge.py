@@ -78,14 +78,21 @@ class TTSProvider(TTSProviderBase):
                             f.write(chunk["data"])
                 return None
             # 返回音频二进制数据
-            audio_bytes = b""
+            buf = bytearray()
             async for chunk in communicate.stream():
                 if chunk["type"] == "audio":
-                    audio_bytes += chunk["data"]
-            return audio_bytes
+                    buf.extend(chunk["data"])
+            return bytes(buf)
 
         try:
             return await asyncio.wait_for(_collect(), timeout=30.0)
+        except asyncio.CancelledError:
+            if output_file and os.path.exists(output_file):
+                try:
+                    os.remove(output_file)
+                except OSError:
+                    pass
+            raise
         except Exception as e:
             if output_file and os.path.exists(output_file):
                 try:

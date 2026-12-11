@@ -229,8 +229,7 @@ class ASRProvider(ASRProviderBase):
             samples = f.readframes(num_samples)
             samples_int16 = np.frombuffer(samples, dtype=np.int16)
             samples_float32 = samples_int16.astype(np.float32)
-
-            samples_float32 = samples_float32 / 32768
+            samples_float32 *= np.float32(1.0 / 32768.0)
             return samples_float32, f.getframerate()
 
     def requires_file(self) -> bool:
@@ -239,7 +238,11 @@ class ASRProvider(ASRProviderBase):
     def recognize_pcm(self, pcm: bytes) -> str:
         """[xiaozhi-hub] 直接识别一段 16kHz 单声道 16 位 PCM，只返回文字（不纠错、不进对话）。
         给本机设备接口 /kiosk/asr 用；模型所有连接共用，每次新建 stream，可以在线程池里并发调用。"""
-        samples = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768
+        aligned = pcm[:len(pcm) // 2 * 2] if pcm else b""
+        if not aligned:
+            return ""
+        samples = np.frombuffer(aligned, dtype="<i2").astype(np.float32)
+        samples *= np.float32(1.0 / 32768.0)
         s = self.model.create_stream()
         s.accept_waveform(16000, samples)
         self.model.decode_stream(s)
@@ -256,17 +259,24 @@ class ASRProvider(ASRProviderBase):
             file_path = artifacts.file_path
 
             start_time = time.time()
-            s = self.model.create_stream()
-            if file_path:
-                samples, sample_rate = self.read_wave(file_path)
-            else:
-                pcm = getattr(artifacts, "pcm_bytes", None) or b""
-                samples = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype(np.float32) / 32768.0
-                sample_rate = 16000
-            s.accept_waveform(sample_rate, samples)
-            # [xiaozhi-hub] 放到线程里解码：长句要好几秒，期间主事件循环（其他连接、后台接口）不被卡住
-            await asyncio.to_thread(self.model.decode_stream, s)
-            text = s.result.text
+
+            def _decode_sync() -> str:
+                if file_path:
+                    samples, sample_rate = self.read_wave(file_path)
+                else:
+                    pcm = getattr(artifacts, "pcm_bytes", None) or b""
+                    samples = np.frombuffer(pcm[:len(pcm) // 2 * 2], dtype="<i2").astype(np.float32)
+                    samples *= np.float32(1.0 / 32768.0)
+                    sample_rate = 16000
+                if len(samples) == 0:
+                    return ""
+                s = self.model.create_stream()
+                s.accept_waveform(sample_rate, samples)
+                self.model.decode_stream(s)
+                return s.result.text
+
+            # [xiaozhi-hub] 放到线程里读取并解码：长句要好几秒，期间主事件循环（其他连接、后台接口）不被卡住
+            text = await asyncio.to_thread(_decode_sync)
             logger.bind(tag=TAG).debug(
                 f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {text}"
             )

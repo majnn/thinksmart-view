@@ -12,6 +12,7 @@ from typing import Optional
 # 都是"读整个文件 → 改自己那一块 → 整个写回"，锁不共享时并发写会互相覆盖
 _locks = {}
 _locks_guard = threading.Lock()
+_file_cache = {}
 
 
 def _lock_for(path: Path) -> threading.Lock:
@@ -26,21 +27,80 @@ class SessionStore:
         self.namespace = namespace
         self._lock = _lock_for(self.path)
 
-    def _read_all(self) -> dict:
+    def _peek_all(self) -> dict:
+        key = os.path.abspath(self.path)
+        try:
+            if self.path.parent.is_symlink():
+                return {}
+            st = os.lstat(self.path)
+        except FileNotFoundError:
+            _file_cache.pop(key, None)
+            return {}
+        except OSError:
+            return {}
+        if not os.path.isfile(self.path) or os.path.islink(self.path) or st.st_size > 262144:
+            return {}
+        sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        hit = _file_cache.get(key)
+        if hit is not None and hit[0] == sig:
+            return hit[1]
         try:
             with open(self.path, "r", encoding="utf-8") as f:
                 data = json.load(f)
-            return data if isinstance(data, dict) else {}
-        except (FileNotFoundError, json.JSONDecodeError):
+            res = data if isinstance(data, dict) else {}
+            _file_cache[key] = (sig, res)
+            return res
+        except (FileNotFoundError, json.JSONDecodeError, OSError):
             return {}
 
-    def _write_all(self, data: dict) -> None:
+    def _read_all(self) -> dict:
+        raw = self._peek_all()
+        return {k: (dict(v) if isinstance(v, dict) else v) for k, v in raw.items()}
+
+    @staticmethod
+    def _prune_data(data: dict, ref_now: float, max_age_sec: float = 90 * 86400, max_per_ns: int = 64) -> dict:
+        if not isinstance(data, dict):
+            return {}
+        out = {}
+        for ns, entries in data.items():
+            if not isinstance(entries, dict):
+                out[ns] = entries
+                continue
+            kept = []
+            for dk, rec in entries.items():
+                if not isinstance(rec, dict):
+                    continue
+                la = rec.get("last_active")
+                if isinstance(la, (int, float)) and not isinstance(la, bool):
+                    if (ref_now - float(la)) > max_age_sec:
+                        continue
+                    ts_val = float(la)
+                else:
+                    ts_val = ref_now
+                kept.append((ts_val, dk, rec))
+            if len(kept) > max_per_ns:
+                kept.sort(key=lambda item: item[0], reverse=True)
+                kept = kept[:max_per_ns]
+            if kept:
+                out[ns] = {dk: rec for _ts, dk, rec in kept}
+        return out
+
+    def _write_all(self, data: dict, now: float = None) -> None:
+        ref_now = time.time() if now is None else float(now)
+        data = self._prune_data(data, ref_now)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         fd, tmp = tempfile.mkstemp(dir=self.path.parent, prefix=".agent_sessions.", suffix=".tmp")
         try:
+            os.fchmod(fd, 0o600)
             with os.fdopen(fd, "w", encoding="utf-8") as f:
                 json.dump(data, f, ensure_ascii=False, indent=2)
             os.replace(tmp, self.path)
+            key = os.path.abspath(self.path)
+            try:
+                st = os.stat(self.path)
+                _file_cache[key] = ((st.st_ino, st.st_mtime_ns, st.st_size), data)
+            except OSError:
+                _file_cache.pop(key, None)
         except BaseException:
             if os.path.exists(tmp):
                 os.unlink(tmp)
@@ -48,24 +108,27 @@ class SessionStore:
 
     def get(self, device_key: str) -> Optional[dict]:
         with self._lock:
-            return self._read_all().get(self.namespace, {}).get(device_key)
+            val = self._peek_all().get(self.namespace, {}).get(device_key)
+            return dict(val) if isinstance(val, dict) else val
 
     def touch(self, device_key: str, session_id: str, now: float = None) -> None:
         with self._lock:
+            ts = now if now is not None else time.time()
             data = self._read_all()
             data.setdefault(self.namespace, {})[device_key] = {
                 "session_id": session_id,
-                "last_active": now if now is not None else time.time(),
+                "last_active": ts,
             }
-            self._write_all(data)
+            self._write_all(data, now=ts)
 
     def put(self, device_key: str, record: dict, now: float = None) -> None:
         """保存任意记录（如设备上次用的模型），自动加上 last_active。"""
         with self._lock:
+            ts = now if now is not None else time.time()
             data = self._read_all()
             data.setdefault(self.namespace, {})[device_key] = {
-                **record, "last_active": now if now is not None else time.time()}
-            self._write_all(data)
+                **record, "last_active": ts}
+            self._write_all(data, now=ts)
 
     def forget(self, device_key: str) -> None:
         with self._lock:

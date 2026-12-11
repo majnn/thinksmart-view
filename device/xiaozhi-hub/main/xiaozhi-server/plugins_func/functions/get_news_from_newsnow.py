@@ -360,11 +360,16 @@ async def fetch_news_detail(url):
     if not _safe_public_http_url(url):
         return "无法获取详细内容"
     try:
+        import contextlib as _cl
         headers = {"User-Agent": "Mozilla/5.0"}
         chunks = bytearray()
         charset = "utf-8"
-        _ssl_kw = {"verify": _get_ssl_ctx()} if httpx.AsyncClient is _ORIG_ASYNC_CLIENT else {}
-        async with httpx.AsyncClient(timeout=httpx.Timeout(10.0, connect=3.0), follow_redirects=False, **_ssl_kw) as client:
+        det_timeout = httpx.Timeout(10.0, connect=3.0)
+        if httpx.AsyncClient is _ORIG_ASYNC_CLIENT:
+            client_cm = _cl.nullcontext(_client())
+        else:
+            client_cm = httpx.AsyncClient(timeout=det_timeout, follow_redirects=False)
+        async with client_cm as client:
             cur_url = url
             for _ in range(6):
                 if not _safe_public_http_url(cur_url):
@@ -373,7 +378,7 @@ async def fetch_news_detail(url):
                 if httpx.AsyncClient is _ORIG_ASYNC_CLIENT:
                     if not await asyncio.to_thread(_has_only_global_ips, cur_parts.hostname or ""):
                         return "无法获取详细内容"
-                async with client.stream("GET", cur_url, headers=headers) as response:
+                async with client.stream("GET", cur_url, headers=headers, timeout=det_timeout) as response:
                     if response.status_code in (301, 302, 303, 307, 308):
                         loc = response.headers.get("location") or ""
                         if not loc:
@@ -411,7 +416,10 @@ async def fetch_news_detail(url):
         def _to_markdown():
             from markitdown import MarkItDown, StreamInfo
 
-            md = MarkItDown(enable_plugins=False)
+            md = getattr(_to_markdown, "_md", None)
+            if md is None:
+                md = MarkItDown(enable_plugins=False)
+                _to_markdown._md = md
             return md.convert_stream(
                 BytesIO(content_bytes),
                 stream_info=StreamInfo(
@@ -456,6 +464,9 @@ def _news_key(item):
     return title[:18] or str(item.get("url") or "")
 
 
+_seen_memo = {"sig": None, "data": None}
+
+
 def _load_seen():
     import stat
     fd = -1
@@ -466,6 +477,9 @@ def _load_seen():
         st = os.fstat(fd)
         if not stat.S_ISREG(st.st_mode) or st.st_size > 512 * 1024:
             return {}
+        sig = (SEEN_PATH, st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+        if _seen_memo["sig"] == sig and isinstance(_seen_memo["data"], dict):
+            return {k: dict(v) if isinstance(v, dict) else v for k, v in _seen_memo["data"].items()}
         chunks, rem = [], 512 * 1024 + 1
         while rem > 0:
             b = os.read(fd, min(65536, rem))
@@ -477,7 +491,10 @@ def _load_seen():
         if len(raw) > 512 * 1024:
             return {}
         data = json.loads(raw.decode("utf-8"))
-        return data if isinstance(data, dict) else {}
+        out = data if isinstance(data, dict) else {}
+        _seen_memo["sig"] = sig
+        _seen_memo["data"] = {k: dict(v) if isinstance(v, dict) else v for k, v in out.items()}
+        return out
     except Exception:
         return {}
     finally:
@@ -751,16 +768,34 @@ async def _get_news_impl(conn, source=None, detail=False, pick=None, more=False,
             def _merge_save_seen():
                 with _seen_lock:
                     seen_all = _load_seen()
-                    cur_dev = seen_all.get(device)
-                    merged = {
-                        str(k): float(t)
-                        for k, t in (cur_dev.items() if isinstance(cur_dev, dict) else ())
-                        if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and now - t < keep_days * 86400
-                    }
+                    cutoff_seen = now - keep_days * 86400
+                    clean_all = {}
+                    for dev_k, dev_map in (seen_all.items() if isinstance(seen_all, dict) else ()):
+                        if not isinstance(dev_map, dict):
+                            continue
+                        filtered = {
+                            str(k): float(t)
+                            for k, t in dev_map.items()
+                            if isinstance(t, (int, float)) and not isinstance(t, bool) and math.isfinite(t) and t > cutoff_seen
+                        }
+                        if filtered:
+                            if len(filtered) > 500:
+                                filtered = dict(sorted(filtered.items(), key=lambda kv: kv[1], reverse=True)[:500])
+                            clean_all[dev_k] = filtered
+                    merged = dict(clean_all.get(device) or {})
                     for nk in new_keys:  # 这一批交给模型挑选的都算讲过：下一批是新的一池
                         merged[nk] = now
-                    seen_all[device] = merged
-                    _save_seen(seen_all)
+                    if len(merged) > 500:
+                        merged = dict(sorted(merged.items(), key=lambda kv: kv[1], reverse=True)[:500])
+                    clean_all[device] = merged
+                    if len(clean_all) > 16:
+                        ordered_devs = sorted(
+                            clean_all.items(),
+                            key=lambda kv: (kv[0] == device, max(kv[1].values()) if kv[1] else 0.0),
+                            reverse=True,
+                        )[:16]
+                        clean_all = dict(ordered_devs)
+                    _save_seen(clean_all)
 
             await asyncio.to_thread(_merge_save_seen)
             conn.newsnow_last_batch = [{"title": x.get("title", "未知标题"), "url": x.get("url", "#"),

@@ -66,12 +66,25 @@ class UnifiedToolHandler:
     def get_functions(self) -> List[Dict[str, Any]]:
         """获取所有工具的函数描述（当设备原生 MCP 已提供 self.music.play 时自动去重隐藏 play_music）"""
         funcs = self.tool_manager.get_function_descriptions()
+        tm_dict = getattr(self.tool_manager, "__dict__", {})
+        can_memo = (
+            funcs is tm_dict.get("_cached_function_descriptions")
+            and "has_tool" not in tm_dict
+        )
+        if can_memo:
+            memo = getattr(self, "_funcs_memo", None)
+            if memo is not None and memo[0] is funcs:
+                return memo[1]
         if self.tool_manager.has_tool("self_music_play") or self.tool_manager.has_tool("self.music.play"):
-            funcs = [
+            out = [
                 f for f in funcs
                 if (f.get("function") or {}).get("name") != "play_music"
             ]
-        return funcs
+        else:
+            out = funcs
+        if can_memo:
+            self._funcs_memo = (funcs, out)
+        return out
 
     def current_support_functions(self) -> List[str]:
         """获取当前支持的函数名称列表"""
@@ -95,11 +108,13 @@ class UnifiedToolHandler:
     ) -> Optional[ActionResponse]:
         """处理LLM函数调用"""
         try:
+            if not isinstance(function_call_data, dict):
+                return ActionResponse(action=Action.ERROR, response="函数调用数据格式错误")
             # 处理多函数调用
             if "function_calls" in function_call_data and isinstance(function_call_data["function_calls"], list):
                 responses = []
                 for call in function_call_data["function_calls"]:
-                    if not isinstance(call, dict) or not call.get("name"):
+                    if not isinstance(call, dict) or not isinstance(call.get("name"), str) or not call["name"].strip():
                         continue
                     c_args = call.get("arguments", {})
                     if isinstance(c_args, str):
@@ -114,12 +129,15 @@ class UnifiedToolHandler:
                     if not isinstance(c_args, dict):
                         responses.append(ActionResponse(action=Action.ERROR, response="函数参数格式错误"))
                         continue
-                    result = await self.tool_manager.execute_tool(call["name"], c_args)
+                    result = await self.tool_manager.execute_tool(call["name"].strip(), c_args)
                     responses.append(result)
                 return self._combine_responses(responses)
 
             # 处理单函数调用
-            function_name = function_call_data["name"]
+            function_name = function_call_data.get("name")
+            if not isinstance(function_name, str) or not function_name.strip():
+                return ActionResponse(action=Action.ERROR, response="缺少有效的函数名称")
+            function_name = function_name.strip()
             arguments = function_call_data.get("arguments", {})
 
             # 如果arguments是字符串，尝试解析为JSON
@@ -186,7 +204,7 @@ class UnifiedToolHandler:
                 responses_text.append(_as_str(response.response))
 
         # 确定最终的动作类型
-        final_action = Action.RESPONSE
+        final_action = Action.NONE if all(r.action == Action.NONE for r in responses) else Action.RESPONSE
         for response in responses:
             if response.action == Action.REQLLM:
                 final_action = Action.REQLLM

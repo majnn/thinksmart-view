@@ -17,6 +17,7 @@ _lib.opus_decode.argtypes = [ctypes.c_void_p, ctypes.c_void_p, ctypes.c_int32, c
 _lib.opus_decoder_destroy.argtypes = [ctypes.c_void_p]
 
 APPLICATION_VOIP = 2048
+_INV_32768 = np.float32(1.0 / 32768.0) if callable(getattr(np, 'float32', None)) else (1.0 / 32768.0)
 
 
 class Encoder:
@@ -53,7 +54,7 @@ class Decoder:
         n = _lib.opus_decode(self._st, packet, len(packet), self._out.ctypes.data, len(self._out), 0)
         if n < 0:
             raise RuntimeError(f'opus_decode: {n}')
-        return self._out[:n].astype(np.float32) / 32768.0
+        return self._out[:n].astype(np.float32) * _INV_32768
 
     def __del__(self):
         if getattr(self, '_st', None):
@@ -64,21 +65,26 @@ def read_ogg(path):
     """An Ogg Opus file (the alarm tones, all mono) as float32 samples at 48 kHz. Uses Decoder as it is
     (the replies' decoder is not changed for this).
     Just enough of Ogg: pages → packets; the first two packets are OpusHead and OpusTags."""
-    data = open(path, 'rb').read()
+    with open(path, 'rb') as f:
+        data = f.read()
     packets, partial, pos = [], b'', 0
     while pos < len(data):
-        if data[pos:pos + 4] != b'OggS':
+        if pos + 27 > len(data) or data[pos:pos + 4] != b'OggS':
             raise ValueError(f'{path}: not an Ogg page at byte {pos}')
         nseg = data[pos + 26]
+        if pos + 27 + nseg > len(data):
+            raise ValueError(f'{path}: truncated Ogg segment table at byte {pos}')
         lacing = data[pos + 27:pos + 27 + nseg]
         pos += 27 + nseg
         for n in lacing:
+            if pos + n > len(data):
+                raise ValueError(f'{path}: truncated Ogg packet at byte {pos}')
             partial += data[pos:pos + n]
             pos += n
             if n < 255:   # a packet ends with a segment shorter than 255
                 packets.append(partial)
                 partial = b''
-    if len(packets) < 3 or not packets[0].startswith(b'OpusHead'):
+    if len(packets) < 3 or len(packets[0]) < 12 or not packets[0].startswith(b'OpusHead'):
         raise ValueError(f'{path}: not Ogg Opus')
     channels, pre_skip = packets[0][9], int.from_bytes(packets[0][10:12], 'little')
     if channels != 1:

@@ -109,8 +109,16 @@ def setup_logging(config=None):
         # 配置日志输出
         logger.remove()
 
-        # 输出到控制台
-        logger.add(sys.stdout, format=log_format, level=log_level, filter=formatter, backtrace=True, diagnose=False)
+        # 输出到控制台（生产环境 StandardOutput=null 重定向至 /dev/null 时跳过同步格式化与 ANSI 解析）
+        _stdout_devnull = False
+        try:
+            _st_out = os.fstat(sys.stdout.fileno())
+            _st_null = os.stat(os.devnull)
+            _stdout_devnull = (_st_out.st_dev, _st_out.st_ino) == (_st_null.st_dev, _st_null.st_ino)
+        except Exception:
+            _stdout_devnull = False
+        if not _stdout_devnull:
+            logger.add(sys.stdout, format=log_format, level=log_level, filter=formatter, backtrace=True, diagnose=False)
 
         # 输出到文件 - 统一目录，按大小轮转
         # 日志文件完整路径

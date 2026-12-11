@@ -146,7 +146,7 @@ MIME = {'.mp3': 'audio/mpeg', '.flac': 'audio/flac', '.wav': 'audio/wav', '.m4a'
 ROOT_LABEL = {'local': '本机', 'hub': '本机', 'usb': 'U盘'}
 COOKIE = 'ts_admin'
 COOKIE_WAN = 'ts_wan'
-WAN_PUBLIC_URL = os.environ.get('ADMIN_WAN_URL', 'https://panel.example.com/admin/')
+WAN_PUBLIC_URL = os.environ.get('ADMIN_WAN_URL', '').strip()
 DEFAULT_NEZHA_HOST = os.environ.get('ADMIN_DEFAULT_NEZHA_HOST', 'https://nezha.example.com')
 DEFAULT_HOME_CITY = os.environ.get('WEATHER_DEFAULT_CITY', '北京')
 DEFAULT_EXTRA_CITIES = ('上海', '广州', '深圳')
@@ -486,12 +486,9 @@ def client_key(request) -> str:
     return f'{prefix}{ip or "direct"}'[:64]
 
 
-# 付总定的规矩（2026-11-20）：专属隧道或家里局域网（2026-11-23 加公网外网开关）
+# 访问控制规则：默认仅限局域网并强制账号密码登录；仅当管理员私密配置了 ADMIN_VPN_TUNNEL_NETS 时才允许对应 :18443 隧道节点免密
 _LAN_NETS = ('127.0.0.0/8', '10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '::1/128', 'fe80::/10', 'fc00::/7')
-_DEFAULT_VPN_TUNNEL_NETS = (
-    '127.0.0.0/8', '::1/128', '203.0.113.10/32', '198.51.100.20/32',
-    '198.51.100.17/32', '198.51.100.29/32', '2602:fce1:408:14a::/64', '2a12:a304:4:a2a::/64',
-)
+_DEFAULT_VPN_TUNNEL_NETS = ()
 _EXTRA_VPN_NETS = tuple(
     n.strip() for n in os.environ.get('ADMIN_VPN_TUNNEL_NETS', '').split(',')
     if n.strip()
@@ -525,15 +522,53 @@ def peer_ok(peer: str) -> bool:
     return _ip_in_nets(peer, _LAN_NETS)
 
 
+_PROXY_SECRET_CACHE = {'ts': 0.0, 'val': ''}
+
+
+def _proxy_secret() -> str:
+    now_m = time.monotonic()
+    if _PROXY_SECRET_CACHE['ts'] > 0 and (now_m - _PROXY_SECRET_CACHE['ts']) < 30.0:
+        return _PROXY_SECRET_CACHE['val']
+    sec = ''
+    cands = []
+    cd = os.environ.get('CREDENTIALS_DIRECTORY', '').strip()
+    if cd:
+        cands.append(Path(cd) / 'proxy.secret')
+    cands.append(Path('/etc/thinksmart-admin-proxy.secret'))
+    for p in cands:
+        try:
+            if p.is_file():
+                sec = p.read_text(encoding='utf-8').strip()
+                if sec:
+                    break
+        except OSError:
+            continue
+    _PROXY_SECRET_CACHE['ts'] = now_m
+    _PROXY_SECRET_CACHE['val'] = sec
+    return sec
+
+
+def _trusted_proxy(request) -> bool:
+    expected = _proxy_secret()
+    if not expected:
+        return True
+    got = (request.headers.get('X-TS-Proxy-Secret') or '').strip()
+    return bool(got and hmac.compare_digest(got, expected))
+
+
 def is_wan_request(request) -> bool:
     h = request.headers
+    if not _trusted_proxy(request):
+        return True
     peer = h.get('X-TS-Peer')
     if peer is not None and not peer_ok(peer):
         return True
-    return h.get('X-TS-WAN') == '1' and (peer is None or _is_loopback(peer))
+    return h.get('X-TS-WAN') == '1'
 
 
 def is_vpn_tunnel(request) -> bool:
+    if not _VPN_TUNNEL_NETS or not _trusted_proxy(request):
+        return False
     if is_wan_request(request):
         return False
     h = request.headers
@@ -2584,16 +2619,14 @@ class Admin:
         sec = (proto == 'https')
         resp.set_cookie(COOKIE, token, path='/admin', httponly=True, samesite='Strict',
                         secure=sec, max_age=ttl if remember else None)
-        if sec or is_wan_request(request) or self.wan_enabled():
-            resp.set_cookie(COOKIE_WAN, token, path='/', httponly=True, samesite='Strict',
-                            secure=sec, max_age=ttl if remember else None)
+        resp.set_cookie(COOKIE_WAN, token, path='/', httponly=True, samesite='Strict',
+                        secure=sec, max_age=ttl if remember else None)
 
     def _clear_cookies(self, resp, request):
         _host, proto = entry_host_proto(request)
         sec = (proto == 'https')
         resp.set_cookie(COOKIE, '', path='/admin', httponly=True, samesite='Strict', secure=sec, max_age=0)
-        if sec or COOKIE_WAN in request.cookies or is_wan_request(request):
-            resp.set_cookie(COOKIE_WAN, '', path='/', httponly=True, samesite='Strict', secure=sec, max_age=0)
+        resp.set_cookie(COOKIE_WAN, '', path='/', httponly=True, samesite='Strict', secure=sec, max_age=0)
 
     def _sync_wan_cookie(self, resp, request):
         tok = request.cookies.get(COOKIE)

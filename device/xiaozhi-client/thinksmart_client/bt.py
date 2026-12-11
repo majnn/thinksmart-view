@@ -62,6 +62,7 @@ class Bluetooth:
         self.direct = False           # a phone streams but there is no source: old system layer
         self._streaming_since = None
         self._send_lock = asyncio.Lock()
+        self._capture_ev = None
 
     # ---- what the page shows ----
 
@@ -91,7 +92,7 @@ class Bluetooth:
         while True:
             try:
                 self.proc = await asyncio.create_subprocess_exec(
-                    SYSTEM_PYTHON, str(HELPER), stdin=asyncio.subprocess.PIPE,
+                    SYSTEM_PYTHON, '-B', str(HELPER), stdin=asyncio.subprocess.PIPE,
                     stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
             except OSError as e:
                 log.warning('bluetooth: cannot start the helper: %s', e)
@@ -153,6 +154,9 @@ class Bluetooth:
         if before != after:
             log.info('bluetooth: %s', [(d['name'], 'streaming' if d['streaming'] else 'connected' if d['connected'] else 'paired')
                                        for d in st.get('devices', [])])
+            ev = getattr(self, '_capture_ev', None)
+            if ev is not None:
+                ev.set()
         self._changed()
 
     # ---- commands (from the page, the alarms) ----
@@ -162,6 +166,9 @@ class Bluetooth:
         if not self.enabled and self.capture:
             await self._stop_capture()
             self._set_direct(False)
+        ev = getattr(self, '_capture_ev', None)
+        if ev is not None:
+            ev.set()
         ok = await self._send({'cmd': 'power', 'on': self.enabled})
         self._changed()
         return ok
@@ -185,8 +192,26 @@ class Bluetooth:
 
     async def _capture_loop(self):
         """Record the streaming phone's source while there is one."""
+        ev = asyncio.Event()
+        self._capture_ev = ev
         while True:
-            await asyncio.sleep(CHECK)
+            has_stream = self.enabled and any(
+                d.get('connected') and d.get('streaming') for d in self.state.get('devices', [])
+            )
+            if self.capture is None and not has_stream:
+                ev.clear()
+                try:
+                    await asyncio.wait_for(ev.wait(), 30.0)
+                except asyncio.TimeoutError:
+                    pass
+            elif self.direct and self.capture is None:
+                ev.clear()
+                try:
+                    await asyncio.wait_for(ev.wait(), 30.0)
+                except asyncio.TimeoutError:
+                    pass
+            else:
+                await asyncio.sleep(CHECK)
             try:
                 await self._check_capture()
             except Exception:
@@ -265,6 +290,8 @@ class Bluetooth:
                 self.background.push(arr)
         except (asyncio.IncompleteReadError, ConnectionError):
             pass
+        finally:
+            self._capture_ev.set()
 
     async def _stop_capture(self):
         address, source, proc, task = self.capture
@@ -280,6 +307,9 @@ class Bluetooth:
                         proc.kill()
                     with contextlib.suppress(Exception):
                         await proc.wait()
+            else:
+                with contextlib.suppress(Exception):
+                    await proc.wait()
         finally:
             task.cancel()
             self.background.clear()

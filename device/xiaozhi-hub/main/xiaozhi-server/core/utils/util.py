@@ -182,27 +182,19 @@ def write_json_file(file_path, data):
         raise
 
 
+_REMOVE_PUNCT_TRANS = str.maketrans(
+    "",
+    "",
+    "！＂＃＄％＆＇（）＊＋，－。／：；＜＝＞？＠［＼］＾＿｀｛｜｝～"
+    + r'!"#$%&\'()*+,-./:;<=>?@[\]^_`{|}~'
+    + " 　",
+)
+
+
 def remove_punctuation_and_length(text):
-    # 全角符号和半角符号的Unicode范围
-    full_width_punctuations = (
-        "！＂＃＄％＆＇（）＊＋，－。／：；＜＝＞？＠［＼］＾＿｀｛｜｝～"
-    )
-    half_width_punctuations = r'!"#$%&\'()*+,-./:;<=>?@[\]^_`{|}~'
-    space = " "  # 半角空格
-    full_width_space = "　"  # 全角空格
-
-    # 去除全角和半角符号以及空格
-    result = "".join(
-        [
-            char
-            for char in text
-            if char not in full_width_punctuations
-            and char not in half_width_punctuations
-            and char not in space
-            and char not in full_width_space
-        ]
-    )
-
+    if not text:
+        return 0, ""
+    result = text.translate(_REMOVE_PUNCT_TRANS)
     if result == "Yeah":
         return 0, ""
     return len(result), result
@@ -331,13 +323,39 @@ def _audio_to_data_stream_inner(
 
     file_type = os.path.splitext(audio_file_path)[1]
     if file_type:
-        file_type = file_type.lstrip(".")
+        file_type = file_type.lstrip(".").lower()
+    if file_type in ("pcm", "s16le", "raw"):
+        with open(audio_file_path, "rb") as pf:
+            raw_pcm = pf.read()
+        pcm_to_data_stream(
+            _resample_pcm16_mono(raw_pcm, 24000, int(sample_rate or 16000)),
+            is_opus,
+            callback,
+            sample_rate,
+            opus_encoder,
+        )
+        return
     # -nostdin：避免 ffmpeg 阻塞等 stdin
     audio = AudioSegment.from_file(
         audio_file_path, format=file_type, parameters=["-nostdin"]
     )
     audio = audio.set_channels(1).set_frame_rate(sample_rate).set_sample_width(2)
     pcm_to_data_stream(audio.raw_data, is_opus, callback, sample_rate, opus_encoder)
+
+
+def _resample_pcm16_mono(raw: bytes, in_sr: int, target_sr: int) -> bytes:
+    raw = bytes(raw[: len(raw) & ~1])
+    if not raw:
+        return b""
+    if in_sr <= 0 or target_sr <= 0 or in_sr == target_sr:
+        return raw
+    samples = np.frombuffer(raw, dtype="<i2")
+    if len(samples) <= 1:
+        return raw
+    out_len = max(1, int(round(len(samples) * float(target_sr) / float(in_sr))))
+    x_old = np.linspace(0.0, 1.0, num=len(samples), endpoint=False)
+    x_new = np.linspace(0.0, 1.0, num=out_len, endpoint=False)
+    return np.clip(np.interp(x_new, x_old, samples.astype(np.float32)), -32768, 32767).astype("<i2").tobytes()
 
 
 def _decode_pcm16_wav_fast(src, target_sr: int) -> bytes | None:
@@ -403,6 +421,10 @@ async def audio_to_data(
         if file_type:
             file_type = file_type.lstrip(".").lower()
         raw_data = _decode_pcm16_wav_fast(audio_file_path, sr) if file_type in ("wav", "") else None
+        if raw_data is None and file_type in ("pcm", "s16le", "raw"):
+            with open(audio_file_path, "rb") as pf:
+                raw_pcm = pf.read()
+            raw_data = _resample_pcm16_mono(raw_pcm, 24000, sr)
         if raw_data is None:
             from pydub import AudioSegment
             with _ffmpeg_path_override():
@@ -417,6 +439,8 @@ async def audio_to_data(
             # 初始化Opus编码器
             encoder = opuslib_next.Encoder(sr, 1, opuslib_next.APPLICATION_AUDIO)
             encoder.bitrate = 64000
+            encoder.complexity = 5
+            encoder.signal = opuslib_next.constants.SIGNAL_VOICE
 
         try:
             # 编码参数
@@ -434,10 +458,7 @@ async def audio_to_data(
                     chunk += b"\x00" * (frame_size * 2 - len(chunk))
 
                 if is_opus:
-                    # 转换为numpy数组处理
-                    np_frame = np.frombuffer(chunk, dtype=np.int16)
-                    # 编码Opus数据
-                    frame_data = encoder.encode(np_frame.tobytes(), frame_size)
+                    frame_data = encoder.encode(chunk if isinstance(chunk, bytes) else bytes(chunk), frame_size)
                 else:
                     frame_data = chunk if isinstance(chunk, bytes) else bytes(chunk)
 
@@ -477,24 +498,29 @@ def audio_bytes_to_data_stream(
 
 
 def decode_audio_bytes(audio_bytes, file_type, sample_rate=16000) -> bytes:
-    """[xiaozhi-hub] 音频文件字节 → 16 位单声道 PCM。WAV 走内存直解，MP3 先用进程内 libmpg123，不行再用 ffmpeg。"""
+    """[xiaozhi-hub] 音频文件字节 → 16 位单声道 PCM。WAV/PCM 走内存直解，MP3 先用进程内 libmpg123，不行再用 ffmpeg。"""
     ft = str(file_type or "").lower().lstrip(".")
-    if ft == "wav" or (isinstance(audio_bytes, (bytes, bytearray)) and audio_bytes[:4] == b"RIFF"):
-        fast_pcm = _decode_pcm16_wav_fast(audio_bytes, int(sample_rate or 16000))
+    target_sr = int(sample_rate or 16000)
+    is_bytes = isinstance(audio_bytes, (bytes, bytearray))
+    if ft == "wav" or (is_bytes and audio_bytes[:4] == b"RIFF"):
+        fast_pcm = _decode_pcm16_wav_fast(audio_bytes, target_sr)
         if fast_pcm is not None:
             return fast_pcm
-    if ft == "mp3":
-        raw_data = mp3_decode.decode_mp3(audio_bytes, sample_rate)
+    if ft == "mp3" or (is_bytes and (audio_bytes[:3] == b"ID3" or (len(audio_bytes) >= 2 and audio_bytes[0] == 0xFF and (audio_bytes[1] & 0xE0) == 0xE0))):
+        raw_data = mp3_decode.decode_mp3(audio_bytes, target_sr)
         if raw_data is not None:
             return raw_data
+        ft = "mp3"
+    if ft in ("pcm", "s16le", "raw") and is_bytes:
+        return _resample_pcm16_mono(bytes(audio_bytes), 24000, target_sr)
     from pydub import AudioSegment
 
     # 其他格式用pydub
     with _ffmpeg_path_override():
         audio = AudioSegment.from_file(
-            BytesIO(audio_bytes), format=file_type, parameters=["-nostdin"]
+            BytesIO(audio_bytes), format=ft or file_type, parameters=["-nostdin"]
         )
-    audio = audio.set_channels(1).set_frame_rate(sample_rate).set_sample_width(2)
+    audio = audio.set_channels(1).set_frame_rate(target_sr).set_sample_width(2)
     return audio.raw_data
 
 
@@ -514,6 +540,8 @@ def pcm_to_data_stream(raw_data, is_opus=True, callback: Callable[[Any], Any] = 
     if is_opus and opus_encoder is None:
         encoder = opuslib_next.Encoder(sample_rate, 1, opuslib_next.APPLICATION_AUDIO)
         encoder.bitrate = 64000
+        encoder.complexity = 5
+        encoder.signal = opuslib_next.constants.SIGNAL_VOICE
         using_temp_encoder = True
 
     try:
@@ -533,8 +561,7 @@ def pcm_to_data_stream(raw_data, is_opus=True, callback: Callable[[Any], Any] = 
             if is_opus:
                 if using_temp_encoder:
                     # 使用临时编码器（仅用于独立音频场景）
-                    np_frame = np.frombuffer(chunk, dtype=np.int16)
-                    frame_data = encoder.encode(np_frame.tobytes(), frame_size)
+                    frame_data = encoder.encode(chunk if isinstance(chunk, bytes) else bytes(chunk), frame_size)
                     callback(frame_data)
                 else:
                     # 使用外部编码器（TTS流式场景,保持状态连续）
@@ -715,12 +742,13 @@ def filter_sensitive_info(config: dict) -> dict:
         if isinstance(val, tuple):
             return tuple(_filter_value(i) for i in val)
         if isinstance(val, str):
-            try:
-                json_data = json.loads(val)
-                if isinstance(json_data, (dict, list)):
-                    return json.dumps(_filter_value(json_data), ensure_ascii=False)
-            except (json.JSONDecodeError, TypeError):
-                pass
+            if len(val) >= 2 and val[0] in "{[":
+                try:
+                    json_data = json.loads(val)
+                    if isinstance(json_data, (dict, list)):
+                        return json.dumps(_filter_value(json_data), ensure_ascii=False)
+                except (json.JSONDecodeError, TypeError):
+                    pass
             return _redact_url_secrets(val)
         return val
 
@@ -734,7 +762,7 @@ def filter_sensitive_info(config: dict) -> dict:
                 filtered[k] = _filter_value(v)
         return filtered
 
-    return _filter_dict(copy.deepcopy(config))
+    return _filter_dict(config)
 
 
 def is_valid_image_file(file_data: bytes) -> bool:

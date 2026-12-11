@@ -22,23 +22,32 @@ async def handleAbortMessage(conn: "ConnectionHandler", played_ms=None, drop_aud
         reply_echo.note_reply(conn, None)
     # [xiaozhi-hub] 旧的一轮作废：还在识别的那句、模型还在出的字、合成里的句子迟到了一律丢掉
     # （新的一轮开始时会把 client_abort 清回 False，不能只靠它）
-    turn_gen.bump(conn)
+    gen = turn_gen.bump(conn)
     conn.sentence_id = uuid.uuid4().hex
     if drop_audio:
         _drop_pending_audio(conn)
     # 设置成打断状态，会自动打断llm、tts任务
     conn.close_after_chat = False
     conn.client_abort = True
-    # [xiaozhi-hub] 让 LLM 立即停止当前回答（claude_cli 向 Claude Code 发送中断）
+    conn._client_listening = False
+    conn._turn_processing = False
+    # [xiaozhi-hub] 让 LLM 立即停止当前回答（claude_cli 向 Claude Code 发送中断，以及备用大模型流式连接）
     if callable(getattr(conn.llm, "abort", None)):
         conn.llm.abort(conn)
+    try:
+        from core.utils import mac_failover
+        mac_failover.abort_llm(conn)
+    except Exception:
+        pass
     conn.clear_queues()
     # 打断客户端说话状态
     await conn.websocket.send(
         json.dumps({"type": "tts", "state": "stop", "interrupted": True, "session_id": conn.session_id})
     )
-    conn.clearSpeakStatus()
+    if not turn_gen.stale(conn, gen):
+        conn.clearSpeakStatus()
     conn.logger.bind(tag=TAG).info("Abort message received-end")
+    return gen
 
 
 def _drop_pending_audio(conn: "ConnectionHandler") -> None:
@@ -51,6 +60,12 @@ def _drop_pending_audio(conn: "ConnectionHandler") -> None:
             dropped += 1
         except queue.Empty:
             break
+    asr_obj = getattr(conn, "asr", None)
+    if callable(getattr(asr_obj, "stop_ws_connection", None)):
+        try:
+            asr_obj.stop_ws_connection()
+        except Exception:
+            pass
     conn.reset_audio_states()
     if dropped:
         conn.logger.bind(tag=TAG).info(f"打断：丢掉排队未识别的录音 {dropped} 帧")

@@ -21,9 +21,10 @@ async def handle_user_intent(conn: "ConnectionHandler", text):
     try:
         if text.strip().startswith("{") and text.strip().endswith("}"):
             parsed_data = json.loads(text)
-            if isinstance(parsed_data, dict) and "content" in parsed_data:
+            if isinstance(parsed_data, dict) and isinstance(parsed_data.get("content"), str):
                 text = parsed_data["content"]  # 提取content用于意图分析
-                conn.current_speaker = parsed_data.get("speaker")  # 保留说话人信息
+                raw_spk = parsed_data.get("speaker")
+                conn.current_speaker = raw_spk.strip() if isinstance(raw_spk, str) and raw_spk.strip() else None
     except (json.JSONDecodeError, TypeError):
         pass
 
@@ -52,14 +53,28 @@ async def handle_user_intent(conn: "ConnectionHandler", text):
 async def check_direct_exit(conn: "ConnectionHandler", text):
     """检查是否有明确的退出命令"""
     _, text = remove_punctuation_and_length(text)
-    for raw_cmd in (conn.cmd_exit or ()):
-        _, cmd = remove_punctuation_and_length(str(raw_cmd or ""))
-        if cmd and text == cmd:
-            conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
-            await send_stt_message(conn, text)
-            await send_tts_message(conn, "stop", None)
-            await conn.close()
-            return True
+    if not text:
+        return False
+    raw_cmds = tuple(conn.cmd_exit or ())
+    cached = getattr(conn, "_cmd_exit_norm_cache", None)
+    if cached is not None and cached[0] == raw_cmds:
+        norm_set = cached[1]
+    else:
+        norm_set = frozenset(
+            cmd for cmd in (remove_punctuation_and_length(str(r or ""))[1] for r in raw_cmds) if cmd
+        )
+        try:
+            conn._cmd_exit_norm_cache = (raw_cmds, norm_set)
+        except Exception:
+            pass
+    if text in norm_set:
+        conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
+        conn.client_abort = False
+        conn.sentence_id = str(uuid.uuid4().hex)
+        await send_stt_message(conn, text)
+        await send_tts_message(conn, "stop", None)
+        await conn.close()
+        return True
     return False
 
 
@@ -105,13 +120,16 @@ async def process_intent_result(
                 sid = str(uuid.uuid4().hex)
                 conn.sentence_id = sid
                 gen = turn_gen.current(conn)
-                await send_stt_message(conn, original_text)
                 conn.client_abort = False
+                await send_stt_message(conn, original_text)
+                if conn.client_abort or turn_gen.stale(conn, gen):
+                    conn.clearSpeakStatus()
+                    await send_tts_message(conn, "stop", None)
+                    return True
 
                 def process_context_result():
                     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
                         return
-                    conn.dialogue.put(Message(role="user", content=original_text))
 
                     from core.utils.current_time import get_current_time_info
 
@@ -144,7 +162,10 @@ async def process_intent_result(
                     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
                         return
                     if response:
+                        conn.dialogue.put(Message(role="user", content=original_text))
                         speak_txt(conn, response, sentence_id=sid)
+                        from core.agent import chat_history
+                        chat_history.sync(conn)
                     elif getattr(conn, "loop", None) and conn.loop.is_running():
                         asyncio.run_coroutine_threadsafe(send_tts_message(conn, "stop", None), conn.loop)
 
@@ -180,14 +201,17 @@ async def process_intent_result(
             sid = str(uuid.uuid4().hex)
             conn.sentence_id = sid
             gen = turn_gen.current(conn)
-            await send_stt_message(conn, original_text)
             conn.client_abort = False
+            await send_stt_message(conn, original_text)
+            if conn.client_abort or turn_gen.stale(conn, gen):
+                conn.clearSpeakStatus()
+                await send_tts_message(conn, "stop", None)
+                return True
 
             # 使用executor执行函数调用和结果处理
             def process_function_call():
                 if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
                     return
-                conn.dialogue.put(Message(role="user", content=original_text))
 
                 # 工具调用超时时间
                 tool_call_timeout = int(conn.config.get("tool_call_timeout", 30))
@@ -218,6 +242,7 @@ async def process_intent_result(
                     if result.action == Action.RESPONSE:  # 直接回复前端
                         text = result.response
                         if text:
+                            conn.dialogue.put(Message(role="user", content=original_text))
                             speak_txt(conn, text, sentence_id=sid)
                             spoke = True
                     elif result.action == Action.REQLLM:  # 调用函数后再请求llm生成回复
@@ -240,6 +265,7 @@ async def process_intent_result(
                         if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
                             return
                         if llm_result:
+                            conn.dialogue.put(Message(role="user", content=original_text))
                             speak_txt(conn, llm_result, sentence_id=sid)
                             spoke = True
                     elif (
@@ -248,6 +274,7 @@ async def process_intent_result(
                     ):
                         text = result.response if result.response else result.result
                         if text:
+                            conn.dialogue.put(Message(role="user", content=original_text))
                             speak_txt(conn, text, sentence_id=sid)
                             spoke = True
                     elif function_name != "play_music":
@@ -256,9 +283,13 @@ async def process_intent_result(
                         if text is None:
                             text = result.result
                         if text:
+                            conn.dialogue.put(Message(role="user", content=original_text))
                             speak_txt(conn, text, sentence_id=sid)
                             spoke = True
-                if not spoke and not conn.client_abort and conn.sentence_id == sid and getattr(conn, "loop", None) and conn.loop.is_running():
+                if spoke:
+                    from core.agent import chat_history
+                    chat_history.sync(conn)
+                elif not conn.client_abort and conn.sentence_id == sid and getattr(conn, "loop", None) and conn.loop.is_running():
                     asyncio.run_coroutine_threadsafe(send_tts_message(conn, "stop", None), conn.loop)
 
             # 将函数执行放在线程池中
@@ -288,7 +319,7 @@ def speak_txt(conn: "ConnectionHandler", text, record_dialogue: bool = True, sen
             content_type=ContentType.ACTION,
         )
     )
-    conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text)
+    conn.tts.tts_one_sentence(conn, ContentType.TEXT, content_detail=text, sentence_id=sid)
     conn.tts.tts_text_queue.put(
         TTSMessageDTO(
             sentence_id=sid,

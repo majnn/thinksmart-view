@@ -4,14 +4,17 @@ import asyncio
 import atexit
 import copy
 import functools
+import hashlib
 import io
 import json
 import os
 import sys
+import threading
 import time
 import wave
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import re as _re
 
 from aiohttp import web
 
@@ -22,9 +25,26 @@ from core.agent import chat_history, llm_router
 from core.utils.modules_initialize import initialize_modules
 
 TAG = __name__
+_ETAG_TOKEN_RE = _re.compile(r'(?:^|,)\s*(?:W/)?("[\x21\x23-\x7e\x80-\xff]*")\s*(?=,|$)')
+
+
+def _etag_match(inm: str | None, current: str) -> bool:
+    if not inm or not current:
+        return False
+    cur = current[2:] if current.startswith("W/") else current
+    if inm == cur or inm == current:
+        return True
+    s = inm.strip()
+    if s == "*":
+        return True
+    return any(m.group(1) == cur for m in _ETAG_TOKEN_RE.finditer(s))
 
 _POOL = ThreadPoolExecutor(max_workers=4, thread_name_prefix="admin")
+_MEDIA_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="admin_media")
+_TTS_POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="admin_tts")
 atexit.register(_POOL.shutdown, False)
+atexit.register(_MEDIA_POOL.shutdown, False)
+atexit.register(_TTS_POOL.shutdown, False)
 
 logger = setup_logging()
 _LOCAL_STATIC = Path(__file__).parent / "static"
@@ -35,20 +55,44 @@ SECURITY_HEADERS = {
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
 }
-KIOSK_ASR_MAX_BYTES = 16000 * 2 * 10  # /kiosk/asr 最多 10 秒音频
+KIOSK_ASR_MAX_BYTES = 16000 * 2 * 30  # /kiosk/asr 最多 30 秒音频（覆盖费曼讲题 25s 录音）
 KIOSK_TTS_MAX_CHARS = 200  # /kiosk/tts 一次最多合成字数
 KIOSK_TTS_RATE = 24000     # /kiosk/tts 返回的采样率：24 kHz
+_KIOSK_TTS_CACHE_LOCK = threading.Lock()
+_KIOSK_TTS_PCM_CACHE = {}  # (key) -> bytes
+_IDX_REQ_SESS = None
+_IDX_REQ_AT = 0.0
+_IDX_REQ_LOCK = threading.Lock()
+
+
+def _resample_kiosk_asr_pcm(pcm: bytes, in_rate: int) -> bytes:
+    if in_rate == 16000 or len(pcm) < 2:
+        return pcm
+    import numpy as np
+    src = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
+    out_n = max(1, int(round(len(src) * 16000.0 / in_rate)))
+    if out_n == 1 or len(src) == 1:
+        dst = src[:1]
+    elif in_rate == 48000 and len(src) >= 6:
+        n3 = (len(src) // 3) * 3
+        dst = src[:n3].reshape(-1, 3).mean(axis=1, dtype=np.float32)
+    else:
+        dst = np.interp(
+            np.linspace(0.0, len(src) - 1, out_n, dtype=np.float32),
+            np.arange(len(src), dtype=np.float32),
+            src,
+        ).astype(np.float32, copy=False)
+    np.rint(dst, out=dst)
+    np.clip(dst, -32768.0, 32767.0, out=dst)
+    return dst.astype("<i2").tobytes()
 
 
 def _wav(pcm: bytes, rate: int) -> bytes:
-    """16 位单声道 PCM 加上 WAV 文件头。"""
-    out = io.BytesIO()
-    with wave.open(out, "wb") as w:
-        w.setnchannels(1)
-        w.setsampwidth(2)
-        w.setframerate(rate)
-        w.writeframes(pcm)
-    return out.getvalue()
+    """16 位单声道 PCM 加上 WAV 文件头（零二次拷贝直接拼装 44 字节 RIFF 头）。"""
+    import struct as _struct
+    n = len(pcm)
+    hdr = _struct.pack("<4sI4s4sIHHIIHH4sI", b"RIFF", 36 + n, b"WAVE", b"fmt ", 16, 1, 1, int(rate), int(rate) * 2, 2, 16, b"data", n)
+    return hdr + (pcm if isinstance(pcm, bytes) else bytes(pcm))
 
 
 class AdminHandler:
@@ -107,13 +151,33 @@ class AdminHandler:
         return await asyncio.get_running_loop().run_in_executor(_POOL, functools.partial(func, *args, **kwargs))
 
     @staticmethod
-    async def _read_json(request: web.Request):
+    async def _blocking_media(func, *args, **kwargs):
+        return await asyncio.get_running_loop().run_in_executor(_MEDIA_POOL, functools.partial(func, *args, **kwargs))
+
+    @staticmethod
+    async def _blocking_tts(func, *args, **kwargs):
+        return await asyncio.get_running_loop().run_in_executor(_TTS_POOL, functools.partial(func, *args, **kwargs))
+
+    @staticmethod
+    async def _read_json(request: web.Request, max_bytes: int = 262144):
         if request.content_type != "application/json":
             raise web.HTTPUnsupportedMediaType(text="需要 application/json")
-        try:
-            body = await request.json()
-        except ValueError:
-            raise web.HTTPBadRequest(text="JSON 格式错误")
+        if request.content_length is not None and request.content_length > max_bytes:
+            raise web.HTTPRequestEntityTooLarge(max_size=max_bytes, actual_size=request.content_length)
+        content = getattr(request, "content", None)
+        if content is not None and hasattr(content, "read"):
+            raw = await content.read(max_bytes + 1)
+            if len(raw) > max_bytes:
+                raise web.HTTPRequestEntityTooLarge(max_size=max_bytes, actual_size=len(raw))
+            try:
+                body = json.loads(raw.decode("utf-8"))
+            except (UnicodeDecodeError, ValueError):
+                raise web.HTTPBadRequest(text="JSON 格式错误")
+        else:
+            try:
+                body = await request.json()
+            except ValueError:
+                raise web.HTTPBadRequest(text="JSON 格式错误")
         if not isinstance(body, dict):
             raise web.HTTPBadRequest(text="JSON 格式错误")
         return body
@@ -127,10 +191,15 @@ class AdminHandler:
             return config_store.load_merged(custom_path=self.config_path)
         return config_store.load_merged()
 
+    def _merged_ro(self) -> dict:
+        if self.config_path:
+            return config_store.load_merged_readonly(custom_path=self.config_path)
+        return config_store.load_merged_readonly()
+
     def _running(self, section: str):
         return (self.config.get("selected_module") or {}).get(section)
 
-    async def _apply(self, section: str) -> dict:
+    async def _apply(self, section: str, *, _defer_llm_retire: bool = False) -> dict:
         merged = await self._blocking(self._merged)
         new_section = merged.get(section, {})
         new_selected = (merged.get("selected_module") or {}).get(section)
@@ -141,8 +210,13 @@ class AdminHandler:
             }
 
         def commit(sel=new_selected):
-            self.config[section] = new_section
+            self.config[section] = copy.deepcopy(new_section)
             self.config.setdefault("selected_module", {})[section] = sel
+            for item in connections.snapshot():
+                c_online = connections.get(item["session_id"])
+                if c_online is not None and isinstance(getattr(c_online, "config", None), dict):
+                    c_online.config[section] = copy.deepcopy(new_section)
+                    c_online.config.setdefault("selected_module", {})[section] = sel
 
         if section == "TTS" or self.ws_server is None:
             commit()
@@ -163,7 +237,15 @@ class AdminHandler:
                 commit((candidate.get("selected_module") or {}).get(section) or new_selected)
                 old = getattr(self.ws_server, attr, None)
                 setattr(self.ws_server, attr, modules[key])
-            self._retire(old, modules[key])
+            if old is not None and old is not modules[key] and not (_defer_llm_retire and section == "LLM"):
+                in_use = any(
+                    getattr(connections.get(item["session_id"]), key, None) is old
+                    for item in connections.snapshot()
+                )
+                if not in_use:
+                    self._retire(old, modules[key])
+                elif section == "LLM":
+                    llm_router.defer_retire(old)
             return {"applied": True, "note": "已生效，设备重新连接后使用新配置"}
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"热加载 {section} 失败: {e}")
@@ -188,6 +270,38 @@ class AdminHandler:
             if conn is not None:
                 conn.config[key] = copy.deepcopy(value)
 
+    def _sync_optional_config(self, key: str, merged: dict) -> None:
+        if key in merged and merged[key] is not None:
+            self._push_config(key, merged[key])
+            return
+        self.config.pop(key, None)
+        for item in connections.snapshot():
+            conn = connections.get(item["session_id"])
+            if conn is not None and isinstance(getattr(conn, "config", None), dict):
+                conn.config.pop(key, None)
+
+    async def _rebind_conn_default_llm(self, conn, default_name: str, merged: dict) -> None:
+        if isinstance((merged.get("LLM") or {}).get(default_name), dict):
+            self.config.setdefault("LLM", {})[default_name] = copy.deepcopy(merged["LLM"][default_name])
+        ok = await self._blocking(llm_router.switch, conn, default_name, remember=False)
+        ws_llm = getattr(self.ws_server, "_llm", None)
+        if ok is False:
+            hr = getattr(conn, "hub_route", None)
+            if isinstance(hr, dict):
+                hr["current"] = default_name
+            conn.llm_model_name = default_name
+            dlg = await self._blocking(llm_router._dialogue_for, conn, default_name)
+            if dlg is not None:
+                conn.dialogue = dlg
+            if ws_llm is not None:
+                llm_router._attach(conn, ws_llm)
+                conn.llm = ws_llm
+        elif ws_llm is not None and conn.llm is not ws_llm and not llm_router.not_ready_reply(conn):
+            cur_sm_llm = (self.config.get("selected_module") or {}).get("LLM")
+            if cur_sm_llm == default_name:
+                llm_router._attach(conn, ws_llm)
+                conn.llm = ws_llm
+
     @staticmethod
     def _from_this_machine(request: web.Request) -> bool:
         if any(h in request.headers for h in AdminHandler._PROXY_FWD_HEADERS):
@@ -197,8 +311,23 @@ class AdminHandler:
     async def handle_kiosk_llm(self, request: web.Request):
         if not self._from_this_machine(request):
             return self._error("仅限本机", 403)
-        merged = await self._blocking(self._merged)
-        return self._json({"ok": True, **await self._kiosk_models(merged, request.query.get("device"))})
+        merged = await self._blocking(self._merged_ro)
+        device = request.query.get("device")
+        sess_rec = (llm_router.store().get(device) or {}).get("model") if device else None
+        env_gem = os.environ.get("THINKSMART_ALLOW_GEMINI", "")
+        memo = getattr(self, "_kiosk_llm_memo", None)
+        subkey = (device or "", sess_rec or "", env_gem)
+        if memo is not None and memo[0] is merged and memo[1] == subkey:
+            raw_b, etag = memo[2], memo[3]
+        else:
+            payload = {"ok": True, **await self._kiosk_models(merged, device)}
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            self._kiosk_llm_memo = (merged, subkey, raw_b, etag)
+        hdrs = {**SECURITY_HEADERS, "ETag": etag}
+        if _etag_match(request.headers.get("If-None-Match"), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def _kiosk_models(self, merged: dict, device: str = None) -> dict:
         data = pages.describe_llm(merged)
@@ -220,9 +349,11 @@ class AdminHandler:
             name = (llm_router.store().get(device) or {}).get("model")
             if name and llm_router.model_ready(merged, name) and any(o["entry"] == name for o in options):
                 selected = name
+        sel_kind = pages.llm_kind(merged, selected) if selected else data["kind"]
+        sel_vobj = catalog.VENDOR_BY_ENTRY.get(selected) if sel_kind == "api" else None
         return {
             "selected": selected, "default": data["selected"],
-            "kind": data["kind"], "vendor": data["vendor"], "options": options,
+            "kind": sel_kind, "vendor": sel_vobj["id"] if sel_vobj else None, "options": options,
         }
 
     async def handle_kiosk_llm_use(self, request: web.Request):
@@ -232,7 +363,7 @@ class AdminHandler:
         device = str(body.get("device") or "")
         if not device:
             return self._error("缺少 device", 400)
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         kind = body.get("kind")
         if kind == "api" and str(body.get("vendor") or "").lower() == "gemini" and not llm_router.gemini_enabled(merged):
             return self._error("已按策略停用 Gemini 模型，请使用 GPT 或 DeepSeek 模型", 400)
@@ -247,11 +378,7 @@ class AdminHandler:
                     conn = connections.get(item["session_id"])
                     if conn is not None and item["device_id"] == device:
                         try:
-                            await self._blocking(llm_router.switch, conn, default_name, remember=False)
-                            ws_llm = getattr(self.ws_server, "_llm", None)
-                            if ws_llm is not None and conn.llm is not ws_llm:
-                                llm_router._attach(conn, ws_llm)
-                                conn.llm = ws_llm
+                            await self._rebind_conn_default_llm(conn, default_name, merged)
                         except Exception as e:
                             self.logger.bind(tag=TAG).warning(f"恢复设备 {device} 默认模型失败: {e}")
             return self._json({"ok": True, "applied": True, "note": "已恢复跟随后台默认模型",
@@ -307,12 +434,46 @@ class AdminHandler:
         asr = getattr(self.ws_server, "_asr", None)
         if not callable(getattr(asr, "recognize_pcm", None)):
             return self._error("当前语音识别不是本机模型", 501)
+        ctype = str(getattr(request, "headers", {}).get("Content-Type") or "")
+        in_rate = 16000
+        for part in ctype.split(";")[1:]:
+            k, _, v = part.strip().partition("=")
+            if k.strip().lower() == "rate":
+                try:
+                    rv = int(v.strip().strip('"'))
+                except ValueError:
+                    return self._error("采样率参数无效", 400)
+                if not (8000 <= rv <= 96000):
+                    return self._error("采样率需在 8000..96000 Hz 之间", 400)
+                in_rate = rv
+        max_in_bytes = min(1920000, int(KIOSK_ASR_MAX_BYTES * max(1.0, in_rate / 16000.0)))
         content = getattr(request, "content", None)
-        pcm = await content.read(KIOSK_ASR_MAX_BYTES + 1) if (content is not None and hasattr(content, "read")) else await request.read()
-        if len(pcm) < 2 or len(pcm) > KIOSK_ASR_MAX_BYTES:
-            return self._error("要 10 秒以内的 16kHz 单声道 16 位 PCM", 400)
+        pcm = await content.read(max_in_bytes + 1) if (content is not None and hasattr(content, "read")) else await request.read()
+        if len(pcm) < 2 or len(pcm) > max_in_bytes:
+            return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
+        if len(pcm) % 2 == 1:
+            pcm = pcm[:-1]
+        if in_rate == 16000 and (len(pcm) < 2 or len(pcm) > KIOSK_ASR_MAX_BYTES):
+            return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
+        if in_rate != 16000:
+            est_out_bytes = int(round((len(pcm) // 2) * 16000.0 / in_rate)) * 2
+            if est_out_bytes < 2 or est_out_bytes > KIOSK_ASR_MAX_BYTES:
+                return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
         started = time.monotonic()
-        text = await self._blocking(asr.recognize_pcm, pcm)
+
+        def _run_kiosk_asr(raw_pcm: bytes, rate_hz: int):
+            p16 = _resample_kiosk_asr_pcm(raw_pcm, rate_hz) if rate_hz != 16000 else raw_pcm
+            if len(p16) < 2 or len(p16) > KIOSK_ASR_MAX_BYTES:
+                return None
+            return asr.recognize_pcm(p16)
+
+        try:
+            text = await self._blocking_media(_run_kiosk_asr, pcm, in_rate)
+        except Exception as e:
+            self.logger.bind(tag=TAG).warning(f"/kiosk/asr 识别失败: {e}")
+            return self._error("语音识别服务暂时不可用", 502)
+        if text is None:
+            return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
         return self._json({"ok": True, "text": text, "ms": round((time.monotonic() - started) * 1000)})
 
     async def handle_kiosk_tts(self, request: web.Request):
@@ -322,9 +483,12 @@ class AdminHandler:
         text = str(body.get("text") or "").strip()
         if not text or len(text) > KIOSK_TTS_MAX_CHARS:
             return self._error(f"text 要 1 到 {KIOSK_TTS_MAX_CHARS} 个字", 400)
+        from core.providers.tts.base import TTSProviderBase
+        if not TTSProviderBase._has_speakable_text(text):
+            return self._error("text 不含可朗读文字", 400)
         started = time.monotonic()
         try:
-            pcm = await self._blocking(self._synthesize, text)
+            pcm = await self._blocking_tts(self._synthesize, text)
         except NotImplementedError:
             return self._error("当前语音合成不支持整句合成", 501)
         except Exception as e:
@@ -334,6 +498,45 @@ class AdminHandler:
             return self._error("合成失败，请检查语音合成服务能否访问", 502)
         self.logger.bind(tag=TAG).info(f"/kiosk/tts 合成 {len(text)} 字，用时 {time.monotonic() - started:.1f}s")
         return web.Response(body=_wav(pcm, KIOSK_TTS_RATE), content_type="audio/wav", headers=SECURITY_HEADERS)
+
+    @staticmethod
+    def _decode_tts_http_bytes(raw: bytes, ctype: str = "") -> bytes:
+        if not raw:
+            return b""
+        ct = str(ctype or "").split(";")[0].strip().lower()
+        fmt = ""
+        if raw[:4] == b"RIFF":
+            fmt = "wav"
+        elif raw[:4] == b"OggS":
+            fmt = "ogg"
+        elif raw[:4] == b"fLaC":
+            fmt = "flac"
+        elif raw[:3] == b"ID3" or (len(raw) >= 2 and raw[0] == 0xFF and (raw[1] & 0xE0) == 0xE0):
+            fmt = "mp3"
+        elif ct in ("audio/wav", "audio/x-wav", "audio/wave"):
+            fmt = "wav"
+        elif ct in ("audio/mpeg", "audio/mp3"):
+            fmt = "mp3"
+        elif ct in ("audio/ogg", "application/ogg"):
+            fmt = "ogg"
+        elif ct in ("audio/flac", "audio/x-flac"):
+            fmt = "flac"
+        if fmt:
+            if fmt == "wav" and len(raw) <= 44:
+                return b""
+            from core.utils.util import decode_audio_bytes
+            try:
+                dec = decode_audio_bytes(raw, fmt, KIOSK_TTS_RATE)
+            except Exception:
+                return b""
+            if not dec:
+                return b""
+            raw = dec
+        elif ct.startswith("text/") or any(t in ct for t in ("json", "html", "xml")):
+            return b""
+        if len(raw) % 2 == 1:
+            raw = raw[:-1]
+        return raw if len(raw) >= 400 else b""
 
     def _synthesize(self, text: str) -> bytes:
         import socket
@@ -348,29 +551,87 @@ class AdminHandler:
             a_url = str(idx_cfg.get("api_url") or "http://127.0.0.1:11996/tts").strip()
             voice = str(idx_cfg.get("private_voice") or idx_cfg.get("voice") or "xiaohe").strip()
             if a_url.startswith(("http://", "https://")):
-                op = _ureq.build_opener(_ureq.ProxyHandler({}))
-                req = _ureq.Request(
-                    a_url,
-                    data=json.dumps({"text": text, "character": voice}).encode("utf-8"),
-                    headers={"Content-Type": "application/json"},
-                    method="POST",
-                )
-                with op.open(req, timeout=20) as resp:
-                    raw = resp.read(4 * 1024 * 1024)
-                if raw[:4] == b"RIFF" and len(raw) > 44:
-                    from core.utils.util import decode_audio_bytes
-                    dec = decode_audio_bytes(raw, "wav", KIOSK_TTS_RATE)
-                    raw = dec if dec else raw[44:]
-                if len(raw) % 2 == 1:
-                    raw = raw[:-1]
-                if len(raw) >= 400:
-                    return raw
+                from core.utils import mac_failover
+                import requests as _reqs
+                mac_failover.register_primary("tts", a_url)
+                ckey = ("IndexStreamTTS", a_url, voice, text)
+                if not mac_failover.use_backup("tts"):
+                    with _KIOSK_TTS_CACHE_LOCK:
+                        hit_pcm = _KIOSK_TTS_PCM_CACHE.get(ckey)
+                    if hit_pcm:
+                        return hit_pcm
+                tried_backup = False
+                if mac_failover.use_backup("tts"):
+                    tried_backup = True
+                    bak_pcm = mac_failover.backup_tts_pcm_sync(text, KIOSK_TTS_RATE)
+                    if bak_pcm and len(bak_pcm) >= 400:
+                        return bak_pcm[:len(bak_pcm) & ~1]
+                try:
+                    global _IDX_REQ_SESS, _IDX_REQ_AT
+                    post_fn = _reqs.post
+                    if getattr(_reqs.post, "__module__", "").startswith("requests"):
+                        with _IDX_REQ_LOCK:
+                            now_m = time.monotonic()
+                            if _IDX_REQ_SESS is not None and _IDX_REQ_AT > 0.0 and (now_m - _IDX_REQ_AT) > 4.0:
+                                try:
+                                    _IDX_REQ_SESS.close()
+                                except Exception:
+                                    pass
+                                _IDX_REQ_SESS = None
+                            if _IDX_REQ_SESS is None:
+                                _IDX_REQ_SESS = _reqs.Session()
+                                _IDX_REQ_SESS.trust_env = False
+                            _IDX_REQ_AT = now_m
+                            post_fn = _IDX_REQ_SESS.post
+                    with post_fn(
+                        a_url,
+                        json={"text": text, "character": voice},
+                        timeout=(3.0, 18.0),
+                        stream=True,
+                        proxies={"http": None, "https": None},
+                    ) as resp:
+                        if resp.status_code != 200:
+                            if resp.status_code >= 500 or resp.status_code in (401, 403, 404, 408, 429):
+                                mac_failover.mark_failed("tts", f"HTTP_{resp.status_code}")
+                            if not tried_backup:
+                                bak_pcm = mac_failover.backup_tts_pcm_sync(text, KIOSK_TTS_RATE)
+                                if bak_pcm and len(bak_pcm) >= 400:
+                                    return bak_pcm[:len(bak_pcm) & ~1]
+                            return b""
+                        ctype = resp.headers.get("Content-Type", "")
+                        buf = bytearray()
+                        for ch in resp.iter_content(chunk_size=65536):
+                            if ch:
+                                buf.extend(ch)
+                                if len(buf) > 4 * 1024 * 1024:
+                                    break
+                        raw = bytes(buf)
+                    out = self._decode_tts_http_bytes(raw, ctype)
+                    if out:
+                        mac_failover.note_ok("tts")
+                        if len(out) <= 524288:
+                            with _KIOSK_TTS_CACHE_LOCK:
+                                _KIOSK_TTS_PCM_CACHE[ckey] = out
+                                while len(_KIOSK_TTS_PCM_CACHE) > 24 or sum(len(v) for v in _KIOSK_TTS_PCM_CACHE.values()) > 2 * 1024 * 1024:
+                                    _KIOSK_TTS_PCM_CACHE.pop(next(iter(_KIOSK_TTS_PCM_CACHE)), None)
+                        return out
+                    mac_failover.mark_failed("tts", f"BAD_BODY_{str(ctype or '').split(';')[0].strip()[:20]}")
+                    if not tried_backup:
+                        bak_pcm = mac_failover.backup_tts_pcm_sync(text, KIOSK_TTS_RATE)
+                        if bak_pcm and len(bak_pcm) >= 400:
+                            return bak_pcm[:len(bak_pcm) & ~1]
+                except Exception as e:
+                    mac_failover.mark_failed("tts", type(e).__name__)
+                    if not tried_backup:
+                        bak_pcm = mac_failover.backup_tts_pcm_sync(text, KIOSK_TTS_RATE)
+                        if bak_pcm and len(bak_pcm) >= 400:
+                            return bak_pcm[:len(bak_pcm) & ~1]
             return b""
         elif sel_tts == "OpenAITTS":
             oa_cfg = tts_map.get("OpenAITTS") or {}
             a_url = str(oa_cfg.get("api_url") or "https://api.openai.com/v1/audio/speech").strip()
             mod = str(oa_cfg.get("model") or "tts-1").strip()
-            voi = str(oa_cfg.get("voice") or "alloy").strip()
+            voi = str(oa_cfg.get("private_voice") or oa_cfg.get("voice") or "alloy").strip()
             raw_ak = str(oa_cfg.get("api_key") or "").strip()
             ak = "" if config_store.is_placeholder(raw_ak) else raw_ak
             try:
@@ -401,17 +662,11 @@ class AdminHandler:
                         method="POST",
                     )
                     with op.open(req, timeout=20) as resp:
+                        ctype = resp.headers.get("Content-Type", "") if getattr(resp, "headers", None) else ""
                         raw = resp.read(4 * 1024 * 1024)
-                    if raw[:4] == b"RIFF" and len(raw) > 44:
-                        from core.utils.util import decode_audio_bytes
-                        dec = decode_audio_bytes(raw, "wav", KIOSK_TTS_RATE)
-                        if dec:
-                            return dec
-                        raw = raw[44:]
-                    if len(raw) % 2 == 1:
-                        raw = raw[:-1]
-                    if len(raw) >= 400:
-                        return raw
+                    out = self._decode_tts_http_bytes(raw, ctype)
+                    if out:
+                        return out
                 except Exception:
                     pass
 
@@ -434,13 +689,23 @@ class AdminHandler:
         device = request.query.get("device") or ""
         if not device:
             return self._error("缺少 device", 400)
-        cfg = chat_history.settings(await self._blocking(self._merged))
-        try:
-            limit = max(1, min(int(request.query.get("limit") or cfg["display_limit"]), 500))
-        except ValueError:
-            return self._error("limit 要是数字", 400)
+        raw_limit = request.query.get("limit")
+        if raw_limit:
+            try:
+                limit = max(1, min(int(raw_limit), 500))
+            except ValueError:
+                return self._error("limit 要是数字", 400)
+        else:
+            cfg = chat_history.settings(await self._blocking(self._merged_ro))
+            limit = max(1, min(int(cfg["display_limit"]), 500))
         models = await self._blocking(chat_history.history, device, limit)
-        return self._json({"ok": True, "models": models})
+        import hashlib as _hl
+        raw = json.dumps({"ok": True, "models": models}, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        etag = f'"ch-{_hl.blake2b(raw, digest_size=8).hexdigest()}"'
+        hdrs = {**SECURITY_HEADERS, "Cache-Control": "no-store", "ETag": etag}
+        if _etag_match(request.headers.get("If-None-Match"), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def handle_kiosk_chat_clear(self, request: web.Request):
         if not self._from_this_machine(request):
@@ -451,8 +716,9 @@ class AdminHandler:
             return self._error("缺少 device", 400)
         online = [c for c in (connections.get(i["session_id"]) for i in connections.snapshot()
                               if i["device_id"] == device) if c is not None]
-        merged = await self._blocking(self._merged)
-        result = await self._blocking(chat_history.clear, device, merged, bool(body.get("memory_only")), online)
+        merged = await self._blocking(self._merged_ro)
+        model_opt = str(body.get("model") or "").strip() or None
+        result = await self._blocking(chat_history.clear, device, merged, bool(body.get("memory_only")), online, model_opt)
         return self._json({"ok": True, **result})
 
     async def handle_kiosk_internal_reload(self, request: web.Request):
@@ -466,14 +732,22 @@ class AdminHandler:
         return self._json({"ok": True, "results": await self._kiosk_reload(body.get("sections") or [], body)})
 
     async def _kiosk_reload(self, raw_secs, body) -> dict:
-        sections = [s for s in raw_secs if s in ("LLM", "TTS", "ASR", "Intent")]
+        sections = [s for s in (raw_secs if isinstance(raw_secs, (list, tuple)) else ()) if s in ("LLM", "TTS", "ASR", "Intent")]
+        prev_prompt = self.config.get("prompt")
+        prev_weather_city = self.config.get("weather_city")
+        old_ws_llm = getattr(self.ws_server, "_llm", None) if self.ws_server is not None else None
+        evicted_llm_names = set()
+        to_retire = []
         merged = await self._blocking(self._merged)
-        self._push_config("asr_corrections", merged.get("asr_corrections") or {})
-        self._push_config("asr_hotwords", merged.get("asr_hotwords") or [])
+        self._sync_optional_config("asr_corrections", merged)
+        self._sync_optional_config("asr_hotwords", merged)
         self._push_config("chat_history", merged.get("chat_history") or {})
         self._push_config("call_names", merged.get("call_names") or {})
+        if "prompt" in merged:
+            self.config["prompt"] = copy.deepcopy(merged["prompt"])
+        self._sync_optional_config("weather_city", merged)
         for k in (
-            "prompt", "tts_audio_prebuffer_count", "tts_timeout", "tool_call_timeout", "exit_commands",
+            "tts_audio_prebuffer_count", "tts_timeout", "tool_call_timeout", "exit_commands",
             "close_connection_no_voice_time", "end_prompt", "delete_audio",
             "wakeup_words", "enable_greeting", "enable_wakeup_words_response_cache",
             "enable_stop_tts_notify", "enable_websocket_ping", "tts_audio_send_delay",
@@ -481,16 +755,26 @@ class AdminHandler:
         ):
             if k in merged:
                 self._push_config(k, merged[k])
+        if isinstance(merged.get("selected_module"), dict):
+            cur_sm = self.config.setdefault("selected_module", {})
+            for sm_k, sm_v in merged["selected_module"].items():
+                if sm_k not in sections:
+                    cur_sm[sm_k] = copy.deepcopy(sm_v)
+            for item in connections.snapshot():
+                c_sm = connections.get(item["session_id"])
+                if c_sm is not None and isinstance(getattr(c_sm, "config", None), dict):
+                    conn_sm = c_sm.config.setdefault("selected_module", {})
+                    for sm_k, sm_v in merged["selected_module"].items():
+                        if sm_k not in sections:
+                            conn_sm[sm_k] = copy.deepcopy(sm_v)
         if "LLM" in raw_secs:
-            to_retire = []
             new_llms = merged.get("LLM") or {}
             with llm_router._pool_lock:
                 for p_name, (p_cfg, p_inst) in list(llm_router._pool.items()):
                     if p_cfg != new_llms.get(p_name):
                         llm_router._pool.pop(p_name, None)
+                        evicted_llm_names.add(p_name)
                         to_retire.append(p_inst)
-            for p_inst in to_retire:
-                self._retire(p_inst, None)
         if "exit_commands" in merged:
             ex_cmds = merged.get("exit_commands") or []
             for item in connections.snapshot():
@@ -509,14 +793,14 @@ class AdminHandler:
                 d_main = getattr(conn, "dialogue", None)
                 if d_main is not None:
                     d_main.window = eff_win
-                    if ch_cfg["enabled"] and getattr(d_main, "chat_key", None) is None and cur_m:
-                        await self._blocking(chat_history.load, conn, d_main, cur_m)
+                    if ch_cfg["enabled"]:
+                        await self._blocking(chat_history.reconcile_online, conn, d_main, cur_m)
                 hr = getattr(conn, "hub_route", None) or {}
                 for m_name, d_sub in (hr.get("dialogues") or {}).items():
                     if d_sub is not None:
                         d_sub.window = eff_win
-                        if ch_cfg["enabled"] and getattr(d_sub, "chat_key", None) is None:
-                            await self._blocking(chat_history.load, conn, d_sub, m_name)
+                        if ch_cfg["enabled"]:
+                            await self._blocking(chat_history.reconcile_online, conn, d_sub, m_name)
         if "close_connection_no_voice_time" in merged:
             try:
                 idle_sec = int(merged.get("close_connection_no_voice_time") or 120)
@@ -565,19 +849,65 @@ class AdminHandler:
                     pass
             results["VAD"] = {"applied": True}
         for sec in sections:
-            results[sec] = await self._apply(sec)
+            results[sec] = await self._apply(sec, _defer_llm_retire=True)
+        if "LLM" in raw_secs and not body.get("reset_device_llm"):
+            llm_applied = results.get("LLM", {}).get("applied", True)
+            if llm_applied:
+                if "LLM" not in sections and isinstance(merged.get("LLM"), dict):
+                    self.config["LLM"] = copy.deepcopy(merged["LLM"])
+                new_ws_llm = getattr(self.ws_server, "_llm", None) if self.ws_server is not None else None
+                default_llm_cur = (self.config.get("selected_module") or {}).get("LLM")
+                avail_llms = self.config.get("LLM") or {}
+                for item in connections.snapshot():
+                    conn = connections.get(item["session_id"])
+                    if conn is None:
+                        continue
+                    cur_m_name = getattr(conn, "llm_model_name", None) or (getattr(conn, "hub_route", None) or {}).get("current")
+                    try:
+                        if cur_m_name and cur_m_name in evicted_llm_names and cur_m_name in avail_llms:
+                            await self._blocking(llm_router.switch, conn, cur_m_name, remember=False)
+                        elif old_ws_llm is not None and getattr(conn, "llm", None) is old_ws_llm and new_ws_llm is not None and new_ws_llm is not old_ws_llm:
+                            if default_llm_cur:
+                                await self._blocking(llm_router.switch, conn, default_llm_cur, remember=False)
+                            if getattr(conn, "llm", None) is not new_ws_llm:
+                                llm_router._attach(conn, new_ws_llm)
+                                conn.llm = new_ws_llm
+                    except Exception as e:
+                        self.logger.bind(tag=TAG).warning(f"热同步在线连接模型实例失败: {e}")
         if "Intent" in raw_secs or "plugins" in raw_secs or "Intent" in sections:
             for item in connections.snapshot():
                 conn = connections.get(item["session_id"])
-                fh = getattr(conn, "func_handler", None) if conn is not None else None
+                if conn is None:
+                    continue
+                cur_m = (
+                    getattr(conn, "llm_model_name", None)
+                    or (getattr(conn, "hub_route", None) or {}).get("current")
+                    or llm_router.default_name(conn)
+                )
+                if cur_m:
+                    try:
+                        llm_router._apply_intent(conn, cur_m, live=True)
+                    except Exception as e:
+                        self.logger.bind(tag=TAG).warning(f"同步在线连接意图识别失败: {e}")
+                fh = getattr(conn, "func_handler", None)
                 if fh is not None and callable(getattr(fh, "upload_functions_desc", None)):
                     fh.upload_functions_desc()
         if "TTS" in sections:
             await self._blocking(self._clear_voice_caches, True)
+        if "plugins" in raw_secs or "Intent" in raw_secs or "Intent" in sections or "weather_city" in merged:
+            from core.utils.cache.manager import cache_manager, CacheType
+            cache_manager.clear(CacheType.LOCATION)
+            cache_manager.clear(CacheType.WEATHER)
+            cache_manager.clear(CacheType.DEVICE_PROMPT)
         if "prompt" in merged:
             from core.utils.cache.manager import cache_manager, CacheType
             cache_manager.clear(CacheType.DEVICE_PROMPT)
         if body.get("reset_device_llm"):
+            try:
+                from plugins_func.functions.change_role import clear_all_device_roles
+                clear_all_device_roles()
+            except Exception:
+                pass
             default_llm = (merged.get("selected_module") or {}).get("LLM")
             new_prompt = merged.get("prompt")
             st = llm_router.store()
@@ -594,11 +924,9 @@ class AdminHandler:
                 conn = connections.get(item["session_id"])
                 if conn is not None and default_llm:
                     try:
-                        await self._blocking(llm_router.switch, conn, default_llm, remember=False)
-                        ws_llm = getattr(self.ws_server, "_llm", None)
-                        if ws_llm is not None and conn.llm is not ws_llm:
-                            llm_router._attach(conn, ws_llm)
-                            conn.llm = ws_llm
+                        conn._active_role_template = ""
+                        conn._active_role_lang = ""
+                        await self._rebind_conn_default_llm(conn, default_llm, merged)
                         if isinstance(new_prompt, str) and new_prompt.strip() and getattr(conn, "dialogue", None):
                             conn.config["prompt"] = new_prompt
                             await self._blocking(conn._init_prompt_enhancement)
@@ -606,19 +934,67 @@ class AdminHandler:
                         self.logger.bind(tag=TAG).warning(f"热同步在线连接默认模型失败: {e}")
         elif isinstance(merged.get("prompt"), str) and merged["prompt"].strip():
             new_prompt = merged["prompt"]
-            for item in connections.snapshot():
-                conn = connections.get(item["session_id"])
-                if conn is not None and getattr(conn, "dialogue", None):
-                    try:
-                        conn.config["prompt"] = new_prompt
-                        await self._blocking(conn._init_prompt_enhancement)
-                    except Exception as e:
-                        self.logger.bind(tag=TAG).warning(f"热更新在线连接系统提示词失败: {e}")
-        if body.get("recycle_idle"):
+            prompt_changed = ("prompt" in raw_secs) or (new_prompt != prev_prompt)
+            if prompt_changed:
+                try:
+                    from plugins_func.functions.change_role import clear_all_device_roles
+                    clear_all_device_roles()
+                except Exception:
+                    pass
+            ctx_changed = (
+                prompt_changed
+                or ("plugins" in raw_secs)
+                or ("Intent" in raw_secs)
+                or ("Intent" in sections)
+                or ("TTS" in sections)
+                or (merged.get("weather_city") != prev_weather_city)
+            )
+            if ctx_changed:
+                for item in connections.snapshot():
+                    conn = connections.get(item["session_id"])
+                    if conn is not None and getattr(conn, "dialogue", None):
+                        conn_cur_prompt = (getattr(conn, "config", None) or {}).get("prompt")
+                        on_custom_persona = bool(
+                            conn_cur_prompt
+                            and prev_prompt
+                            and conn_cur_prompt != prev_prompt
+                            and conn_cur_prompt != new_prompt
+                        )
+                        if not prompt_changed and on_custom_persona:
+                            continue
+                        try:
+                            if prompt_changed:
+                                conn._active_role_template = ""
+                                conn._active_role_lang = ""
+                            conn.config["prompt"] = new_prompt
+                            await self._blocking(conn._init_prompt_enhancement)
+                        except Exception as e:
+                            self.logger.bind(tag=TAG).warning(f"热更新在线连接系统提示词失败: {e}")
+        if old_ws_llm is not None and "LLM" in sections:
+            to_retire.append(old_ws_llm)
+        if to_retire:
+            cur_ws_llm = getattr(self.ws_server, "_llm", None) if self.ws_server is not None else None
+            still_bound = {
+                getattr(connections.get(item["session_id"]), "llm", None)
+                for item in connections.snapshot()
+            }
+            for p_inst in to_retire:
+                if p_inst is not cur_ws_llm:
+                    if p_inst not in still_bound:
+                        self._retire(p_inst, cur_ws_llm)
+                    else:
+                        llm_router.defer_retire(p_inst)
+        if body.get("recycle_idle") or "TTS" in sections or "ASR" in sections:
             for item in connections.snapshot():
                 conn = connections.get(item["session_id"])
                 ws = getattr(conn, "websocket", None) if conn is not None else None
-                if ws is not None and not getattr(conn, "client_is_speaking", False) and not getattr(conn, "client_have_voice", False):
+                is_busy = (
+                    getattr(conn, "client_is_speaking", False)
+                    or getattr(conn, "client_have_voice", False)
+                    or getattr(conn, "_client_listening", False)
+                    or getattr(conn, "_turn_processing", False)
+                )
+                if ws is not None and not is_busy:
                     try:
                         await ws.send(json.dumps({"type": "server", "action": "reconnect_idle"}))
                     except Exception:
@@ -633,8 +1009,20 @@ class AdminHandler:
             or "Origin" in request.headers
         ):
             return self._error("仅限本机内部服务调用", 403)
-        merged = await self._blocking(self._merged)
-        return self._json({"ok": True, **kiosk_voice.describe(merged)})
+        merged = await self._blocking(self._merged_ro)
+        now_m = time.monotonic()
+        memo = getattr(self, "_kiosk_voice_memo", None)
+        if memo is not None and memo[0] is merged and (now_m - memo[1]) < 5.0:
+            raw_b, etag = memo[2], memo[3]
+        else:
+            payload = {"ok": True, **kiosk_voice.describe(merged)}
+            raw_b = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+            etag = f'"{hashlib.blake2b(raw_b, digest_size=8).hexdigest()}"'
+            self._kiosk_voice_memo = (merged, now_m, raw_b, etag)
+        hdrs = {**SECURITY_HEADERS, "ETag": etag}
+        if _etag_match(request.headers.get("If-None-Match"), etag):
+            return web.Response(status=304, headers=hdrs)
+        return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
 
     async def handle_kiosk_internal_voice_save(self, request: web.Request):
         if (
@@ -645,7 +1033,7 @@ class AdminHandler:
             return self._error("仅限本机内部服务调用", 403)
         body = await self._read_json(request)
         try:
-            merged = await self._blocking(self._merged)
+            merged = await self._blocking(self._merged_ro)
             result = await self._blocking(kiosk_voice.save, body.get("values"), merged, self.config_path)
         except ValueError as e:
             return self._error(str(e), 400)
@@ -656,7 +1044,7 @@ class AdminHandler:
                 await self._blocking(self._clear_voice_caches)
             note = next((r["note"] for r in applied.values() if isinstance(r, dict) and r.get("failed")), "")
             self.logger.bind(tag=TAG).info(f"大屏设置更新了语音参数: {', '.join(result['changed'])}")
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         return self._json({"ok": True, "changed": result["changed"], "note": note, **kiosk_voice.describe(merged)})
 
     async def handle_kiosk_internal_memory(self, request: web.Request):
@@ -666,7 +1054,7 @@ class AdminHandler:
             or "Origin" in request.headers
         ):
             return self._error("仅限本机内部服务调用", 403)
-        merged = await self._blocking(self._merged)
+        merged = await self._blocking(self._merged_ro)
         devices = await self._blocking(chat_history.describe_memories, merged)
         return self._json({"ok": True, "devices": devices})
 
@@ -705,7 +1093,7 @@ class AdminHandler:
         from core.agent import asr_text
         from core.agent.call_names import learner
 
-        merged_d = await self._blocking(self._merged)
+        merged_d = await self._blocking(self._merged_ro)
         st_d = await self._blocking(collect_status, self.config, merged_d)
         ver = await self._blocking(self.updater.version)
         upd_st = await self._blocking(self.updater.status)
@@ -726,6 +1114,8 @@ class AdminHandler:
 
         call_names.clear_cache()
         tts_phrase_cache.clear()
+        with _KIOSK_TTS_CACHE_LOCK:
+            _KIOSK_TTS_PCM_CACHE.clear()
         cdir = call_names._cache_dir
         if cdir.is_dir():
             for fp in cdir.glob("*.opus"):
@@ -764,7 +1154,7 @@ class AdminHandler:
             import re as _re
 
             def _build_pv():
-                merged_p = self._merged()
+                merged_p = self._merged_ro()
                 p_ov = body.get("prompt")
                 if isinstance(p_ov, str):
                     merged_p = {**merged_p, "prompt": p_ov[:8000]}
@@ -784,8 +1174,23 @@ class AdminHandler:
             return self._json({"ok": True, **pv})
 
         if act == "restart_hub":
-            if connections.snapshot() and not body.get("force"):
+            snap_conns = connections.snapshot()
+            busy_voice = any(
+                getattr(conn, "client_is_speaking", False) or getattr(conn, "client_have_voice", False) or getattr(conn, "_client_listening", False) or getattr(conn, "_turn_processing", False)
+                for item in snap_conns
+                for conn in (connections.get(item["session_id"]),)
+                if conn is not None
+            )
+            if busy_voice and not body.get("force"):
                 return self._error("当前有活跃语音对话连接，请等对话结束后再重启网关", 409)
+            for item in snap_conns:
+                conn = connections.get(item["session_id"])
+                ws = getattr(conn, "websocket", None) if conn is not None else None
+                if ws is not None:
+                    try:
+                        await ws.send(json.dumps({"type": "server", "action": "reconnect_idle"}))
+                    except Exception:
+                        pass
 
             def _schedule_hub_restart():
                 import shutil as _sh

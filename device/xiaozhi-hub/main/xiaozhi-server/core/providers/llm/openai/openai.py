@@ -50,7 +50,9 @@ class LLMProvider(LLMProviderBase):
             custom_timeout = httpx.Timeout(timeout_config)
         else:
             # 未配置或配置无效，使用默认值
-            custom_timeout = httpx.Timeout(300)
+            # [ThinkSmart 2026-11-30 Claude] 连接超时 5 秒（原来 300 秒）：Mac 那边断了时不会卡住几分钟，好及时改用备用
+            custom_timeout = httpx.Timeout(300, connect=5.0)
+            custom_timeout = httpx.Timeout(connect=5.0, read=55.0, write=10.0, pool=5.0)
 
         param_defaults = {
             "max_tokens": int,
@@ -80,12 +82,14 @@ class LLMProvider(LLMProviderBase):
         if openai.OpenAI is _ORIG_OPENAI_CLS:
             self._http_client = httpx.Client(
                 timeout=custom_timeout,
+                trust_env=bool(config.get("use_proxy", True)),
                 limits=httpx.Limits(max_connections=16, max_keepalive_connections=8, keepalive_expiry=90.0),
             )
             self.client = openai.OpenAI(
                 api_key=self.api_key,
                 base_url=self.base_url,
                 timeout=custom_timeout,
+                max_retries=int(config.get("max_retries", 0)),
                 http_client=self._http_client,
             )
         else:
@@ -94,13 +98,37 @@ class LLMProvider(LLMProviderBase):
         # [xiaozhi-hub] 每个连接正在读的流式响应，打断时断开（abort）
         self._streams = {}
         self._streams_lock = threading.Lock()
+        self._closing = False
 
     def _track(self, session_id, stream, on=True):
+        hc_to_close = None
         with self._streams_lock:
             streams = self._streams.setdefault(session_id, set())
             (streams.add if on else streams.discard)(stream)
             if not streams:
                 del self._streams[session_id]
+            if not on and not self._streams and getattr(self, "_closing", False):
+                hc_to_close = getattr(self, "_http_client", None)
+                self._http_client = None
+        if hc_to_close is not None:
+            try:
+                hc_to_close.close()
+            except Exception:
+                pass
+
+    def shutdown(self) -> None:
+        hc = getattr(self, "_http_client", None)
+        if hc is None:
+            return
+        with self._streams_lock:
+            if self._streams:
+                self._closing = True
+                return
+            self._http_client = None
+        try:
+            hc.close()
+        except Exception:
+            pass
 
     def abort(self, conn) -> None:
         """[xiaozhi-hub] 设备打断：立刻断开这个连接正在读的流式响应，模型不再接着生成。
@@ -121,23 +149,43 @@ class LLMProvider(LLMProviderBase):
 
     @staticmethod
     def normalize_dialogue(dialogue):
-        """自动修复 dialogue 中缺失 content 的消息"""
+        """自动修复 dialogue 中缺失或为 None 的 content（不含 tool_calls 的普通消息）"""
         for msg in dialogue:
-            if "role" in msg and "content" not in msg:
+            if "role" in msg and ("content" not in msg or (msg["content"] is None and not msg.get("tool_calls"))):
                 msg["content"] = ""
         return dialogue
 
+    _DOMAIN_CACHE = {}
+
     def _apply_thinking_disabled(self, request_params: dict):
-        """根据域名自动禁用思考模式"""
-        parsed_url = urlparse(str(self.base_url or ""))
-        domain = parsed_url.netloc
+        """根据域名或模型名自动禁用语音对话思考模式（减少首字延迟与冗余推理 token）"""
+        raw_url = str(getattr(self, "base_url", "") or "")
+        domain = self._DOMAIN_CACHE.get(raw_url)
+        if domain is None:
+            domain = urlparse(raw_url).netloc
+            if len(self._DOMAIN_CACHE) < 64:
+                self._DOMAIN_CACHE[raw_url] = domain
+        matched_domain = False
         for disabled_domain, params in THINKING_DISABLED_DOMAINS.items():
             if disabled_domain in domain:
                 request_params.setdefault("extra_body", {}).update(params)
                 logger.bind(tag=TAG).info(f"为域名 {domain} 禁用思考模式，参数: {params}")
+                matched_domain = True
                 break
+        has_user_extra = isinstance(getattr(self, "extra_body", None), dict) and bool(self.extra_body)
+        if not matched_domain and not has_user_extra:
+            m_raw = str(getattr(self, "model_name", "") or "").strip().lower()
+            m_leaf = m_raw.rsplit("/", 1)[-1]
+            if "deepseek" in m_leaf and "reasoner" not in m_leaf and "-r1" not in m_leaf:
+                request_params.setdefault("extra_body", {}).update({"thinking": {"type": "disabled"}})
+            elif m_leaf.startswith(("gpt-5", "gpt-6", "o1", "o3", "o4")):
+                request_params.setdefault("extra_body", {}).update({"reasoning_effort": "low"})
+            elif m_leaf.startswith("qwen3") and "thinking" not in m_leaf and "qwq" not in m_leaf:
+                request_params.setdefault("extra_body", {}).update({"chat_template_kwargs": {"enable_thinking": False}})
+            elif m_leaf.startswith(("claude-", "glm-", "doubao-", "kimi-")) and "thinking" not in m_leaf:
+                request_params.setdefault("extra_body", {}).update({"thinking": {"type": "disabled"}})
         # [xiaozhi-hub] 配置里的 extra_body 原样附加到请求体，例如经代理访问 Claude 时设置 reasoning_effort: none
-        if isinstance(self.extra_body, dict) and self.extra_body:
+        if has_user_extra:
             request_params.setdefault("extra_body", {}).update(self.extra_body)
 
     def response(self, session_id, dialogue, **kwargs):
@@ -184,6 +232,9 @@ class LLMProvider(LLMProviderBase):
                 except IndexError:
                     content = ""
                 if content:
+                    if is_active and not pending_tag and "<" not in content:
+                        yield content
+                        continue
                     out_parts = []
                     rem = pending_tag + content
                     pending_tag = ""
@@ -268,37 +319,45 @@ class LLMProvider(LLMProviderBase):
                     tool_calls = getattr(delta, "tool_calls", None)
                     cleaned_content = ""
                     if raw_content:
-                        out_parts = []
-                        rem = pending_tag + raw_content
-                        pending_tag = ""
-                        while rem:
-                            if is_active:
-                                idx_open = rem.find("<think>")
-                                if idx_open < 0:
-                                    safe_txt, pending_tag = _holdback_tag_prefix(rem, "<think>")
-                                    if safe_txt:
-                                        out_parts.append(safe_txt)
-                                    break
-                                if idx_open > 0:
-                                    out_parts.append(rem[:idx_open])
-                                is_active = False
-                                rem = rem[idx_open + len("<think>"):]
-                            else:
-                                idx_close = rem.find("</think>")
-                                if idx_close < 0:
-                                    _, pending_tag = _holdback_tag_prefix(rem, "</think>")
-                                    break
-                                is_active = True
-                                rem = rem[idx_close + len("</think>"):]
-                        cleaned_content = "".join(out_parts)
+                        if is_active and not pending_tag and "<" not in raw_content:
+                            cleaned_content = raw_content
+                        else:
+                            out_parts = []
+                            rem = pending_tag + raw_content
+                            pending_tag = ""
+                            while rem:
+                                if is_active:
+                                    idx_open = rem.find("<think>")
+                                    if idx_open < 0:
+                                        safe_txt, pending_tag = _holdback_tag_prefix(rem, "<think>")
+                                        if safe_txt:
+                                            out_parts.append(safe_txt)
+                                        break
+                                    if idx_open > 0:
+                                        out_parts.append(rem[:idx_open])
+                                    is_active = False
+                                    rem = rem[idx_open + len("<think>"):]
+                                else:
+                                    idx_close = rem.find("</think>")
+                                    if idx_close < 0:
+                                        _, pending_tag = _holdback_tag_prefix(rem, "</think>")
+                                        break
+                                    is_active = True
+                                    rem = rem[idx_close + len("</think>"):]
+                            cleaned_content = "".join(out_parts)
                     if tool_calls and not raw_content and is_active and pending_tag:
                         cleaned_content, pending_tag = pending_tag, ""
                     if cleaned_content or tool_calls:
                         yield cleaned_content, tool_calls
                 elif isinstance(getattr(chunk, "usage", None), CompletionUsage):
                     usage_info = getattr(chunk, "usage", None)
+                    p_det = getattr(usage_info, "prompt_tokens_details", None)
+                    cached_t = getattr(usage_info, "prompt_cache_hit_tokens", None)
+                    if cached_t is None and p_det is not None:
+                        cached_t = getattr(p_det, "cached_tokens", None)
+                    cache_note = f"（缓存命中 {cached_t}）" if cached_t is not None else ""
                     logger.bind(tag=TAG).info(
-                        f"Token 消耗：输入 {getattr(usage_info, 'prompt_tokens', '未知')}，"
+                        f"Token 消耗：输入 {getattr(usage_info, 'prompt_tokens', '未知')}{cache_note}，"
                         f"输出 {getattr(usage_info, 'completion_tokens', '未知')}，"
                         f"共计 {getattr(usage_info, 'total_tokens', '未知')}"
                     )

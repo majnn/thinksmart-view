@@ -92,6 +92,8 @@ async def handle_mcp_message(
                 tools_data = result["tools"]
                 if not isinstance(tools_data, list):
                     logger.bind(tag=TAG).error("工具列表格式错误")
+                    mcp_client._cursor_pages = 0
+                    await mcp_client.set_ready(True)
                     return
 
                 logger.bind(tag=TAG).info(
@@ -160,6 +162,9 @@ async def handle_mcp_message(
                     if hasattr(conn, "func_handler") and conn.func_handler:
                         conn.func_handler.tool_manager.refresh_tools()
                         conn.func_handler.current_support_functions()
+            else:
+                mcp_client._cursor_pages = 0
+                await mcp_client.set_ready(True)
             return
 
     # Handle method calls (requests from the client)
@@ -173,6 +178,9 @@ async def handle_mcp_message(
         logger.bind(tag=TAG).error(f"收到MCP错误响应: {error_msg}")
 
         msg_id = _safe_msg_id(payload.get("id", 0))
+        if msg_id in (1, 2):
+            mcp_client._cursor_pages = 0
+            await mcp_client.set_ready(True)
         if msg_id in mcp_client.call_results:
             await mcp_client.reject_call_result(
                 msg_id, Exception(f"MCP错误: {error_msg}")
@@ -332,12 +340,18 @@ async def call_mcp_tool(
 
             content = raw_result.get("content")
             if isinstance(content, list) and len(content) > 0:
-                if isinstance(content[0], dict) and "text" in content[0]:
-                    # 直接返回文本内容，不进行JSON解析
-                    return content[0]["text"]
+                texts = [c["text"] for c in content if isinstance(c, dict) and isinstance(c.get("text"), str)]
+                if texts:
+                    # 直接返回文本内容（多段文本按换行拼接），不进行JSON解析
+                    return "\n".join(texts)
         # 如果结果不是预期的格式，将其转换为字符串
         return str(raw_result)
     except asyncio.TimeoutError:
         raise TimeoutError("工具调用请求超时")
     finally:
+        if result_future.done():
+            if not result_future.cancelled():
+                result_future.exception()
+        else:
+            result_future.cancel()
         await mcp_client.cleanup_call_result(tool_call_id)

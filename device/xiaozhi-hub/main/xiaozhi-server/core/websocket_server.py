@@ -152,6 +152,7 @@ class WebSocketServer:
             process_request=self._http_response,
             ping_interval=None,
             max_size=1048576,
+            compression=None,
         ):
             await asyncio.Future()
 

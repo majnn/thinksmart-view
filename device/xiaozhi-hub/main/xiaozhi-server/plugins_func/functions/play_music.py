@@ -87,7 +87,12 @@ def _api_post(path: str, payload: dict) -> dict:
                 sess.trust_env = False
                 _LOCAL_HTTP_TLS.sess = sess
             t_sec = 4.0 if path in ("/api/music/control", "/api/music/volume", "/api/music/sleep") else 25.0
-            with sess.post(f"http://127.0.0.1:8091{path}", json=payload, timeout=t_sec) as resp:
+            with sess.post(
+                f"http://127.0.0.1:8091{path}",
+                json=payload,
+                headers={"Connection": "close"},
+                timeout=t_sec,
+            ) as resp:
                 data = resp.json()
             return data if isinstance(data, dict) else {}
         except ImportError:

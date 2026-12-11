@@ -3,8 +3,10 @@
 负责管理和更新系统提示词，包括快速初始化和异步增强功能
 """
 
+import hashlib
 import json
 import os
+import time
 import asyncio
 import threading
 from typing import Dict, Any, TYPE_CHECKING
@@ -52,13 +54,20 @@ EMOJI_List = [
 
 
 _HOME_CFG_PATH = "/var/lib/thinksmart-home/config.json"
-_HOME_CITY_MEMO = {"mtime_ns": -1, "city": ""}
+_HOME_CITY_MEMO = {"mtime_ns": -1, "city": "", "checked_at": 0.0}
 _LOOPBACK_IPS = frozenset(("127.0.0.1", "::1", "::ffff:127.0.0.1", "localhost"))
+_COMPILED_TPL_CACHE: Dict[str, Template] = {}
+_COMPILED_TPL_LOCK = threading.Lock()
+_BASE_TPL_MEMO = {"key": None, "checked_at": 0.0, "content": None}
 
 
 def _read_local_home_city() -> str:
     try:
+        now_m = time.monotonic()
+        if _HOME_CITY_MEMO["mtime_ns"] >= 0 and (now_m - _HOME_CITY_MEMO["checked_at"]) < 2.0:
+            return _HOME_CITY_MEMO["city"]
         st = os.stat(_HOME_CFG_PATH)
+        _HOME_CITY_MEMO["checked_at"] = now_m
         if st.st_mtime_ns == _HOME_CITY_MEMO["mtime_ns"]:
             return _HOME_CITY_MEMO["city"]
         with open(_HOME_CFG_PATH, "r", encoding="utf-8") as f:
@@ -80,6 +89,8 @@ class PromptManager:
         self.base_prompt_template = None
         self._compiled_tpl_src = None
         self._compiled_tpl = None
+        self._tpl_checked_at = 0.0
+        self._tpl_checked_path = None
         self.last_update_time = 0
 
         # 导入全局缓存管理器
@@ -89,7 +100,26 @@ class PromptManager:
         self.CacheType = CacheType
         self.context_data = {}
 
-        self._load_base_template()
+        template_path = self.config.get("prompt_template", None) or "hub-base-prompt.txt"
+        now_m = time.monotonic()
+        try:
+            memo_key = (os.getcwd(), template_path)
+        except OSError:
+            memo_key = ("", template_path)
+        if (
+            _BASE_TPL_MEMO["key"] == memo_key
+            and _BASE_TPL_MEMO["content"] is not None
+            and (now_m - _BASE_TPL_MEMO["checked_at"]) < 2.0
+        ):
+            self.base_prompt_template = _BASE_TPL_MEMO["content"]
+            self._tpl_checked_path = template_path
+            self._tpl_checked_at = now_m
+        else:
+            self._load_base_template()
+
+    def _prompt_sig(self, user_prompt: str) -> str:
+        raw = (user_prompt or "").encode("utf-8", "replace")
+        return hashlib.blake2b(raw, digest_size=6).hexdigest()
 
     def _load_base_template(self):
         """加载基础提示词模板"""
@@ -97,50 +127,80 @@ class PromptManager:
             template_path = self.config.get("prompt_template", None)
             if not template_path:
                 template_path = "hub-base-prompt.txt"
-            cache_key = f"prompt_template:{template_path}"
-
-            # 先从缓存获取
-            cached_template = self.cache_manager.get(self.CacheType.CONFIG, cache_key)
-            if cached_template is not None:
-                self.base_prompt_template = cached_template
-                self.logger.bind(tag=TAG).debug("从缓存加载基础提示词模板")
+            now_m = time.monotonic()
+            if (
+                self.base_prompt_template is not None
+                and self._tpl_checked_path == template_path
+                and (now_m - self._tpl_checked_at) < 2.0
+            ):
                 return
-
-            # 缓存未命中，从文件读取（相对路径回退项目根目录）
             resolved_path = template_path
             if not os.path.isabs(resolved_path) and not os.path.exists(resolved_path):
                 from config.config_loader import get_project_dir
                 candidate = os.path.join(get_project_dir(), resolved_path)
                 if os.path.exists(candidate):
                     resolved_path = candidate
+            stat_sig = "missing"
+            if os.path.exists(resolved_path):
+                try:
+                    st = os.stat(resolved_path)
+                    stat_sig = f"{st.st_ino}:{st.st_mtime_ns}:{st.st_size}"
+                except OSError:
+                    stat_sig = "err"
+            cache_key = f"prompt_template:{resolved_path}:{stat_sig}"
+
+            # 先从缓存获取
+            cached_template = self.cache_manager.get(self.CacheType.CONFIG, cache_key)
+            if cached_template is not None:
+                self.base_prompt_template = cached_template
+                self._tpl_checked_path = template_path
+                self._tpl_checked_at = now_m
+                try:
+                    _BASE_TPL_MEMO.update(key=(os.getcwd(), template_path), checked_at=now_m, content=cached_template)
+                except OSError:
+                    pass
+                self.logger.bind(tag=TAG).debug("从缓存加载基础提示词模板")
+                return
+
             if os.path.exists(resolved_path):
                 with open(resolved_path, "r", encoding="utf-8") as f:
                     template_content = f.read()
 
-                # 存入缓存（CONFIG类型默认不自动过期，需要手动失效）
+                # 存入缓存（键含文件 inode/mtime/size，磁盘热改自动命中新键）
                 self.cache_manager.set(
                     self.CacheType.CONFIG, cache_key, template_content
                 )
                 self.base_prompt_template = template_content
+                self._tpl_checked_path = template_path
+                self._tpl_checked_at = now_m
+                try:
+                    _BASE_TPL_MEMO.update(key=(os.getcwd(), template_path), checked_at=now_m, content=template_content)
+                except OSError:
+                    pass
                 self.logger.bind(tag=TAG).debug("成功加载基础提示词模板并缓存")
             else:
                 self.logger.bind(tag=TAG).warning(f"未找到{template_path}文件")
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"加载提示词模板失败: {e}")
 
-    def get_quick_prompt(self, user_prompt: str, device_id: str = None) -> str:
+    def get_quick_prompt(self, user_prompt: str, device_id: str = None, emoji_enabled: bool = True, language: str = None) -> str:
         """快速获取系统提示词（使用用户配置）"""
         if device_id:
             from .current_time import get_current_date
-            device_cache_key = f"device_prompt:{device_id}:{get_current_date()}"
+            language = (
+                language
+                or self.config.get("TTS", {})
+                .get(self.config.get("selected_module", {}).get("TTS", ""), {})
+                .get("language")
+                or "中文"
+            )
+            device_cache_key = f"device_prompt:{device_id}:{get_current_date()}:{self._prompt_sig(user_prompt)}:e{int(bool(emoji_enabled))}:{language}"
             cached_device_prompt = self.cache_manager.get(
                 self.CacheType.DEVICE_PROMPT, device_cache_key
             )
             if cached_device_prompt is not None:
                 self.logger.bind(tag=TAG).debug(f"使用设备 {device_id} 的缓存提示词")
                 return cached_device_prompt
-            self.cache_manager.set(self.CacheType.DEVICE_PROMPT, device_cache_key, user_prompt, ttl=3600)
-            self.logger.bind(tag=TAG).debug(f"设备 {device_id} 的提示词已缓存")
         else:
             self.logger.bind(tag=TAG).debug("未指定设备ID，直接使用传入的提示词")
 
@@ -164,16 +224,19 @@ class PromptManager:
     def _get_location_info(self, client_ip: str) -> str:
         """获取位置信息"""
         try:
-            # 先从缓存获取
             cached_location = self.cache_manager.get(self.CacheType.LOCATION, client_ip)
+            if client_ip in _LOOPBACK_IPS:
+                gw_loc = ((self.config.get("plugins") or {}).get("get_weather") or {}).get("location")
+                cfg_city = str(self.config.get("weather_city") or gw_loc or "").strip()
+                local_city = cfg_city if (cfg_city and cfg_city not in ("None", "null", "未知位置")) else _read_local_home_city()
+                if local_city and local_city not in ("None", "null", "未知位置"):
+                    if cached_location != local_city:
+                        self.cache_manager.set(self.CacheType.LOCATION, client_ip, local_city)
+                        self.cache_manager.clear(self.CacheType.DEVICE_PROMPT)
+                    return local_city
+
             if cached_location is not None and cached_location not in ("None", "null", "未知位置"):
                 return cached_location
-
-            if client_ip in _LOOPBACK_IPS:
-                local_city = str(self.config.get("weather_city") or "").strip() or _read_local_home_city()
-                if local_city and local_city not in ("None", "null", "未知位置"):
-                    self.cache_manager.set(self.CacheType.LOCATION, client_ip, local_city)
-                    return local_city
 
             # 缓存未命中，调用API获取
             from core.utils.util import get_ip_info
@@ -280,6 +343,22 @@ class PromptManager:
         self, user_prompt: str, device_id: str, client_ip: str = None, *args, **kwargs
     ) -> str:
         """构建增强的系统提示词"""
+        template_path = self.config.get("prompt_template", None) or "hub-base-prompt.txt"
+        now_m = time.monotonic()
+        try:
+            memo_key = (os.getcwd(), template_path)
+        except OSError:
+            memo_key = ("", template_path)
+        if (
+            _BASE_TPL_MEMO["key"] == memo_key
+            and _BASE_TPL_MEMO["content"] is not None
+            and (now_m - _BASE_TPL_MEMO["checked_at"]) < 2.0
+        ):
+            self.base_prompt_template = _BASE_TPL_MEMO["content"]
+            self._tpl_checked_path = template_path
+            self._tpl_checked_at = now_m
+        else:
+            self._load_base_template()
         if not self.base_prompt_template:
             return user_prompt
 
@@ -287,14 +366,15 @@ class PromptManager:
             # 获取最新的时间信息（不缓存）
             today_date, today_weekday, lunar_date = self._get_current_time_info()
 
-            # 获取缓存的上下文信息
+            # 获取缓存的上下文信息（模板未引用地址/天气时跳过 IP 定位，避免阻塞）
             local_address = ""
             weather_info = ""
 
-            if client_ip:
-                # 获取位置信息（从全局缓存）
+            if client_ip and ("local_address" in self.base_prompt_template or "weather_info" in self.base_prompt_template):
                 local_address = (
-                    self.cache_manager.get(self.CacheType.LOCATION, client_ip) or ""
+                    self._get_location_info(client_ip)
+                    or self.cache_manager.get(self.CacheType.LOCATION, client_ip)
+                    or ""
                 )
 
                 # 获取天气信息（从全局缓存）
@@ -313,10 +393,34 @@ class PromptManager:
             )
             self.logger.bind(tag=TAG).debug(f"获取到选择的语言: {language}")
 
-            # 替换模板变量（编译后的 Jinja2 AST 常驻内存，避免每次唤醒重编译）
+            # 替换模板变量（编译后的 Jinja2 AST 进程级常驻内存，避免每次新连接唤醒重编译）
             if self._compiled_tpl is None or self._compiled_tpl_src != self.base_prompt_template:
+                with _COMPILED_TPL_LOCK:
+                    tpl = _COMPILED_TPL_CACHE.get(self.base_prompt_template)
+                    if tpl is None:
+                        if len(_COMPILED_TPL_CACHE) >= 8:
+                            _COMPILED_TPL_CACHE.pop(next(iter(_COMPILED_TPL_CACHE)), None)
+                        tpl = Template(self.base_prompt_template)
+                        _COMPILED_TPL_CACHE[self.base_prompt_template] = tpl
                 self._compiled_tpl_src = self.base_prompt_template
-                self._compiled_tpl = Template(self.base_prompt_template)
+                self._compiled_tpl = tpl
+            emoji_enabled = kwargs.get("emoji_enabled", True)
+            can_use_dev_cache = (
+                bool(device_id)
+                and not args
+                and (not kwargs or set(kwargs) == {"emoji_enabled"})
+                and not local_address
+                and not weather_info
+                and not self.context_data
+            )
+            device_cache_key = (
+                f"device_prompt:{device_id}:{today_date}:{self._prompt_sig(user_prompt)}:e{int(bool(emoji_enabled))}:{language}"
+                if device_id else ""
+            )
+            if can_use_dev_cache:
+                cached_ep = self.cache_manager.get(self.CacheType.DEVICE_PROMPT, device_cache_key)
+                if isinstance(cached_ep, str) and cached_ep:
+                    return cached_ep
             template = self._compiled_tpl
             enhanced_prompt = template.render(
                 base_prompt=user_prompt,
@@ -335,7 +439,6 @@ class PromptManager:
                 **kwargs,
             )
             if device_id:
-                device_cache_key = f"device_prompt:{device_id}:{today_date}"
                 self.cache_manager.set(
                     self.CacheType.DEVICE_PROMPT, device_cache_key, enhanced_prompt, ttl=3600
                 )

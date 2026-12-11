@@ -15,7 +15,7 @@ from config.logger import setup_logging
 TAG = __name__
 logger = setup_logging()
 
-MAX_CHARS = 16      # 只缓存这么短的句子（提示语、确认语），长回复每次都不一样
+MAX_CHARS = 24      # 只缓存这么短的句子（提示语、确认语），长回复每次都不一样
 MAX_ENTRIES = 64
 
 _cache: "OrderedDict[tuple, bytes]" = OrderedDict()
@@ -28,6 +28,8 @@ def key(tts, text: str, sample_rate: int) -> Optional[tuple]:
         return None
     return (
         type(tts).__module__,
+        getattr(tts, "api_url", None),
+        getattr(tts, "model", None),
         getattr(tts, "voice", None),
         getattr(tts, "speech_rate", None),
         getattr(tts, "speed", None),
@@ -71,8 +73,12 @@ def prompt_phrases(config: dict) -> list:
 
 def prewarm(config: dict, sample_rate: int = 16000) -> None:
     """后台线程里把提示语合成好放进缓存（网关启动时调用）。失败只记日志，用到时再现合成。"""
+    phrases = prompt_phrases(config)
+    if not phrases:
+        return
 
     def run():
+        tts = None
         try:
             from core.providers.tts.dto.dto import InterfaceType
             from core.utils.modules_initialize import initialize_tts
@@ -80,12 +86,18 @@ def prewarm(config: dict, sample_rate: int = 16000) -> None:
             tts = initialize_tts(config)
             if tts.interface_type != InterfaceType.NON_STREAM or not tts.delete_audio_file or tts.audio_file_type == "p3":
                 return  # 流式合成等走自己的路径，不经过这个缓存
-            phrases = prompt_phrases(config)
             t0 = time.time()
             for text in phrases:
                 tts.synthesize_pcm(text, sample_rate)
             logger.bind(tag=TAG).info(f"提示语已预先合成 {len(phrases)} 句，用时 {time.time() - t0:.1f}s：{phrases}")
         except Exception as e:
             logger.bind(tag=TAG).warning(f"提示语预先合成失败（用到时再合成）：{e}")
+        finally:
+            enc = getattr(tts, "opus_encoder", None) if tts is not None else None
+            if enc is not None and callable(getattr(enc, "close", None)):
+                try:
+                    enc.close()
+                except Exception:
+                    pass
 
     threading.Thread(target=run, name="tts-prewarm", daemon=True).start()

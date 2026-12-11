@@ -88,11 +88,27 @@ class Place:
 
 # ---------- 地名 ----------
 
+import contextlib
+import ssl
+import threading
 import weakref
 
 _places = {}  # 地名 -> (时间, Place 或 None)
 _nominatim_locks: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock]" = weakref.WeakKeyDictionary()
 _nominatim_last = 0.0
+_ORIG_ASYNC_CLIENT = httpx.AsyncClient
+_HTTP_CLIENTS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, httpx.AsyncClient]" = weakref.WeakKeyDictionary()
+_SSL_LOCK = threading.Lock()
+_SHARED_SSL_CTX = None
+
+
+def _get_ssl_ctx():
+    global _SHARED_SSL_CTX
+    if _SHARED_SSL_CTX is None:
+        with _SSL_LOCK:
+            if _SHARED_SSL_CTX is None:
+                _SHARED_SSL_CTX = ssl.create_default_context()
+    return _SHARED_SSL_CTX
 
 
 def _get_nominatim_lock() -> asyncio.Lock:
@@ -105,7 +121,18 @@ def _get_nominatim_lock() -> asyncio.Lock:
 
 
 def _client():
-    return httpx.AsyncClient(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+    if httpx.AsyncClient is not _ORIG_ASYNC_CLIENT:
+        return httpx.AsyncClient(timeout=TIMEOUT, headers={"User-Agent": USER_AGENT})
+    loop = asyncio.get_running_loop()
+    c = _HTTP_CLIENTS.get(loop)
+    if c is None or c.is_closed:
+        c = _HTTP_CLIENTS[loop] = httpx.AsyncClient(
+            timeout=TIMEOUT,
+            headers={"User-Agent": USER_AGENT},
+            verify=_get_ssl_ctx(),
+            limits=httpx.Limits(max_connections=8, max_keepalive_connections=4),
+        )
+    return contextlib.nullcontext(c)
 
 
 async def _nominatim(name: str):
@@ -438,6 +465,10 @@ def _format_home_weather_report(data: dict) -> str:
 
 def _query_home_weather_sync(target_city: str, base_url: str) -> str | None:
     clean = str(target_city or "").strip()
+    if not clean:
+        det0 = _fetch_home_json_sync(base_url, "/api/home/weather/detail", timeout_s=1.8)
+        if isinstance(det0, dict) and det0.get("ok") and (det0.get("daily") or det0.get("days") or det0.get("now")):
+            return _format_home_weather_report(det0)
     base_w = _fetch_home_json_sync(base_url, "/api/home/weather", timeout_s=1.4)
     if not (isinstance(base_w, dict) and base_w.get("ok")):
         return None

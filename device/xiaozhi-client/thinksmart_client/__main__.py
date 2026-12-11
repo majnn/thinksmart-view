@@ -21,7 +21,10 @@ async def main():
     await web.TCPSite(runner, '127.0.0.1', cfg['port']).start()
     logging.getLogger(__name__).info('page on http://127.0.0.1:%d/', cfg['port'])
     await client.start()
-    await asyncio.Event().wait()
+    try:
+        await asyncio.Event().wait()
+    finally:
+        client.screen.set_ui_hold(False)
 
 
 if __name__ == '__main__':

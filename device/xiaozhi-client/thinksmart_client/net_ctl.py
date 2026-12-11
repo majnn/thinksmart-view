@@ -4,7 +4,9 @@ Runs Blocking CLI calls in a worker thread off the asyncio event loop. Mirrors t
 nmcli escaping and saved-profile rollback so Settings -> Network works identically whether called
 through WebKit's message handler or over 127.0.0.1 HTTP.
 """
+import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -24,6 +26,14 @@ _SUPPLICANT_PATH = ''
 
 def _nmcli(*args, timeout=10):
     return subprocess.run(['nmcli', *args], capture_output=True, text=True, timeout=timeout)
+
+
+_ORIG_NMCLI_CODE = _nmcli.__code__
+_ORIG_SUBPROCESS_RUN = subprocess.run
+_WIFI_STATUS_MEMO = {'at': 0.0, 'val': None}
+_WIFI_SCAN_MEMO = {'at': 0.0, 'val': None}
+_WIFI_PROFILES_MEMO = {'at': 0.0, 'val': None}
+_AIRPLAY_MEMO = {'at': 0.0, 'available': False, 'active': False, 'unit_enabled': False}
 
 
 def nmcli_fields(line: str) -> list[str]:
@@ -61,8 +71,10 @@ def _unescape_nmcli_single(val: str) -> str:
 
 
 def _connection_uuids(active: bool = False) -> dict[str, str]:
-    out = _nmcli('-t', '-f', 'UUID,TYPE', 'connection', 'show', *(['--active'] if active else [])).stdout
-    return {f[0]: f[1] for f in map(nmcli_fields, out.splitlines()) if len(f) >= 2}
+    r = _nmcli('-t', '-f', 'UUID,TYPE', 'connection', 'show', *(['--active'] if active else []))
+    if r.returncode != 0:
+        raise subprocess.CalledProcessError(r.returncode, r.args, r.stdout, r.stderr)
+    return {f[0]: f[1] for f in map(nmcli_fields, r.stdout.splitlines()) if len(f) >= 2}
 
 
 def _nmcli_multi_ssid(wifi_uuids: list[str]) -> list[str]:
@@ -97,30 +109,59 @@ def _active_wifi_ssid() -> str:
 
 
 def _wifi_profiles(uuids=None) -> dict[str, str]:
+    can_cache = uuids is None and getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
+    if can_cache:
+        now_m = time.monotonic()
+        if _WIFI_PROFILES_MEMO['val'] is not None and now_m - _WIFI_PROFILES_MEMO['at'] < 15.0:
+            return dict(_WIFI_PROFILES_MEMO['val'])
     wifi_uuids = [
         u for u, kind in (uuids if uuids is not None else _connection_uuids()).items()
         if kind == '802-11-wireless'
     ]
     if not wifi_uuids:
+        if can_cache:
+            _WIFI_PROFILES_MEMO['at'] = time.monotonic()
+            _WIFI_PROFILES_MEMO['val'] = {}
         return {}
     out = _nmcli_multi_ssid(wifi_uuids)
-    return {_unescape_nmcli_single(s): u for u, s in zip(wifi_uuids, out) if s}
+    prof = {_unescape_nmcli_single(s): u for u, s in zip(wifi_uuids, out) if s}
+    if can_cache:
+        _WIFI_PROFILES_MEMO['at'] = time.monotonic()
+        _WIFI_PROFILES_MEMO['val'] = dict(prof)
+    return prof
 
 
 def wifi_status_sync() -> dict:
+    can_cache = getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
+    if can_cache:
+        now_m = time.monotonic()
+        if _WIFI_STATUS_MEMO['val'] is not None and now_m - _WIFI_STATUS_MEMO['at'] < 6.0:
+            return dict(_WIFI_STATUS_MEMO['val'])
     try:
         out = _nmcli('-t', '-f', 'ACTIVE,SSID,SIGNAL', 'dev', 'wifi', 'list', '--rescan', 'no', timeout=5).stdout
     except (OSError, subprocess.SubprocessError):
         return {'ok': False}
+    res = None
     for f in map(nmcli_fields, out.splitlines()):
         if len(f) >= 3 and f[0] == 'yes':
             ssid = f[1] or _active_wifi_ssid()
-            return {'ok': True, 'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0}
-    ssid = _active_wifi_ssid()
-    return {'ok': True, 'ssid': ssid, 'signal': 0}
+            res = {'ok': True, 'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0}
+            break
+    if res is None:
+        ssid = _active_wifi_ssid()
+        res = {'ok': True, 'ssid': ssid, 'signal': 0}
+    if can_cache:
+        _WIFI_STATUS_MEMO['at'] = time.monotonic()
+        _WIFI_STATUS_MEMO['val'] = dict(res)
+    return res
 
 
 def wifi_scan_sync(rescan: bool = True) -> dict:
+    can_cache = (not rescan) and getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
+    if can_cache:
+        now_m = time.monotonic()
+        if _WIFI_SCAN_MEMO['val'] is not None and now_m - _WIFI_SCAN_MEMO['at'] < 10.0:
+            return {'ok': True, 'networks': [dict(x) for x in _WIFI_SCAN_MEMO['val']]}
     try:
         out = _nmcli(
             '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'dev', 'wifi', 'list',
@@ -149,6 +190,9 @@ def wifi_scan_sync(rescan: bool = True) -> dict:
         if old is None or n['active'] or (not old['active'] and n['signal'] > old['signal']):
             best[ssid] = n
     nets = sorted(best.values(), key=lambda x: (not x['active'], not x['saved'], -x['signal']))
+    if getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN:
+        _WIFI_SCAN_MEMO['at'] = time.monotonic()
+        _WIFI_SCAN_MEMO['val'] = [dict(x) for x in nets]
     return {'ok': True, 'networks': nets}
 
 
@@ -233,10 +277,15 @@ def _reconnect_later(uuid: str):
 
 
 def wifi_connect_sync(msg: dict, progress=None) -> dict:
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    _WIFI_SCAN_MEMO['at'] = 0.0
+    _WIFI_PROFILES_MEMO['at'] = 0.0
     ssid = str(msg.get('ssid') or '')
     password = str(msg.get('password') or '')
     hidden = bool(msg.get('hidden'))
-    if not 0 < len(ssid.encode('utf-8')) <= 32 or (password and not 8 <= len(password) <= 63):
+    pw_bytes = password.encode('utf-8')
+    pw_ok = (not password) or (8 <= len(pw_bytes) <= 63) or bool(re.fullmatch(r'[0-9a-fA-F]{64}', password))
+    if not 0 < len(ssid.encode('utf-8')) <= 32 or ssid.startswith('-') or not pw_ok:
         return {'ok': False, 'reason': 'invalid'}
     try:
         before = _connection_uuids()
@@ -266,6 +315,7 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
             cmd += ['hidden', 'yes']
     ok, err = _run_nmcli_watched(cmd, progress)
     if ok:
+        wifi_apply_active_proxy_sync()
         return {'ok': True}
     reason = (
         'password' if 'Secrets were required' in err or 'no-secrets' in err or 'password' in err.lower() else
@@ -273,7 +323,8 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
         'timeout' if 'Timeout' in err or 'timed out' in err else 'failed'
     )
     try:
-        new_uuids = list(set(_connection_uuids()) - set(before))
+        after_u = _connection_uuids()
+        new_uuids = [u for u, kind in after_u.items() if u not in before and kind == '802-11-wireless']
         if new_uuids:
             _nmcli('connection', 'delete', 'uuid', *new_uuids)
         if old_km and old_psk:
@@ -290,6 +341,9 @@ def wifi_connect_sync(msg: dict, progress=None) -> dict:
 
 
 def wifi_forget_sync(msg: dict) -> dict:
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    _WIFI_SCAN_MEMO['at'] = 0.0
+    _WIFI_PROFILES_MEMO['at'] = 0.0
     ssid = str(msg.get('ssid') or '')
     if not ssid:
         return {'ok': False}
@@ -303,7 +357,60 @@ def wifi_forget_sync(msg: dict) -> dict:
             return {'ok': False}
     except (OSError, subprocess.SubprocessError):
         return {'ok': False}
+    wifi_apply_active_proxy_sync()
     return {'ok': True}
+
+
+_NET_CTL_SCRIPT = '/usr/local/sbin/thinksmart-net-ctl'
+_ALLOWED_NET_CTL_ACTIONS = ('status', 'set-dns', 'test-dns', 'set-proxy', 'test-proxy', 'apply-active')
+
+
+def _call_net_ctl(action: str, payload: dict | None = None, timeout: float = 22.0) -> dict:
+    if action not in _ALLOWED_NET_CTL_ACTIONS:
+        return {'ok': False, 'error': '未知网络操作'}
+    script = os.environ.get('TS_NET_CTL_BIN', _NET_CTL_SCRIPT)
+    cmd = [script, action] if os.geteuid() == 0 else ['sudo', '-n', script, action]
+    raw_in = json.dumps(payload or {}, ensure_ascii=False)
+    try:
+        r = subprocess.run(cmd, input=raw_in, capture_output=True, text=True, timeout=timeout)
+    except (OSError, subprocess.SubprocessError) as exc:
+        return {'ok': False, 'error': f'网络助手调用失败：{str(exc)[:80]}'}
+    out = (r.stdout or '').strip()
+    if out:
+        try:
+            data = json.loads(out.splitlines()[-1])
+            if isinstance(data, dict):
+                return data
+        except ValueError:
+            pass
+    err = (r.stderr or out or '网络助手没有响应').strip()
+    return {'ok': False, 'error': err.splitlines()[-1][:120] if err else '网络助手没有响应'}
+
+
+def wifi_detail_sync(ssid: str = '') -> dict:
+    return _call_net_ctl('status', {'ssid': str(ssid or '')}, timeout=10.0)
+
+
+def wifi_set_dns_sync(msg: dict) -> dict:
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    return _call_net_ctl('set-dns', msg if isinstance(msg, dict) else {}, timeout=70.0)
+
+
+def wifi_test_dns_sync(msg: dict) -> dict:
+    return _call_net_ctl('test-dns', msg if isinstance(msg, dict) else {}, timeout=12.0)
+
+
+def wifi_set_proxy_sync(msg: dict) -> dict:
+    _WIFI_STATUS_MEMO['at'] = 0.0
+    return _call_net_ctl('set-proxy', msg if isinstance(msg, dict) else {}, timeout=70.0)
+
+
+def wifi_test_proxy_sync(msg: dict) -> dict:
+    return _call_net_ctl('test-proxy', msg if isinstance(msg, dict) else {}, timeout=20.0)
+
+
+def wifi_apply_active_proxy_sync() -> dict:
+    return _call_net_ctl('apply-active', {}, timeout=10.0)
 
 
 # ---- AirPlay (ubuntu user systemd unit: thinksmart-airplay.service) ----
@@ -319,34 +426,46 @@ def _user_bus_env() -> tuple[str, dict]:
     return rt, env
 
 
-def airplay_status_sync() -> dict:
+def airplay_status_sync(force: bool = False) -> dict:
     rt, env = _user_bus_env()
-    available = os.path.isfile('/usr/local/bin/uxplay') or os.path.isfile('/usr/local/bin/thinksmart-airplay.py')
-    active = False
-    unit_enabled = False
-    try:
-        r_show = subprocess.run(
-            ['systemctl', '--user', 'show', '-p', 'ActiveState', '-p', 'UnitFileState', '--value', AIRPLAY_UNIT],
-            capture_output=True, text=True, timeout=3, env=env,
-        )
-        lines = [ln.strip() for ln in (r_show.stdout or '').splitlines() if ln.strip()]
-        if r_show.returncode == 0 and len(lines) >= 2:
-            active = lines[0] == 'active'
-            unit_enabled = active or (lines[1] not in ('disabled', 'masked', 'not-found', ''))
-        else:
-            r_act = subprocess.run(
-                ['systemctl', '--user', 'is-active', AIRPLAY_UNIT],
+    can_cache = subprocess.run is _ORIG_SUBPROCESS_RUN
+    now_m = time.monotonic()
+    if not force and can_cache and _AIRPLAY_MEMO['at'] > 0.0 and (now_m - _AIRPLAY_MEMO['at']) < 5.0:
+        available = _AIRPLAY_MEMO['available']
+        active = _AIRPLAY_MEMO['active']
+        unit_enabled = _AIRPLAY_MEMO['unit_enabled']
+    else:
+        available = os.path.isfile('/usr/local/bin/uxplay') or os.path.isfile('/usr/bin/uxplay')
+        active = False
+        unit_enabled = False
+        try:
+            r_show = subprocess.run(
+                ['systemctl', '--user', 'show', '-p', 'ActiveState', '-p', 'UnitFileState', AIRPLAY_UNIT],
                 capture_output=True, text=True, timeout=3, env=env,
             )
-            active = r_act.returncode == 0
-            r_en = subprocess.run(
-                ['systemctl', '--user', 'is-enabled', AIRPLAY_UNIT],
-                capture_output=True, text=True, timeout=3, env=env,
-            )
-            en_txt = (r_en.stdout or '').strip()
-            unit_enabled = active or (bool(en_txt) and en_txt not in ('disabled', 'masked', 'not-found'))
-    except (OSError, subprocess.SubprocessError):
-        pass
+            props = dict(ln.split('=', 1) for ln in (r_show.stdout or '').splitlines() if '=' in ln)
+            if r_show.returncode == 0 and 'ActiveState' in props and 'UnitFileState' in props:
+                active = props['ActiveState'] == 'active'
+                unit_enabled = active or (props['UnitFileState'] not in ('disabled', 'masked', 'not-found', ''))
+            else:
+                r_act = subprocess.run(
+                    ['systemctl', '--user', 'is-active', AIRPLAY_UNIT],
+                    capture_output=True, text=True, timeout=3, env=env,
+                )
+                active = r_act.returncode == 0
+                r_en = subprocess.run(
+                    ['systemctl', '--user', 'is-enabled', AIRPLAY_UNIT],
+                    capture_output=True, text=True, timeout=3, env=env,
+                )
+                en_txt = (r_en.stdout or '').strip()
+                unit_enabled = active or (bool(en_txt) and en_txt not in ('disabled', 'masked', 'not-found'))
+        except (OSError, subprocess.SubprocessError):
+            pass
+        if can_cache:
+            _AIRPLAY_MEMO['at'] = time.monotonic()
+            _AIRPLAY_MEMO['available'] = available
+            _AIRPLAY_MEMO['active'] = active
+            _AIRPLAY_MEMO['unit_enabled'] = unit_enabled
     mirroring = os.path.exists(os.path.join(rt, 'uxplay-mirroring-active'))
     streaming = os.path.exists(os.path.join(rt, 'uxplay-audio-active'))
     return {
@@ -356,11 +475,12 @@ def airplay_status_sync() -> dict:
         'unit_enabled': unit_enabled,
         'mirroring': active and mirroring,
         'streaming': active and streaming,
-        'name': 'ThinkSmart View',
+        'name': 'ThinkSmart',
     }
 
 
 def set_airplay_sync(enabled: bool) -> dict:
+    _AIRPLAY_MEMO['at'] = 0.0
     rt, env = _user_bus_env()
     want = bool(enabled)
     try:
@@ -370,15 +490,17 @@ def set_airplay_sync(enabled: bool) -> dict:
             r = subprocess.run(['systemctl', '--user', 'enable', '--now', AIRPLAY_UNIT],
                                capture_output=True, text=True, timeout=10, env=env)
         else:
-            r = subprocess.run(['systemctl', '--user', 'disable', '--now', AIRPLAY_UNIT],
-                               capture_output=True, text=True, timeout=10, env=env)
-            for flag in ('uxplay-mirroring-active', 'uxplay-audio-active'):
-                try:
-                    os.unlink(os.path.join(rt, flag))
-                except FileNotFoundError:
-                    pass
-                except OSError:
-                    pass
+            try:
+                r = subprocess.run(['systemctl', '--user', 'disable', '--now', AIRPLAY_UNIT],
+                                   capture_output=True, text=True, timeout=15, env=env)
+            finally:
+                for flag in ('uxplay-mirroring-active', 'uxplay-audio-active'):
+                    try:
+                        os.unlink(os.path.join(rt, flag))
+                    except FileNotFoundError:
+                        pass
+                    except OSError:
+                        pass
     except (OSError, subprocess.SubprocessError) as e:
         st = airplay_status_sync()
         st.update(ok=False, error=str(e)[:120])

@@ -16,17 +16,32 @@ def apply_gain(pcm: bytes, gain: float, sample_rate: int = 16000) -> bytes:
     """16 位单声道 PCM 乘以 gain，峰值限在 CEILING 以内。"""
     if gain == 1.0 or not pcm:
         return pcm
-    x = np.frombuffer(pcm, dtype=np.int16).astype(np.float32) * (gain / 32768.0)
+    even_len = len(pcm) & ~1
+    if not even_len:
+        return b""
+    src = np.frombuffer(pcm[:even_len], dtype=np.int16)
+    max_abs = max(-int(src.min()), int(src.max()))
+    if max_abs * (gain / 32768.0) <= CEILING:
+        scaled = src.astype(np.float32)
+        scaled *= np.float32(gain)
+        np.rint(scaled, out=scaled)
+        np.clip(scaled, -32768.0, 32767.0, out=scaled)
+        return scaled.astype(np.int16).tobytes()
+    x = src.astype(np.float32)
+    x *= np.float32(gain / 32768.0)
     block = max(1, sample_rate * BLOCK_MS // 1000)
     n = -(-len(x) // block)
     padded = np.zeros(n * block, dtype=np.float32)
-    padded[: len(x)] = np.abs(x)
+    np.abs(x, out=padded[:len(x)])
     peak = padded.reshape(n, block).max(axis=1)
-    g = np.minimum(1.0, CEILING / np.maximum(peak, 1e-9))
-    if g.min() < 1.0:
+    g = np.minimum(np.float32(1.0), np.float32(CEILING) / np.maximum(peak, np.float32(1e-9)))
+    if float(g.min()) < 1.0:
         # 压峰要提前开始、晚一点结束：每块取前后 HOLD_BLOCKS 块里最小的增益
-        held = np.pad(g, HOLD_BLOCKS, constant_values=1.0)
+        held = np.pad(g, HOLD_BLOCKS, constant_values=np.float32(1.0))
         g = np.min([held[i : i + n] for i in range(2 * HOLD_BLOCKS + 1)], axis=0)
-        centers = np.arange(n) * block + block / 2
-        x *= np.interp(np.arange(len(x)), centers, g).astype(np.float32)
-    return np.clip(np.round(x * 32768.0), -32768, 32767).astype(np.int16).tobytes()
+        centers = np.arange(n, dtype=np.float32) * np.float32(block) + np.float32(block / 2.0)
+        x *= np.interp(np.arange(len(x), dtype=np.float32), centers, g).astype(np.float32)
+    x *= np.float32(32768.0)
+    np.rint(x, out=x)
+    np.clip(x, -32768.0, 32767.0, out=x)
+    return x.astype(np.int16).tobytes()

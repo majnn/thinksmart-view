@@ -28,12 +28,16 @@ _TOKEN = re.compile(r"[A-Za-z0-9]+|\S")
 def _aliases(value) -> list:
     if isinstance(value, str):
         value = [value]
-    return [str(a).strip() for a in (value or []) if str(a).strip()]
+    elif not isinstance(value, (list, tuple, set)):
+        return []
+    return [str(a).strip() for a in value if str(a).strip()]
 
 
 def _alias_regex(alias: str) -> str:
     """把一种写法变成正则：词与词之间允许任意空格；以英文字母或数字开头/结尾时要求整词。"""
     tokens = _TOKEN.findall(alias)
+    if not tokens:
+        return ""
     body = r"\s*".join(re.escape(t) for t in tokens)
     if _ASCII.match(tokens[0]):
         body = r"(?<![A-Za-z0-9])" + body
@@ -42,37 +46,59 @@ def _alias_regex(alias: str) -> str:
     return body
 
 
-_cache = {"key": None, "rules": []}
+_cache = {"key": None, "rules": [], "combined": (None, [])}
 _cache_lock = threading.Lock()
 
 
-def _rules(corrections: dict) -> list:
-    key = repr(sorted((str(k), tuple(_aliases(v))) for k, v in (corrections or {}).items()))
+def _compile_corrections(corrections: dict):
+    if not isinstance(corrections, dict) or not corrections:
+        return [], (None, [])
+    key = repr(sorted((str(k), tuple(_aliases(v))) for k, v in corrections.items()))
     with _cache_lock:
         if _cache["key"] == key:
-            return _cache["rules"]
-    pairs = [(alias, str(target).strip()) for target, value in (corrections or {}).items() if str(target).strip()
+            return _cache["rules"], _cache["combined"]
+    pairs = [(alias, str(target).strip()) for target, value in corrections.items() if str(target).strip()
              for alias in _aliases(value)]
     # 长的写法先替换，避免 "cloud" 抢在 "cloud code" 前面
     pairs.sort(key=lambda p: len(p[0]), reverse=True)
-    rules = [(re.compile(_alias_regex(alias), re.IGNORECASE), target) for alias, target in pairs]
+    rules = []
+    branches = []
+    targets = []
+    for alias, target in pairs:
+        rx = _alias_regex(alias)
+        if not rx:
+            continue
+        rules.append((re.compile(rx, re.IGNORECASE), target))
+        branches.append(f"({rx})")
+        targets.append(target)
+    combined_re = re.compile("|".join(branches), re.IGNORECASE) if branches else None
+    combined = (combined_re, targets)
     with _cache_lock:
-        _cache["key"], _cache["rules"] = key, rules
-    return rules
+        _cache["key"], _cache["rules"], _cache["combined"] = key, rules, combined
+    return rules, combined
+
+
+def _rules(corrections: dict) -> list:
+    return _compile_corrections(corrections)[0]
 
 
 def corrections_of(config: dict) -> dict:
-    value = (config or {}).get("asr_corrections")
-    return DEFAULT_CORRECTIONS if value is None else (value or {})
+    if not isinstance(config, dict):
+        return DEFAULT_CORRECTIONS
+    value = config.get("asr_corrections")
+    if value is None:
+        return DEFAULT_CORRECTIONS
+    return value if isinstance(value, dict) else {}
 
 
 def apply_corrections(text: str, corrections: dict) -> str:
     if not text:
         return text
-    for pattern, target in _rules(corrections):
-        # 用函数返回替换内容：正确写法里的反斜杠（如 C:\Users）不能当成正则的转义或分组引用
-        text = pattern.sub(lambda _m, t=target: t, text)
-    return text
+    combined_re, targets = _compile_corrections(corrections)[1]
+    if combined_re is None:
+        return text
+    # 单次联合正则扫描替换：避免前一条规则替换出的词被后一条规则二次污染，且正确写法里的反斜杠不当转义
+    return combined_re.sub(lambda m: targets[m.lastindex - 1], text)
 
 
 # ---------- 热词 ----------
@@ -131,7 +157,8 @@ def call_name_hotwords(config: dict) -> list:
     words = []
     for entry in models:
         if entry in catalog.VENDOR_BY_ENTRY:
-            words.append(re.sub(r"\s*GLM$", "", catalog.VENDOR_BY_ENTRY[entry]["label"]) or entry)
+            lbl = re.sub(r"^xAI\s+", "", catalog.VENDOR_BY_ENTRY[entry]["label"])
+            words.append(re.sub(r"\s*GLM$", "", lbl) or entry)
     return list(dict.fromkeys(w for w in words if w and w != "自定义"))
 
 

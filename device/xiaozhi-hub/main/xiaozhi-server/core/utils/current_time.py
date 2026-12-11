@@ -15,6 +15,9 @@ WEEKDAY_MAP = {
     "Saturday": "星期六",
     "Sunday": "星期日",
 }
+_WEEKDAY_TUPLE = ("星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日")
+_ORIG_DATETIME = datetime
+_LUNAR_MEMO = {"ymd": None, "val": ""}
 
 
 def get_current_time() -> str:
@@ -36,7 +39,7 @@ def get_current_weekday() -> str:
     获取今天星期几
     """
     now = datetime.now()
-    return WEEKDAY_MAP[now.strftime("%A")]
+    return _WEEKDAY_TUPLE[now.weekday()]
 
 
 def get_current_lunar_date() -> str:
@@ -45,12 +48,19 @@ def get_current_lunar_date() -> str:
     """
     try:
         now = datetime.now()
+        ymd = (now.year, now.month, now.day)
+        if datetime is _ORIG_DATETIME and _LUNAR_MEMO["ymd"] == ymd and _LUNAR_MEMO["val"]:
+            return _LUNAR_MEMO["val"]
         today_lunar = cnlunar.Lunar(now, godType="8char")
-        return "%s年%s%s" % (
+        val = "%s年%s%s" % (
             today_lunar.lunarYearCn,
             today_lunar.lunarMonthCn[:-1],
             today_lunar.lunarDayCn,
         )
+        if datetime is _ORIG_DATETIME:
+            _LUNAR_MEMO["ymd"] = ymd
+            _LUNAR_MEMO["val"] = val
+        return val
     except Exception:
         return "农历获取失败"
 

@@ -7,6 +7,8 @@
 2026-11-25
 """
 
+import re
+import time
 from ruamel.yaml.comments import CommentedMap, CommentedSeq
 
 from core.admin import catalog, config_store, pages
@@ -31,13 +33,18 @@ def _entry(merged: dict, section: str, name: str) -> dict:
 
 
 def _int(value, default: int) -> int:
+    if value is None or isinstance(value, bool):
+        return default
     try:
-        return int(str(value).strip())
-    except (TypeError, ValueError):
+        s = re.sub(r"(?:%|hz)$", "", str(value).strip(), flags=re.IGNORECASE).strip()
+        return int(round(float(s)))
+    except (TypeError, ValueError, OverflowError):
         return default
 
 
 def _float(value, default: float) -> float:
+    if value is None or isinstance(value, bool):
+        return default
     try:
         f = float(value)
     except (TypeError, ValueError):
@@ -63,10 +70,21 @@ def engine_ready(merged: dict, name: str) -> bool:
     return True
 
 
+_ASR_MODEL_MEMO = {"key": None, "at": 0.0, "ok": False}
+
+
 def asr_ready(merged: dict, name: str) -> bool:
     e = _entry(merged, "ASR", name)
     if name == "SherpaXASR":
-        return bool((pages.asr_model_check(e) or {}).get("ok"))
+        m_dir = str(e.get("model_dir") or "")
+        now_m = time.monotonic()
+        if _ASR_MODEL_MEMO["key"] == m_dir and (now_m - _ASR_MODEL_MEMO["at"]) < 5.0:
+            return _ASR_MODEL_MEMO["ok"]
+        ok = bool((pages.asr_model_check(e) or {}).get("ok"))
+        _ASR_MODEL_MEMO["key"] = m_dir
+        _ASR_MODEL_MEMO["at"] = now_m
+        _ASR_MODEL_MEMO["ok"] = ok
+        return ok
     url = str(e.get("base_url") or "").strip()
     return e.get("type") == "openai" and not config_store.is_placeholder(url) and url.startswith(("http://", "https://"))
 
@@ -82,7 +100,7 @@ def describe(merged: dict) -> dict:
         "tts": {
             "selected": selected,
             "engines": [{"id": i, "label": label, "note": note} for i, label, note in ENGINES if engine_ready(merged, i)],
-            "voice": str(_entry(merged, "TTS", selected).get("voice") or ""),
+            "voice": str(_entry(merged, "TTS", selected).get("private_voice") or _entry(merged, "TTS", selected).get("voice") or ""),
             "edge": {
                 "voice": str(edge.get("voice") or "zh-CN-XiaoxiaoNeural"),
                 "rate": max(-50, min(50, _int(edge.get("rate"), 0))),
@@ -92,7 +110,7 @@ def describe(merged: dict) -> dict:
             "edge_voices": catalog.EDGE_VOICES,
             "openai": {"speed": round(max(0.5, min(2.0, _float(_entry(merged, "TTS", "OpenAITTS").get("speed"), 1.0))), 1)},
         },
-        "weather_city": str(_entry(merged, "plugins", "get_weather").get("location") or ""),
+        "weather_city": str(_entry(merged, "plugins", "get_weather").get("location") or merged.get("weather_city") or ""),
         "asr": {
             "selected": asr,
             "engines": [{"id": i, "label": label, "note": note} for i, label, note in ASR_ENGINES if asr_ready(merged, i)],
@@ -194,7 +212,9 @@ def save(values: dict, merged: dict, path=None) -> dict:
     todo = plan(values, merged)
     changed, sections = [], set()
     with config_store._WRITE_LOCK:
-        fresh = config_store.load_merged(custom_path=path) if path else config_store.load_merged()
+        fresh = config_store.load_merged_readonly(custom_path=path) if path else config_store.load_merged_readonly()
+        if isinstance(fresh, dict) and (fresh.get("TTS") or fresh.get("ASR") or fresh.get("VAD")):
+            todo = plan(values, fresh)
         pending = []
         for p, v, section in todo:
             cur = fresh

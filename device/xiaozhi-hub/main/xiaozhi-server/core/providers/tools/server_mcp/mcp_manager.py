@@ -77,7 +77,7 @@ class ServerMCPManager:
 
     async def initialize_servers(self) -> None:
         """初始化所有MCP服务"""
-        config = self.load_config()
+        config = await asyncio.to_thread(self.load_config)
         tasks = []
         for name, srv_config in config.items():
             if not isinstance(srv_config, dict) or (not srv_config.get("command") and not srv_config.get("url")):
@@ -155,10 +155,7 @@ class ServerMCPManager:
                     else:
                         new_client = None
                         try:
-                            # 关闭旧的连接
-                            await target_client.cleanup()
-
-                            # 重新初始化客户端
+                            # 先建立并验证新连接，成功后再替换与关闭旧连接，避免重连失败时破坏 self.clients 中的实例
                             config = self.load_config()
                             if client_name in config and isinstance(config[client_name], dict):
                                 new_client = ServerMCPClient(config[client_name])
@@ -166,9 +163,14 @@ class ServerMCPManager:
                                     new_client.initialize(logging_callback=self.logging_callback),
                                     timeout=10,
                                 )
+                                old_client = target_client
                                 self.clients[client_name] = new_client
                                 target_client = new_client
                                 new_client = None
+                                try:
+                                    await old_client.cleanup()
+                                except Exception:
+                                    pass
                                 self.tools = []
                                 for cli_obj in self.clients.values():
                                     self.tools.extend(cli_obj.get_available_tools())
