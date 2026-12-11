@@ -5238,6 +5238,18 @@ function switchQrMode(m) {
   startQr();
 }
 
+function holdSaverForQr() {
+  if (window.parent === window) return;
+  const tell = on => { try { window.parent.postMessage({ ts: 'sub', cmd: 'saverHold', on }, '*'); } catch (e) {} };
+  const mine = qrTimer;
+  tell(true);
+  const t = setInterval(() => {
+    if (qrTimer === mine && currentQrsig) return;
+    clearInterval(t);
+    if (!qrTimer) tell(false);
+  }, 1000);
+}
+
 async function startQr() {
   if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
   const reqSeq = ++qrReqSeq;
@@ -5316,6 +5328,7 @@ async function startQr() {
     }
     } catch (e) {} finally { qrBusy = false; }
   }, 2000);
+  holdSaverForQr();
 }
 
 

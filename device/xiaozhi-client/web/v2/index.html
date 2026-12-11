@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>小智</title>
-<script>try{if(localStorage.getItem('ts.theme')==='light')document.documentElement.classList.add('ts-light')}catch(e){}</script>
+<script>try{if(localStorage.getItem('ts.theme')==='light')document.documentElement.classList.add('ts-light');if(localStorage.getItem('ts.orientMode')==='portrait')document.documentElement.classList.add('ts-portrait')}catch(e){}</script>
 <link rel="stylesheet" href="/static/v2/app.css">
 </head>
 <body data-state="idle">
@@ -18,13 +18,14 @@
     <button type="button" data-go="wake"><i class="xz"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/></svg></i>小智</button>
     <button type="button" data-go="8091"><i class="mu"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></i>音乐</button>
     <button type="button" data-go="8092"><i class="sv"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="7" rx="2"/><rect x="4" y="13" width="16" height="7" rx="2"/><path d="M8 7.5h.01M8 16.5h.01M12 7.5h4M12 16.5h4"/></svg></i>服务器</button>
+    <button type="button" data-go="8096"><i class="vi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 16l-2 4M16 16l2 4M7.5 12.5l3.5-4.5 3 2.5 3-3.5"/></svg></i>AI讲题</button>
     <button type="button" data-go="settings"><i class="gr"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"/><circle cx="16" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg></i>设置</button>
   </div>
 </div>
 
 <div class="sheet" id="sheet">
   <div class="sheet-bar">
-    <button class="back" id="sheetClose"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+    <button class="back" id="sheetClose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
     <h2>选择模型</h2><p>换了以后新的提问由它回答，各自保留对话</p>
   </div>
   <div class="grid" id="grid"></div>
@@ -33,7 +34,7 @@
 <!-- 设置：一个入口管全部参数。左边分类，右边内容；小智自己的（app.js）和整机的（settings.js）都在这里 -->
 <div class="sheet" id="settings">
   <div class="sheet-bar">
-    <button class="back" id="settingsClose"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+    <button class="back" id="settingsClose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
     <h2>设置</h2><span class="sp"></span><span class="save-pill" id="setSavePill" aria-live="polite"></span><span class="sheet-clock" id="setClock">--:--</span>
   </div>
   <div class="set-body">
@@ -48,6 +49,7 @@
       <button data-sec="weather"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17 18.5H8.5a5 5 0 1 1 1.2-9.9 6 6 0 0 1 11 3.2A3.5 3.5 0 0 1 17 18.5z"/></svg></i>天气</button>
       <button data-sec="music"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18V6l11-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="17.5" cy="16" r="2.5"/></svg></i>音乐</button>
       <div class="set-sep" aria-hidden="true"></div>
+      <button data-sec="plugins"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.8"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.8"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.8"/></svg></i>插件</button>
       <button data-sec="sys"><i><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v5.5M12 7.5h.01"/></svg></i>系统</button>
     </nav>
     <div class="panel" id="settingsPanel">
@@ -88,6 +90,26 @@
               <button type="button" data-orient-btn="landscape">横版</button>
             </div></div>
         </div>
+        <div class="grp">屏保</div>
+        <div class="box" id="saverCard">
+          <div class="rw"><div class="lb"><b>屏保总开关</b><span id="svNote"></span></div>
+            <button class="switch" id="svSwitch" role="switch" aria-checked="true" aria-label="屏保总开关"><i></i></button></div>
+          <div class="rw" id="svStyleRow"><div class="lb"><b>屏保样式</b><span>选「纯黑」不显示时钟，直接熄屏</span></div>
+            <div class="sv-style-ctl">
+              <div class="seg" id="svStyleSeg" role="group" aria-label="屏保样式">
+                <button type="button" data-sv-style="classic">大时钟</button>
+                <button type="button" data-sv-style="flip">翻页时钟</button>
+                <button type="button" data-sv-style="black">纯黑</button>
+              </div>
+              <button type="button" class="bt sv-prev-btn" id="svPreviewBtn">预览</button>
+            </div></div>
+          <div class="rw col" id="svMinutesRow"><div class="lb"><b>无操作进入屏保</b></div>
+            <div class="opts five" id="svMinutes">
+              <button type="button" data-m="1">1 分钟</button><button type="button" data-m="2">2 分钟</button><button type="button" data-m="3">3 分钟</button><button type="button" data-m="5">5 分钟</button><button type="button" data-m="10">10 分钟</button>
+            </div></div>
+          <div class="rw" id="svNightRow"><div class="lb"><b>夜间关灯自动熄屏</b><span>深夜或关灯后不显示屏保，直接熄屏</span></div>
+            <button class="switch" id="svNightSwitch" role="switch" aria-checked="true" aria-label="夜间关灯自动熄屏"><i></i></button></div>
+        </div>
         <div class="grp">熄屏</div>
         <div class="box">
           <div class="rw"><div class="lb"><b>自动熄屏</b><span id="offNote"></span></div>
@@ -96,7 +118,7 @@
             <button data-m="1">1 分钟</button><button data-m="3">3 分钟</button><button data-m="5">5 分钟</button><button data-m="10">10 分钟</button><button data-m="30">30 分钟</button>
           </div></div>
         </div>
-        <p class="note">碰一下屏幕、走近或叫「你好小智」就亮。</p>
+        <p class="note">屏保时左右滑动可切样式，轻触返回；碰一下屏幕、走近或叫「你好小智」就亮。</p>
       </section>
 
       <section class="sec" data-sec="sound">
@@ -128,20 +150,35 @@
       </section>
 
       <section class="sec" data-sec="net">
-        <div class="grp">Wi-Fi 网络<small>点选下方网络输入密码即可连接</small></div>
-        <div class="box" id="wifiCard">
-          <div class="rw">
-            <div class="lb"><b>当前 Wi-Fi</b><span id="wifiSub">正在读取…</span></div>
-            <button class="bt" type="button" id="netWifiScanBtn">刷新</button>
-            <button class="bt" type="button" id="netWifiHiddenBtn">手动添加</button>
-            <button class="bt solid" type="button" id="wifiBtn">全屏选网</button>
+        <div class="grp">当前网络<small>查看 IP、DNS 与网络代理状态</small></div>
+        <div class="box pad" id="wifiCard">
+          <div class="net-cur-hd">
+            <i class="net-cur-ico" id="netCurIcon"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M3 9.5a13 13 0 0 1 18 0M6.3 13a8.4 8.4 0 0 1 11.4 0M9.5 16.3a3.8 3.8 0 0 1 5 0"/><circle cx="12" cy="19.5" r=".8" fill="currentColor"/></svg></i>
+            <div class="net-cur-txt"><b id="netCurSsid">正在读取 Wi-Fi…</b><span id="wifiSub">正在读取网络状态…</span></div>
+            <span class="net-badge" id="netCurBadge">检测中</span>
+          </div>
+          <div class="net-meta-grid" id="netCurMeta" hidden>
+            <div class="net-meta-item"><small>IP 地址</small><b id="netMetaIp">—</b></div>
+            <div class="net-meta-item"><small>路由器网关</small><b id="netMetaGw">—</b></div>
+            <div class="net-meta-item"><small>DNS</small><b id="netMetaDns">—</b></div>
+          </div>
+          <div class="net-cur-acts" id="netCurActions" hidden>
+            <button class="bt" type="button" id="netDnsBtn">修改 DNS</button>
+          </div>
+        </div>
+        <div class="grp">附近 Wi-Fi<small>点选下方网络输入密码即可连接</small></div>
+        <div class="box" id="netWifiPickerCard">
+          <div class="rw net-picker-hd">
+            <div class="lb"><b>选择 Wi-Fi</b><span id="netWifiCount">正在搜索附近的网络…</span></div>
+            <div class="net-picker-btns">
+              <button class="bt" type="button" id="netWifiScanBtn">刷新</button>
+              <button class="bt" type="button" id="netWifiHiddenBtn">手动添加</button>
+            </div>
           </div>
           <div class="rw col" id="netWifiListWrap">
             <div class="net-wifi-list" id="netWifiList"><div class="w-empty">正在搜索附近的 Wi-Fi…</div></div>
           </div>
         </div>
-        <div class="grp">统一管理后台<small>大模型、语音、可视对讲、传歌与备份导出</small></div>
-        <div class="box pad" id="adminQrCard"><div class="qr"><div class="code" id="adminQr"></div><p>同一网络的手机扫码，或在浏览器打开<b id="ipNum"></b><span id="ipSub"></span></p></div></div>
       </section>
 
       <section class="sec" data-sec="voice">
@@ -149,7 +186,7 @@
         <div class="box">
           <button class="rw tap" id="setModel"><div class="lb"><b>回答用的模型</b></div><span class="val"><b id="setModelName">—</b><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
           <button class="rw tap" id="openChatSecBtn" type="button"><div class="lb"><b>近期对话记录</b><span>按模型查看问答记录，或直接打字/说话</span></div><span class="val">去对话<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
-          <button class="rw tap" id="openNetSecBtn" type="button"><div class="lb"><b>接口密钥、人设与联网搜索</b><span>手机扫码打开统一管理后台配置</span></div><span class="val">看二维码<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
+          <button class="rw tap" id="openNetSecBtn" type="button"><div class="lb"><b>接口密钥、人设与联网搜索</b><span>浏览器打开设备内网地址 :18091/admin/ 配置</span></div><span class="val">看地址<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
         <div id="voiceBody"><div class="loading">正在读取…</div></div>
         <div class="grp">清除</div>
@@ -178,6 +215,10 @@
             <div class="chips" id="chips"></div>
           </div>
           <div class="messages" id="messages"></div>
+          <form class="chat-send" id="chatSendForm">
+            <input id="chatInp" type="text" maxlength="200" placeholder="打字问小智（中文、英文都行）…" data-kb-lang="zh" enterkeyhint="send" data-kb-enter="发送" autocomplete="off" spellcheck="false">
+            <button type="submit" class="bt solid" id="chatSendBtn">发送</button>
+          </form>
         </div>
       </section>
 
@@ -214,14 +255,12 @@
               <div class="city-results" id="wxExtraRes"></div>
             </div>
           </div>
-          <div class="grp">详情</div>
-          <div class="box">
-            <button type="button" class="rw tap" data-c="open-weather"><div class="lb"><b>7 日天气与空气详情</b><span>在主页天气详情页查看温度曲线与未来预报</span></div><span class="val">打开天气<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
-          </div>
         </div>
       </section>
 
-      <section class="sec" data-sec="music"><div id="musicBody"><div class="loading">正在读取…</div></div></section>
+      <section class="sec" data-sec="music"><div id="musicBody"><div class="loading">正在读取…</div></div><div id="musicSubBox"></div></section>
+
+      <section class="sec" data-sec="plugins"><div id="pluginsBox"><div class="loading">正在读取插件…</div></div></section>
 
       <section class="sec" data-sec="sys">
         <div class="grp">这台设备</div>
@@ -231,7 +270,7 @@
           <div class="upd" id="upd">
             <div class="rw"><div class="lb"><b id="updTitle">系统版本</b><span id="updSub"></span></div></div>
           </div>
-          <button class="rw tap" id="openBackupHintBtn" type="button"><div class="lb"><b>配置备份导出与恢复</b><span>在统一管理后台导出脱敏/完整备份包</span></div><span class="val">去扫码<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
+          <button class="rw tap" id="openBackupHintBtn" type="button"><div class="lb"><b>配置备份导出与恢复</b><span>在统一管理后台导出脱敏/完整备份包</span></div><span class="val">看地址<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 5l7 7-7 7"/></svg></span></button>
         </div>
         <div class="grp">重启和关机<small>点两下确认</small></div>
         <div class="box">
@@ -249,7 +288,7 @@
 <div class="sheet wifi" id="wifi">
   <section class="w-pane" id="wList">
     <div class="sheet-bar">
-      <button class="back" id="wClose"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <button class="back" id="wClose"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
       <h2>选择 Wi-Fi</h2><p id="wListSub">点选网络输入密码连接，已保存的网络可直接连</p><span class="sp"></span>
       <button class="close" id="wScan" aria-label="刷新">
         <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5"/></svg></button>
@@ -259,18 +298,60 @@
   </section>
   <section class="w-pane" id="wJoin">
     <div class="sheet-bar">
-      <button class="back" id="wBack"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <button class="back" id="wBack"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
       <h2 id="wJoinTitle">连接</h2><p id="wJoinHint"></p>
     </div>
     <div class="w-form">
       <label class="w-field" id="wFieldSsid"><span>网络名称</span>
         <input id="wSsid" type="text" placeholder="输入 Wi-Fi 名称（SSID）" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
       <label class="w-field" id="wFieldPw"><span>密码</span>
-        <input id="wPw" type="password" maxlength="63" data-kb-enter="连接" autocomplete="off" spellcheck="false">
+        <input id="wPw" type="password" maxlength="64" data-kb-enter="连接" data-ts-num="1" autocomplete="off" spellcheck="false">
         <button class="w-eye" id="wEye" type="button">显示</button></label>
+      <div class="w-info-box" id="wInfoBox" hidden>
+        <div class="w-info-grid">
+          <div class="w-info-item"><small>IP 地址</small><b id="wInfoIp">—</b></div>
+          <div class="w-info-item"><small>路由器网关</small><b id="wInfoGw">—</b></div>
+          <div class="w-info-item"><small>DNS 服务器</small><b id="wInfoDns">—</b></div>
+        </div>
+        <div class="w-actions">
+          <button class="bt" type="button" id="wOpenDns">修改 DNS</button>
+        </div>
+      </div>
       <div class="w-msg" id="wMsg"></div>
       <div class="w-actions"><button class="bt solid" id="wJoinBtn">连接</button>
         <button class="bt" id="wForget">忘记这个网络</button></div>
+    </div>
+  </section>
+  <section class="w-pane" id="wDns">
+    <div class="sheet-bar">
+      <button class="back" type="button" id="wDnsBack"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>返回</button>
+      <h2>修改 DNS</h2><p id="wDnsSub"></p>
+    </div>
+    <div class="w-form">
+      <div class="seg wide" id="wDnsModeSeg" role="group" aria-label="DNS 获取方式">
+        <button type="button" data-dns-mode="auto">自动获取 (DHCP)</button>
+        <button type="button" data-dns-mode="manual">手动设置</button>
+      </div>
+      <div class="w-note" id="wDnsEffective">当前生效 DNS：—</div>
+      <div class="w-subsec" id="wDnsManualBox" hidden>
+        <div class="w-presets" id="wDnsPresets">
+          <button type="button" data-dns1="223.5.5.5" data-dns2="223.6.6.6"><b>阿里 DNS</b><small>223.5.5.5 · 223.6.6.6</small></button>
+          <button type="button" data-dns1="119.29.29.29" data-dns2="182.254.116.116"><b>腾讯 DNSPod</b><small>119.29.29.29 · 182.254.116.116</small></button>
+          <button type="button" data-dns1="114.114.114.114" data-dns2="114.114.115.115"><b>114 DNS</b><small>114.114.114.114 · 114.114.115.115</small></button>
+          <button type="button" data-dns1="1.1.1.1" data-dns2="8.8.8.8"><b>Cloudflare / Google</b><small>1.1.1.1 · 8.8.8.8</small></button>
+        </div>
+        <label class="w-field"><span>首选 DNS</span>
+          <input id="wDns1" type="text" maxlength="45" placeholder="例如 223.5.5.5 或 2400:3200::1" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
+        <label class="w-field"><span>备用 DNS</span>
+          <input id="wDns2" type="text" maxlength="45" placeholder="可选，例如 119.29.29.29" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
+        <label class="w-field"><span>第三个 DNS</span>
+          <input id="wDns3" type="text" maxlength="45" placeholder="可选" data-kb-enter="保存" autocomplete="off" spellcheck="false"></label>
+      </div>
+      <div class="w-msg" id="wDnsMsg"></div>
+      <div class="w-actions">
+        <button class="bt" type="button" id="wDnsTestBtn" hidden>测试 DNS</button>
+        <button class="bt solid" type="button" id="wDnsSaveBtn">保存并生效</button>
+      </div>
     </div>
   </section>
 </div>
