@@ -451,7 +451,7 @@
   .prog-row .time-lbl { font-size: 13.5px; min-width: 46px; color: var(--muted); }
   .prog-row .time-lbl:first-child { text-align: right; }
   .prog-row .time-lbl b { color: var(--text); }
-  .prog-track { position: relative; left: auto; right: auto; top: auto; flex: 1; height: 30px; }
+  .prog-track { position: relative; left: auto; right: auto; top: auto; flex: 1; height: 48px; }
   .prog-bg { height: 6px; border-radius: 3px; background: rgba(255,255,255,0.1); }
   .prog-fill { border-radius: 3px; }
   .prog-thumb { width: 18px; height: 18px; margin-left: -9px; }
@@ -1339,28 +1339,7 @@ html[data-theme="light"] .row-dur.live-tag { background: #f5d0d0; color: #a82424
 /* ===== 2026-11-18 Claude 第四轮：正在播放卡片里很长的歌手/电台名显示省略号，不再超出卡片被硬切 ===== */
 .badge-row .song-artist { display: block; min-width: 0; max-width: 100%; }
 
-/* ===== 2026-11-20 Claude 竖版：机器竖起来时外层把音乐页转成 800×1280，这里按竖屏重新排（横屏样式不变）=====
-   左边一列导航不变；右边上面是正在播放和歌词，下面是歌单；最下面三行：进度、播放键、模式和音量。 */
-@media (orientation: portrait) {
-  body { grid-template-columns: 94px minmax(0, 1fr); grid-template-rows: 440px minmax(0, 1fr) 176px; }
-  .rail { grid-column: 1; grid-row: 1 / 3; }
-  .np { grid-column: 2; grid-row: 1; border-right: none; border-bottom: 1px solid var(--line); contain: layout paint; }
-  .right-pane { grid-column: 2; grid-row: 2; }
-  .bottom-bar { contain: layout paint; grid-column: 1 / -1; grid-row: 3; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); grid-template-rows: 36px 76px 52px; padding: 4px 14px 10px; row-gap: 2px; column-gap: 10px; }
-  .prog-row { grid-column: 1 / -1; grid-row: 1; }
-  .main-ctrls { grid-column: 1 / -1; grid-row: 2; justify-content: center; gap: 22px; }
-  .bb-left { grid-column: 1; grid-row: 3; gap: 6px; min-width: 0; overflow: hidden; }
-  .bb-left .mode-btn { padding: 0 10px; font-size: 15px; font-weight: 400; gap: 5px; }
-  .vol-row { grid-column: 2; grid-row: 3; min-width: 0; gap: 8px; }
-  .vol-slider { width: 100%; min-width: 80px; flex: 1; }
-  .touch-kbd, .numpad { touch-action: manipulation; }
-}
 
-/* 搜索时把歌词收起来，给键盘和搜索结果多留地方 */
-@media (orientation: portrait) {
-  body:has(#viewSearch.active) { grid-template-rows: 186px minmax(0, 1fr) 176px; }
-  body:has(#viewSearch.active) .np .lyrics-stage { display: none; }
-}
 html.ts-rot, html.ts-rot * { touch-action: none !important; }
 .pl-cover .pl-src {
   position: absolute; left: 6px; top: 6px; padding: 2px 6px; border-radius: 6px;
@@ -1389,29 +1368,36 @@ html[data-theme="light"] .vip-tag.ncm { background: #f6d3d1; color: #a32620; }
 .acc-prompt-card .apc-title { font-size: 16px; font-weight: 700; color: var(--text); }
 .acc-prompt-card .apc-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
 
-/* ===== 2026-11-24 Apple Music (iOS) Fluid Bento Redesign (True Black / Pure White + #FA2D48) ===== */
+/* Music surfaces. Keep the legacy --green/--rose names for the older controls. */
 :root {
-  --bg: #000000;
-  --rail: #08080a;
-  --panel: #1c1c1e;
-  --panel-2: #2c2c2e;
-  --line: rgba(255, 255, 255, 0.08);
-  --green: #fa2d48;
-  --green-2: #e0223d;
-  --green-ink: #ffffff;
-  --gold: #d4a857;
-  --text: #ffffff;
-  --muted: rgba(255, 255, 255, 0.68);
-  --dim: rgba(255, 255, 255, 0.42);
-  --rose-soft: rgba(250, 45, 72, 0.14);
-  --rose-ink: #ff6b7f;
-  --rose-line: rgba(250, 45, 72, 0.34);
+  --bg: #141329;
+  --rail: #211e39;
+  --panel: #211e39;
+  --panel-2: #322e4d;
+  --line: rgba(218, 211, 252, 0.16);
+  --music-accent: #b8a7fa;
+  --music-ink: #141329;
+  --green: var(--music-accent);
+  --green-2: #cdbfff;
+  --green-ink: var(--music-ink);
+  --gold: #e6c27c;
+  --text: #f4f1fc;
+  --muted: #b7b3cd;
+  --dim: #9792ae;
+  --rose-soft: rgba(184, 167, 250, 0.14);
+  --rose-ink: #d4c9ff;
+  --rose-line: rgba(184, 167, 250, 0.32);
+  --heart: #ff98ac;
+  --heart-bg: rgba(255, 129, 157, 0.13);
+  --music-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.52);
 }
 body {
   background: var(--bg);
   color: var(--text);
-  grid-template-columns: 98px 408px 1fr;
-  grid-template-rows: minmax(0, 1fr) 108px;
+}
+@media (orientation: landscape) {
+  body { grid-template-columns: 98px 408px minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 132px; }
+  .bottom-bar { grid-template-rows: 48px 60px; padding: 2px 24px 6px; row-gap: 2px; }
 }
 button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 ::-webkit-scrollbar-thumb { background: rgba(255, 255, 255, 0.14); }
@@ -1460,7 +1446,7 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
   color: var(--text);
   border: 1px solid var(--line);
 }
-.tab-btn.active .tab-badge { background: var(--green); color: #fff; border-color: transparent; }
+.tab-btn.active .tab-badge { background: var(--green); color: var(--green-ink); border-color: transparent; }
 .rail-clock { font-size: 19px; font-weight: 600; color: var(--muted); margin-bottom: 2px; }
 .rail-acc-btn { min-height: 54px; }
 .rail-acc-btn.active { background: var(--rose-soft); color: var(--rose-ink); }
@@ -1511,8 +1497,8 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .np-meta { width: 100%; }
 .song-name {
   margin-top: 0;
-  font-size: 26px;
-  line-height: 34px;
+  font-size: 28px;
+  line-height: 36px;
   font-weight: 700;
   letter-spacing: -0.3px;
 }
@@ -1551,22 +1537,15 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 78%, transparent 100%);
           mask-image: linear-gradient(180deg, transparent 0, #000 16%, #000 78%, transparent 100%);
 }
-.lrc-line {
-  font-size: 16.5px;
-  line-height: 1.46;
+.lrc-line, .lrc-line.active {
+  font-size: 24px;
+  line-height: 34px;
   text-align: left;
-  color: rgba(255, 255, 255, 0.58);
   padding: 7px 0;
-  font-weight: 600;
-}
-.lrc-line.past { color: rgba(255, 255, 255, 0.28); }
-.lrc-line:active { background: rgba(255, 255, 255, 0.06); border-radius: 10px; }
-.lrc-line.active {
-  color: #ffffff;
-  font-size: 20px;
-  font-weight: 700;
+  font-weight: 500;
   transform: none;
 }
+.lrc-line:active { background: var(--panel-2); border-radius: 10px; }
 .lrc-line.active::before { display: none !important; content: none !important; }
 
 /* Right Content Pane */
@@ -1583,13 +1562,13 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 }
 .sec-title { font-size: 22px; font-weight: 700; color: var(--text); letter-spacing: -0.3px; }
 .btn-green, .btn-ghost {
-  height: 44px;
+  height: 48px;
   padding: 0 18px;
   border-radius: 999px;
   font-size: 15px;
   font-weight: 600;
 }
-.btn-green { background: var(--green); color: #fff; }
+.btn-green { background: var(--green); color: var(--green-ink); box-shadow: none; }
 .btn-green:active { background: var(--green-2); }
 .btn-ghost { background: var(--panel); border: 1px solid var(--line); color: var(--text); }
 .btn-ghost:active { background: var(--panel-2); }
@@ -1616,7 +1595,7 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 }
 .song-list::-webkit-scrollbar { width: 0; display: none; }
 .song-row {
-  min-height: 60px;
+  min-height: 68px;
   padding: 7px 14px 7px 8px;
   border-radius: 14px;
   transition: background-color 0.14s ease, transform 0.1s ease;
@@ -1627,25 +1606,25 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .song-row.playing .row-title { color: var(--rose-ink); }
 .eq b { background: var(--green); }
 .row-thumb { border-radius: 10px; background: var(--panel); }
-.row-title { font-size: 16px; font-weight: 600; }
-.row-sub { font-size: 13.5px; color: var(--muted); }
+.row-title { font-size: 18px; font-weight: 600; }
+.row-sub { font-size: 16px; color: var(--muted); }
 .load-more { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
 
 /* Search & Keyboard */
 .search-src-row { display: none !important; }
 .search-input {
-  height: 46px;
+  height: 48px;
   border-radius: 999px;
   background: var(--panel);
   border: 1px solid var(--line);
 }
 .search-input:focus { border-color: var(--green); }
 .search-bar .btn-green, .search-bar .btn-ghost, .search-bar .btn-voice {
-  height: 46px;
+  height: 48px;
   border-radius: 999px;
 }
 .btn-voice { background: var(--rose-soft); color: var(--rose-ink); border: 1px solid var(--rose-line); }
-.btn-voice:active { background: var(--green); color: #fff; }
+.btn-voice:active { background: var(--green); color: var(--green-ink); }
 .singer-ava {
   background: var(--panel) !important;
   color: var(--rose-ink) !important;
@@ -1657,7 +1636,7 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
   border-color: var(--green);
   color: var(--rose-ink);
 }
-.kbd-key.go { background: var(--green); color: #fff; }
+.kbd-key.go { background: var(--green); color: var(--green-ink); }
 .sug-badge { background: var(--rose-soft); color: var(--rose-ink); }
 
 /* Account & Centered NetEase Login */
@@ -1690,12 +1669,9 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .bottom-bar {
   background: var(--rail);
   border-top: 1px solid var(--line);
-  grid-template-rows: 28px 1fr;
-  padding: 4px 24px 10px;
-  row-gap: 4px;
   align-items: center;
 }
-.prog-row { height: 28px; }
+.prog-row { height: 48px; }
 .prog-bg { height: 6px; border-radius: 999px; background: var(--panel-2); }
 .prog-fill { background: var(--green); border-radius: 999px; }
 .prog-thumb {
@@ -1706,8 +1682,8 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
   border: 2.5px solid var(--green);
 }
 .mode-btn {
-  height: 42px;
-  padding: 0 14px;
+  height: 48px;
+  padding: 0 10px;
   border-radius: 999px;
   background: var(--panel);
   border: 1px solid var(--line);
@@ -1723,8 +1699,8 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .status-hint { display: none !important; }
 .main-ctrls { gap: 18px; }
 .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
-  width: 46px;
-  height: 46px;
+  width: 52px;
+  height: 52px;
   background: var(--panel);
   border: 1px solid var(--line);
 }
@@ -1732,22 +1708,22 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
   width: 56px;
   height: 56px;
   background: var(--green);
-  color: #ffffff;
+  color: var(--green-ink);
   border-color: transparent;
-  box-shadow: 0 8px 22px rgba(250, 45, 72, 0.34);
+  box-shadow: var(--music-shadow);
 }
 .ctrl-btn.play-main.is-playing {
   background: var(--green);
-  color: #ffffff;
+  color: var(--green-ink);
 }
 .vol-btn {
-  width: 42px;
-  height: 42px;
+  width: 48px;
+  height: 48px;
   border-radius: 50%;
   background: var(--panel);
   border: 1px solid var(--line);
 }
-.vol-btn:active { background: var(--green); color: #fff; }
+.vol-btn:active { background: var(--green); color: var(--green-ink); }
 .vol-slider::-webkit-slider-runnable-track {
   height: 6px;
   border-radius: 999px;
@@ -1760,31 +1736,30 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 #sleepMenu .slp-opt { background: var(--panel-2); border-color: transparent; border-radius: 16px; }
 #sleepMenu .slp-opt.active { background: var(--rose-soft); border-color: var(--green); color: var(--rose-ink); }
 
-/* Light Theme Override (Apple Music Pure White + #FA2D48) */
 html[data-theme="light"] {
-  --bg: #ffffff;
-  --rail: #f7f7fa;
-  --panel: #f2f2f7;
-  --panel-2: #e5e5ea;
-  --line: rgba(60, 60, 67, 0.10);
-  --green: #fa2d48;
-  --green-2: #e0223d;
-  --green-ink: #ffffff;
-  --gold: #b45309;
-  --text: #1c1c1e;
-  --muted: #6c6c70;
-  --dim: #8e8e93;
-  --rose-soft: rgba(250, 45, 72, 0.10);
-  --rose-ink: #d91c38;
-  --rose-line: rgba(250, 45, 72, 0.28);
+  --bg: #eaf0f8;
+  --rail: #fafcff;
+  --panel: #fafcff;
+  --panel-2: #dae4f2;
+  --line: rgba(38, 62, 107, 0.15);
+  --music-accent: #315dbd;
+  --music-ink: #fff;
+  --green: var(--music-accent);
+  --green-2: #274b9c;
+  --green-ink: var(--music-ink);
+  --gold: #8a5409;
+  --text: #18243a;
+  --muted: #4d5f77;
+  --dim: #5d6e85;
+  --rose-soft: rgba(49, 93, 189, 0.10);
+  --rose-ink: #294f9d;
+  --rose-line: rgba(49, 93, 189, 0.24);
+  --heart: #ad2753;
+  --heart-bg: #fce6ed;
+  --music-shadow: 0 10px 26px -14px rgba(29, 48, 87, 0.19);
 }
-html[data-theme="light"] body {
-  background: linear-gradient(155deg, #eef2f9 0%, #f3f5f9 52%, #f7f2f4 100%);
-}
-html[data-theme="light"] .np {
-  background: #ffffff;
-  box-shadow: 0 4px 20px rgba(15, 23, 42, 0.05), 0 0 0 1px var(--line);
-}
+html[data-theme="light"] body { background: var(--bg); }
+html[data-theme="light"] .np { background: var(--panel); }
 html[data-theme="light"] .np-bg { opacity: 0.34; filter: blur(26px) saturate(1.55); }
 html[data-theme="light"] .np-shade {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0.34) 0%, rgba(255, 255, 255, 0.72) 52%, rgba(255, 255, 255, 0.90) 100%);
@@ -1800,9 +1775,7 @@ html[data-theme="light"] .disc-cover {
   box-shadow: 0 14px 34px rgba(15, 23, 42, 0.14);
 }
 html[data-theme="light"] .lyrics-box { background: transparent; }
-html[data-theme="light"] .lrc-line { color: rgba(28, 28, 30, 0.56); }
-html[data-theme="light"] .lrc-line.past { color: rgba(28, 28, 30, 0.28); }
-html[data-theme="light"] .lrc-line.active { color: #1c1c1e; }
+
 html[data-theme="light"] .lrc-line:active { background: var(--panel-2); }
 html[data-theme="light"] .tab-btn.active,
 html[data-theme="light"] .rail-acc-btn.active {
@@ -1825,16 +1798,13 @@ html[data-theme="light"] .load-more {
   box-shadow: 0 2px 12px rgba(15, 23, 42, 0.04), 0 0 0 1px var(--line);
 }
 html[data-theme="light"] .np-head { box-shadow: none; background: transparent; }
-html[data-theme="light"] .bottom-bar { background: #ffffff; border-top-color: var(--line); }
+html[data-theme="light"] .bottom-bar { background: var(--rail); border-top-color: var(--line); }
 html[data-theme="light"] .ctrl-btn.play-main,
 html[data-theme="light"] .ctrl-btn.play-main.is-playing {
-  background: #fa2d48;
-  color: #ffffff;
-  box-shadow: 0 8px 20px rgba(250, 45, 72, 0.26);
+  background: var(--music-accent);
+  color: var(--music-ink);
+  box-shadow: var(--music-shadow);
 }
-html[data-theme="light"] .mode-btn.like-nav.liked { background: var(--rose-soft); color: var(--rose-ink); border-color: var(--rose-line); }
-html[data-theme="light"] .mode-btn.like-nav svg,
-html[data-theme="light"] #favHud svg.i { color: var(--green); }
 html[data-theme="light"] .vol-slider::-webkit-slider-runnable-track {
   background: linear-gradient(90deg, var(--green) 0 var(--v, 55%), var(--panel-2) var(--v, 55%) 100%);
 }
@@ -1852,7 +1822,7 @@ html[data-theme="light"] .acc-setting-card p { color: var(--muted); }
 html[data-theme="light"] .kbd-key.fn,
 html[data-theme="light"] .kbd-key.lang,
 html[data-theme="light"] .kbd-key.space { background: var(--panel-2); }
-html[data-theme="light"] .kbd-key.go { background: var(--green); color: #fff; }
+html[data-theme="light"] .kbd-key.go { background: var(--green); color: var(--green-ink); }
 html[data-theme="light"] .kbd-cand.primary,
 html[data-theme="light"] .kbd-key.space.has-py,
 html[data-theme="light"] .kbd-key.fn.on,
@@ -2036,27 +2006,15 @@ html[data-theme="light"] .th-cover {
 }
 .th-lyrics-box::-webkit-scrollbar { width: 0; display: none; }
 .th-lrc-line {
-  font-size: 23px;
-  line-height: 1.46;
-  font-weight: 600;
-  color: rgba(255, 255, 255, 0.58);
+  font-size: 32px;
+  line-height: 45px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
   padding: 10px 8px;
   border-radius: 14px;
   cursor: pointer;
-  transition: color 0.25s ease, font-size 0.22s ease;
 }
-.th-lrc-line.past { color: rgba(255, 255, 255, 0.28); }
-.th-lrc-line:active { background: rgba(255, 255, 255, 0.06); }
-.th-lrc-line.active {
-  font-size: 34px;
-  line-height: 1.34;
-  font-weight: 700;
-  color: #ffffff;
-}
-html[data-theme="light"] .th-lrc-line { color: rgba(28, 28, 30, 0.56); }
-html[data-theme="light"] .th-lrc-line.past { color: rgba(28, 28, 30, 0.28); }
-html[data-theme="light"] .th-lrc-line:active { background: rgba(60, 60, 67, 0.06); }
-html[data-theme="light"] .th-lrc-line.active { color: #1c1c1e; }
+.th-lrc-line:active { background: var(--panel-2); }
 .th-dock {
   flex-shrink: 0;
   padding: 8px 52px 20px;
@@ -2080,7 +2038,8 @@ html[data-theme="light"] .th-lrc-line.active { color: #1c1c1e; }
 .th-time.r { text-align: right; }
 .th-prog-track {
   flex: 1;
-  height: 28px;
+  height: 48px;
+  touch-action: none;
   display: flex;
   align-items: center;
   cursor: pointer;
@@ -2128,12 +2087,12 @@ html[data-theme="light"] .th-btn {
   width: 64px;
   height: 64px;
   background: var(--green);
-  color: #ffffff;
+  color: var(--green-ink);
   border-color: transparent;
-  box-shadow: 0 10px 26px rgba(250, 45, 72, 0.36);
+  box-shadow: var(--music-shadow);
 }
 .th-btn.main svg.i { width: 28px; height: 28px; }
-.th-btn.liked { background: var(--rose-soft); border-color: var(--rose-line); color: var(--green); }
+
 #theaterOverlay.zen .th-top-left,
 #theaterOverlay.zen .th-dock {
   opacity: 0;
@@ -2164,137 +2123,66 @@ html[data-theme="light"] .th-btn {
   unicode-range: U+2d, U+2f-3a, U+b0;
 }
 
-/* Global typography: HarmonyOS Sans SC + LXGW WenKai lyrics + TSRoundedClock digits */
-body {
-  font-family: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
-  background:
-    radial-gradient(ellipse 56% 48% at 22% 18%, rgba(92, 57, 118, 0.52) 0%, transparent 66%),
-    radial-gradient(ellipse 48% 44% at 82% 24%, rgba(224, 110, 186, 0.18) 0%, transparent 62%),
-    radial-gradient(ellipse 56% 50% at 62% 90%, rgba(78, 47, 106, 0.34) 0%, transparent 66%),
-    linear-gradient(180deg, #352154 0%, #26194a 36%, #1b133e 70%, #120d2c 100%) !important;
-}
-.rail-clock, .th-clock, .prog-row .time-lbl, .prog-row .time-lbl b {
+/* Use a constant line box while lyrics advance; only the current line gets WenKai. */
+body { font-family: "HarmonyOS Sans SC", "Noto Sans CJK SC", "PingFang SC", -apple-system, sans-serif; }
+.rail-clock, .th-clock, .prog-row .time-lbl, .prog-row .time-lbl b, .th-time {
   font-family: 'TSRoundedClock', 'HarmonyOS Sans SC', sans-serif;
 }
-.lrc-line, .th-lrc-line {
-  font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif;
+.lrc-line, .th-lrc-line, html[data-theme="light"] .lrc-line {
+  font-family: inherit;
+  color: var(--muted);
+  transition: color 160ms ease;
 }
-
-/* Floating Liquid Glass Left Rail */
-.rail {
-  margin: 12px 0 12px 12px;
+.lrc-line.past, .th-lrc-line.past, html[data-theme="light"] .lrc-line.past { color: var(--dim); }
+.lrc-line.active, .th-lrc-line.active, html[data-theme="light"] .lrc-line.active {
+  color: var(--text);
+  font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif;
+  font-weight: 700;
+}
+.rail, .np, .bottom-bar {
+  border: 1px solid var(--line);
   border-radius: 28px;
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(27, 21, 56, 0.66) 100%);
-  border: 1px solid rgba(220, 200, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.30), 0 12px 26px -10px rgba(8, 4, 22, 0.54);
 }
-.home-btn {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
-}
-.tab-btn.active, .rail-acc-btn.active {
-  border: 1px solid rgba(250, 45, 72, 0.36);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 6px 16px -6px rgba(250, 45, 72, 0.36);
-}
-
-/* Floating Now Playing Liquid Glass Stage */
+.rail { margin: 12px 0 12px 12px; }
 .np {
   margin: 12px 0 12px 12px;
-  border-radius: 28px;
-  background: linear-gradient(158deg, rgba(255, 255, 255, 0.09) 0%, rgba(24, 18, 52, 0.60) 58%, rgba(18, 13, 42, 0.72) 100%);
-  border: 1px solid rgba(220, 200, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.30), 0 16px 36px -14px rgba(8, 4, 22, 0.60);
+  background: var(--panel);
+  box-shadow: var(--music-shadow);
 }
-.disc-cover, .th-cover {
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  border-radius: 22px;
+.bottom-bar { margin: 0 14px 12px; box-shadow: var(--music-shadow); }
+.tab-btn.active, .rail-acc-btn.active, .song-row.playing { box-shadow: inset 0 0 0 1px var(--rose-line); }
+.mode-btn.like-nav.liked, .th-ctrls .th-btn.liked,
+html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-ctrls .th-btn.liked {
+  color: var(--heart);
+  border-color: transparent;
+  background: var(--heart-bg);
 }
-.song-artist, .np-state-tag, .q-badge {
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18);
+.mode-btn.like-nav.liked svg.i, html[data-theme="light"] .mode-btn.like-nav.liked svg.i { color: inherit; }
+
+/* ===== 2026-11-20 Claude 竖版：机器竖起来时外层把音乐页转成 800×1280，这里按竖屏重新排（横屏样式不变）=====
+   左边一列导航不变；右边上面是正在播放和歌词，下面是歌单；最下面三行：进度、播放键、模式和音量。 */
+@media (orientation: portrait) {
+  body { grid-template-columns: 94px minmax(0, 1fr); grid-template-rows: 440px minmax(0, 1fr) 192px; }
+  .rail { grid-column: 1; grid-row: 1 / 3; }
+  .np { grid-column: 2; grid-row: 1; border-right: none; border-bottom: 1px solid var(--line); contain: layout paint; }
+  .np-inner { padding: 16px 20px 0; }
+  .np-head { flex-direction: row; align-items: center; }
+  .art, .disc-cover { width: 128px; height: 128px; }
+  .right-pane { grid-column: 2; grid-row: 2; }
+  .bottom-bar { contain: layout paint; grid-column: 1 / -1; grid-row: 3; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); grid-template-rows: 48px 66px 56px; padding: 2px 14px; row-gap: 2px; column-gap: 10px; }
+  .prog-row { grid-column: 1 / -1; grid-row: 1; }
+  .main-ctrls { grid-column: 1 / -1; grid-row: 2; justify-content: center; gap: 22px; }
+  .bb-left { grid-column: 1; grid-row: 3; gap: 6px; min-width: 0; overflow: hidden; }
+  .bb-left .mode-btn { padding: 0 8px; font-size: 15px; font-weight: 400; gap: 5px; }
+  .vol-row { grid-column: 2; grid-row: 3; min-width: 0; gap: 8px; }
+  .vol-slider { width: 100%; min-width: 80px; flex: 1; }
+  .touch-kbd, .numpad { touch-action: manipulation; }
 }
 
-/* Right Pane Glass Cards (keep song-row lightweight for smooth CPU scrolling) */
-.hero, .mine-empty-card, .acc-hero-card, .acc-setting-card, .card, .qr-panel, .touch-kbd, .load-more, #sleepMenu, #volHud {
-  background: linear-gradient(150deg, rgba(255, 255, 255, 0.11) 0%, rgba(27, 21, 56, 0.62) 55%, rgba(18, 13, 42, 0.72) 100%);
-  border: 1px solid rgba(220, 200, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.30), 0 14px 30px -12px rgba(8, 4, 22, 0.56);
-}
-.btn-ghost, .chip, .search-input, .mode-btn, .vol-btn, .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.30);
-}
-.song-row.playing {
-  border: 1px solid rgba(250, 45, 72, 0.32);
-}
-
-/* Floating Liquid Glass Bottom Player Capsule */
-.bottom-bar {
-  margin: 0 14px 12px;
-  border-radius: 28px;
-  background: linear-gradient(175deg, rgba(255, 255, 255, 0.13) 0%, rgba(24, 18, 52, 0.80) 100%);
-  border: 1px solid rgba(224, 204, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(242, 232, 255, 0.38), 0 14px 30px -8px rgba(8, 4, 22, 0.58);
-}
-.prog-bg { background: rgba(255, 255, 255, 0.14); }
-.prog-fill { background: linear-gradient(90deg, #fa2d48 0%, #ff7b93 100%); }
-.ctrl-btn.play-main {
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.46), 0 8px 22px rgba(250, 45, 72, 0.42);
-}
-
-/* Theater Fullscreen Liquid Glass Capsules */
-.th-pill, .th-btn {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 8px 18px -6px rgba(0, 0, 0, 0.45);
-}
-.th-ctrls .th-btn.main {
-  border: 1px solid rgba(255, 255, 255, 0.40);
-  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.50), 0 10px 26px rgba(250, 45, 72, 0.44);
-}
-
-/* Light Theme Cloud Line · 云境 Frosted Liquid Glass */
-html[data-theme="light"] body {
-  background:
-    radial-gradient(ellipse 68% 52% at 24% 18%, rgba(255, 255, 255, 0.36) 0%, transparent 66%),
-    radial-gradient(ellipse 56% 48% at 84% 88%, rgba(228, 195, 234, 0.48) 0%, transparent 64%),
-    linear-gradient(180deg, #c6e8fc 0%, #bce5fe 33%, #c9d8fc 67%, #ead2ef 100%) !important;
-}
-html[data-theme="light"] .rail,
-html[data-theme="light"] .np,
-html[data-theme="light"] .hero,
-html[data-theme="light"] .mine-empty-card,
-html[data-theme="light"] .acc-hero-card,
-html[data-theme="light"] .acc-setting-card,
-html[data-theme="light"] .card,
-html[data-theme="light"] .qr-panel,
-html[data-theme="light"] .touch-kbd,
-html[data-theme="light"] .load-more,
-html[data-theme="light"] #sleepMenu,
-html[data-theme="light"] #volHud {
-  background: linear-gradient(148deg, rgba(255, 255, 255, 0.78) 0%, rgba(250, 252, 255, 0.58) 58%, rgba(255, 255, 255, 0.70) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.86);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 26px -12px rgba(15, 23, 42, 0.14);
-}
-html[data-theme="light"] .bottom-bar {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.86) 0%, rgba(244, 247, 252, 0.78) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.90);
-  box-shadow: inset 0 1px 0 #ffffff, 0 10px 24px -8px rgba(15, 23, 42, 0.12);
-}
-html[data-theme="light"] .home-btn,
-html[data-theme="light"] .btn-ghost,
-html[data-theme="light"] .chip,
-html[data-theme="light"] .mode-btn,
-html[data-theme="light"] .vol-btn,
-html[data-theme="light"] .th-pill,
-html[data-theme="light"] .th-btn,
-html[data-theme="light"] .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.88) 0%, rgba(242, 245, 250, 0.68) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.90);
-  box-shadow: inset 0 1px 0 #ffffff, 0 4px 10px -4px rgba(15, 23, 42, 0.10);
+/* 搜索时把歌词收起来，给键盘和搜索结果多留地方 */
+@media (orientation: portrait) {
+  body:has(#viewSearch.active) { grid-template-rows: 186px minmax(0, 1fr) 192px; }
+  body:has(#viewSearch.active) .np .lyrics-stage { display: none; }
 }
 
 </style>
@@ -2448,7 +2336,7 @@ html[data-theme="light"] .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
       <div class="section-bar" style="margin-top:8px;">
         <span class="sec-title" id="curPlTitle">我的歌单</span>
         <div class="sec-actions">
-          <button class="btn-ghost btn-icon" onclick="loadMine(true)" aria-label="刷新歌单"><svg class="i"><use href="#i-refresh"/></svg></button>
+          <button class="btn-ghost btn-icon" onclick="loadMine(true, true)" aria-label="刷新歌单"><svg class="i"><use href="#i-refresh"/></svg></button>
           <button class="btn-ghost" id="btnMineGoLogin" style="display:none;" onclick="switchTab('account')"><svg class="i"><use href="#i-qr"/></svg>扫码登录</button>
           <button class="btn-ghost" onclick="shufflePlayList(myPlaylistSongs)"><svg class="i"><use href="#i-shuffle"/></svg>随机</button>
           <button class="btn-green" onclick="playCurrentList(myPlaylistSongs, 0)"><svg class="i"><use href="#i-play"/></svg>播放全部</button>
@@ -2589,14 +2477,14 @@ html[data-theme="light"] .main-ctrls .ctrl-btn:not(.small):not(.play-main) {
 
   <div class="main-ctrls">
     <button class="ctrl-btn" onclick="ctrl('prev')" aria-label="上一首"><svg class="i"><use href="#i-prev"/></svg></button>
-    <button class="ctrl-btn play-main" id="btnPlayPause" onclick="togglePlay()"><svg class="i"><use id="playIcon" href="#i-play"/></svg></button>
+    <button class="ctrl-btn play-main" id="btnPlayPause" aria-label="播放或暂停" onclick="togglePlay()"><svg class="i"><use id="playIcon" href="#i-play"/></svg></button>
     <button class="ctrl-btn" onclick="ctrl('next')" aria-label="下一首"><svg class="i"><use href="#i-next"/></svg></button>
   </div>
 
   <div class="vol-row">
-    <button class="vol-btn" onclick="adjVol(-5)"><svg class="i"><use href="#i-minus"/></svg></button>
-    <input type="range" class="vol-slider" id="volSlider" min="0" max="100" value="55" oninput="onVolSlide(this.value)">
-    <button class="vol-btn" onclick="adjVol(5)"><svg class="i"><use href="#i-plus"/></svg></button>
+    <button class="vol-btn" aria-label="降低音量" onclick="adjVol(-5)"><svg class="i"><use href="#i-minus"/></svg></button>
+    <input type="range" class="vol-slider" aria-label="音量" id="volSlider" min="0" max="100" value="55" oninput="onVolSlide(this.value)">
+    <button class="vol-btn" aria-label="提高音量" onclick="adjVol(5)"><svg class="i"><use href="#i-plus"/></svg></button>
     <span class="vol-num" id="volNum">55%</span>
   </div>
 </footer>
@@ -3489,8 +3377,7 @@ async function triggerVoiceSearch(mode = 'song') {
   }
 }
 
-async function api(path, body = null, timeoutMs = 8000) {
-  const ctrl = new AbortController();
+async function api(path, body = null, timeoutMs = 8000, ctrl = new AbortController()) {
   const timer = setTimeout(() => ctrl.abort(), timeoutMs);
   const opts = body ? {
     method: 'POST',
@@ -3578,13 +3465,9 @@ function switchTab(tab) {
     if (wasSearch) requestAnimationFrame(() => centerActiveLyric(true));
   }
   if (tab !== 'account') {
-    const anyLogged = !!((state.user_profile && state.user_profile.userId) || (state.netease_profile && state.netease_profile.userId));
-    if (anyLogged && forceShowLogin) forceShowLogin = false;
-    if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-    if (currentQrsig || qrCreating) {
-      qrReqSeq++; currentQrsig = ''; qrCreating = false;
-      const qb = document.getElementById('qrBox');
-      if (qb) qb.textContent = '正在加载二维码…';
+    if (forceShowLogin || currentQrsig || qrTimer || qrCreating || qrController) {
+      forceShowLogin = false;
+      stopQr();
     }
   } else {
     lastUiBoxMode = '';
@@ -3847,6 +3730,7 @@ async function pollStatus(force = false, allowHidden = false) {
       st.lyrics = cachedLyrics;
     }
     state = st;
+    const reloadTab = observeAccount(st);
     syncFav();
     const qLen = st.queue_len || 0;
     if (qLen !== lastQCount) {
@@ -3973,6 +3857,8 @@ async function pollStatus(force = false, allowHidden = false) {
     }
 
     updateAccountUi(st.user_profile, st.netease_profile);
+    if (reloadTab && currentTab === 'daily') loadDailyTab(true);
+    if (reloadTab && currentTab === 'fm') loadFmTab(true);
     if (typeof st.usb_sig === 'string') {
       const hasMntUsb = myUsbTracks.some(t => String(t.url || '').startsWith('/mnt/usb/'));
       if (lastUsbSig === null) {
@@ -4053,9 +3939,75 @@ function accSigOf(qqProfile, ncmProfile) {
 
 let lastQualSig = '';
 let logoutArmed = { qq: 0, netease: 0 }, logoutTimer = { qq: null, netease: null };
+let accountEpoch = 0, accountKey = null, awaitingAccount = false;
+let syncLabelTimer = 0, qrController = null;
+
+// All account-owned results are invalid after a session boundary, including A → B → A.
+// Never touch the device's playback queue, local files or the active USB selection here.
+function invalidateAccountData() {
+  ++accountEpoch;
+  ++mineReqSeq; ++plReqSeq; ++likedReqSeq; ++dailyReqSeq; ++fmReqSeq; ++favReqSeq;
+  loadingMine = false;
+  mineRetryAfter = 0;
+  mineLoadedForAcc = lastAccSig = lastUiBoxMode = '';
+  plTracksCache.clear();
+  myPlaylists = []; myPlaylistSongs = []; likedSongs = []; dailySongs = []; fmSongs = [];
+  if (selectedPlId !== 'usb') selectedPlId = '';
+  favMid = favRetryMid = '';
+  favLiked = null;
+  favBusy = false;
+  favRetryAfter = 0;
+  renderFav();
+  clearTimeout(favHudT);
+  document.getElementById('favHud')?.classList.remove('show');
+  clearTimeout(syncLabelTimer);
+  document.querySelectorAll('.sync-btn-txt').forEach(el => { el.textContent = '同步刷新歌单'; });
+  for (const platform of ['qq', 'netease']) {
+    logoutArmed[platform] = 0;
+    clearTimeout(logoutTimer[platform]);
+    resetLogoutBtn(platform);
+  }
+  for (const id of ['myPlaylistChips', 'myPlaylistSongsBox', 'likedSongsBox', 'dailySongsBox', 'fmSongsBox']) {
+    const box = document.getElementById(id);
+    if (box) { box.textContent = ''; box.scrollTop = 0; }
+  }
+  for (const [id, title] of Object.entries({
+    curPlTitle: '我的歌单', likedTitle: '我喜欢的音乐', dailyTitle: '每日推荐', fmTitle: '私人漫游'
+  })) {
+    const el = document.getElementById(id);
+    if (el) el.textContent = title;
+  }
+  cancelSuggestWork();
+  resetSearchState();
+  const grid = document.getElementById('singerGrid');
+  if (grid) grid.style.display = '';
+  forceShowLogin = false;
+  stopQr();
+}
+
+function observeAccount(st) {
+  const key = JSON.stringify([st.user_profile?.userId || '', st.netease_profile?.userId || '', st.netease_api_url || '']);
+  const changed = accountKey !== null && key !== accountKey;
+  if (changed) invalidateAccountData();
+  const reloadTab = changed || awaitingAccount;
+  accountKey = key;
+  awaitingAccount = false;
+  return reloadTab;
+}
+
+// Also rotate the epoch on re-authentication with the same ID. A status request
+// launched before login/exit completed cannot be trusted, even if it finishes later.
+async function refreshAccountSession() {
+  ++stateMutSeq;
+  invalidateAccountData();
+  awaitingAccount = true;
+  accountKey = null;
+  await pollStatus(true);
+}
 
 function updateAccountUi(profile, ncmProfile) {
-  const qqProf = profile || state.user_profile;
+  if (awaitingAccount) return;
+  const qqProf = profile !== undefined ? profile : state.user_profile;
   const ncmProf = ncmProfile !== undefined ? ncmProfile : state.netease_profile;
   const accSig = accSigOf(qqProf, ncmProf);
   const qqLogged = !!(qqProf && qqProf.userId);
@@ -4116,9 +4068,6 @@ function updateAccountUi(profile, ncmProfile) {
 
   if (accSig !== lastAccSig) {
     lastAccSig = accSig;
-    favMid = '';
-    favLiked = null;
-    syncFav();
     if (railBtn) railBtn.classList.toggle('logged', logged);
     const primary = ncmLogged ? ncmProf : (qqLogged ? qqProf : null);
     if (primary) {
@@ -4192,9 +4141,8 @@ function updateAccountUi(profile, ncmProfile) {
     if (!currentQrsig && !qrTimer && !qrCreating && monoNow() >= qrRetryAfter) {
       startQr();
     }
-  } else {
-    if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-    if (currentQrsig || qrCreating) { qrReqSeq++; currentQrsig = ''; qrCreating = false; }
+  } else if (qrTimer || currentQrsig || qrCreating || qrController) {
+    stopQr();
   }
 
   if (mineLoadedForAcc !== accSig && !loadingMine && monoNow() >= mineRetryAfter) {
@@ -4204,8 +4152,8 @@ function updateAccountUi(profile, ncmProfile) {
 }
 
 function showLoginPanel(mode) {
+  stopQr();
   forceShowLogin = true;
-  currentQrsig = '';
   if (mode) {
     currentQrMode = mode;
     const bN = document.getElementById('modeBtnNetease');
@@ -4220,24 +4168,42 @@ function showLoginPanel(mode) {
     return;
   }
   updateAccountUi(state.user_profile, state.netease_profile);
-  if (!qrCreating && !currentQrsig) startQr();
+}
+
+function stopQr() {
+  ++qrReqSeq;
+  if (qrController) qrController.abort();
+  qrController = null;
+  clearInterval(qrTimer);
+  qrTimer = null;
+  qrRetryAfter = 0;
+  currentQrsig = '';
+  qrCreating = false;
+  const box = document.getElementById('qrBox');
+  if (box) box.textContent = '正在加载二维码…';
+  const label = document.getElementById('qrStatus');
+  if (label) label.textContent = '';
 }
 
 function cancelSwitchAccount() {
   forceShowLogin = false;
-  qrReqSeq++;
-  currentQrsig = '';
-  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
+  stopQr();
   updateAccountUi(state.user_profile, state.netease_profile);
 }
 
 async function syncAccountPlaylists() {
-  document.querySelectorAll('.sync-btn-txt').forEach(el => { el.textContent = '正在同步…'; });
-  await loadMine(true);
-  document.querySelectorAll('.sync-btn-txt').forEach(el => { el.textContent = '已同步最新歌单'; });
-  setTimeout(() => {
-    document.querySelectorAll('.sync-btn-txt').forEach(el => { el.textContent = '同步刷新歌单'; });
-  }, 1800);
+  if (awaitingAccount) return;
+  const epoch = accountEpoch;
+  const label = txt => document.querySelectorAll('.sync-btn-txt').forEach(el => { el.textContent = txt; });
+  clearTimeout(syncLabelTimer);
+  label('正在同步…');
+  const pending = loadMine(true, true);
+  const seq = mineReqSeq;
+  await pending;
+  if (epoch !== accountEpoch) return;
+  if (seq !== mineReqSeq) { label('同步刷新歌单'); return; }
+  label(mineLoadedForAcc ? '已同步最新歌单' : '同步失败，稍后重试');
+  syncLabelTimer = setTimeout(() => label('同步刷新歌单'), 1800);
 }
 
 function resetLogoutBtn(platform = 'qq') {
@@ -4260,44 +4226,35 @@ async function logoutAccount(platform = 'qq') {
   logoutArmed[platform] = 0;
   clearTimeout(logoutTimer[platform]);
   resetLogoutBtn(platform);
+  const epoch = accountEpoch;
   try {
-    stateMutSeq++;
-    await api('/api/music/logout', { platform });
-    mineReqSeq++;
-    loadingMine = false;
-    forceShowLogin = false;
-    plTracksCache.clear();
-    myPlaylists = [];
-    myPlaylistSongs = [];
-    selectedPlId = '';
-    mineLoadedForAcc = '';
-    lastAccSig = '';
-    lastUiBoxMode = '';
-    favMid = '';
-    favLiked = null;
-    renderFav();
-    await pollStatus(true);
-    await loadMine(true);
-  } catch (e) {}
+    const reply = await api('/api/music/logout', { platform });
+    if (epoch !== accountEpoch) return;
+    if (!reply || reply.ok === false) throw new Error('logout failed');
+    await refreshAccountSession();
+  } catch (e) {
+    if (epoch === accountEpoch) favHud('退出失败，请稍后重试', false);
+  }
 }
 
 async function saveNeteaseApiUrl() {
   const inp = document.getElementById('ncmApiInput');
   const stEl = document.getElementById('ncmApiStatus');
-  if (!inp) return;
+  if (!inp || awaitingAccount) return;
+  const epoch = accountEpoch;
   const val = inp.value.trim();
   if (stEl) stEl.textContent = '正在保存…';
   try {
     const r = await api('/api/music/netease/config', { api_url: val }, 6000);
+    if (epoch !== accountEpoch) return;
     if (r && r.ok) {
       if (stEl) stEl.textContent = `已保存：${r.netease_api_url}`;
-      await pollStatus(true);
-      await loadMine(true);
+      await refreshAccountSession();
     } else if (stEl) {
       stEl.textContent = (r && r.error) || '保存失败，请检查地址格式';
     }
   } catch (e) {
-    if (stEl) stEl.textContent = '地址格式无效或服务不可达';
+    if (epoch === accountEpoch && stEl) stEl.textContent = '地址格式无效或服务不可达';
   }
 }
 
@@ -4400,6 +4357,13 @@ function isCreditLyric(txt, sec, title) {
   }
   return false;
 }
+// A normal step touches one past-line class; a seek touches only the crossed lines.
+function updatePastLyrics(rows, previous, next) {
+  const from = Math.max(0, Math.min(previous, next));
+  const to = Math.min(rows.length, Math.max(previous, next));
+  for (let i = from; i < to; i++) rows[i].classList.toggle('past', i < next);
+}
+
 let cachedRawLrcMid = '', cachedRawLrcLen = -1, cachedCleanLrc = [];
 function renderLyrics(lines, elapsed, mid) {
   if (state && state.ambient) {
@@ -4477,10 +4441,8 @@ function renderLyrics(lines, elapsed, mid) {
   if (activeIdx === lastActiveLrcIdx) return;
   box = box || document.getElementById('lyricsBox');
   const prev = lastActiveLrcIdx >= 0 ? lrcEls[lastActiveLrcIdx] : box.querySelector('.lrc-line.active');
+  updatePastLyrics(lrcEls, lastActiveLrcIdx, activeIdx);
   lastActiveLrcIdx = activeIdx;
-  for (let i = 0; i < lrcEls.length; i++) {
-    lrcEls[i].classList.toggle('past', i < activeIdx);
-  }
   const cur = lrcEls[activeIdx];
   if (!cur && prev) prev.classList.remove('active');
   if (cur && cur !== prev) {
@@ -4532,6 +4494,7 @@ function getMineShelfPlaylists() {
 }
 
 async function loadLikedTab(forceRefresh = false) {
+  if (awaitingAccount) return;
   const reqSeq = ++likedReqSeq;
   const box = document.getElementById('likedSongsBox');
   const titleEl = document.getElementById('likedTitle');
@@ -4575,6 +4538,7 @@ async function loadLikedTab(forceRefresh = false) {
 }
 
 async function loadDailyTab(forceRefresh = false) {
+  if (awaitingAccount) return;
   const reqSeq = ++dailyReqSeq;
   const box = document.getElementById('dailySongsBox');
   const titleEl = document.getElementById('dailyTitle');
@@ -4608,8 +4572,39 @@ async function loadDailyTab(forceRefresh = false) {
   }
 }
 
+const FM_LIMIT = 15;
+function uniqueFmTracks(batch, existing = []) {
+  const seen = new Set(existing.map(t => t.mid));
+  const fresh = [];
+  for (const song of Array.isArray(batch) ? batch : []) {
+    if (!song?.mid || seen.has(song.mid)) continue;
+    seen.add(song.mid);
+    fresh.push(song);
+    if (existing.length + fresh.length >= FM_LIMIT) break;
+  }
+  return fresh;
+}
+
+// One bounded follow-up, using the service's normal multi-batch budget. Only extend
+// this tab; the player owns a separate snapshot of whatever was tapped earlier.
+async function fillFmTab(reqSeq, epoch, first, box, titleEl) {
+  let res;
+  try {
+    res = await api('/api/music/playlist/tracks', { id: 'ncm:fm' }, 9000);
+  } catch (e) { return; } // The first batch is still playable.
+  if (epoch !== accountEpoch || reqSeq !== fmReqSeq || fmSongs !== first) return;
+  const fresh = uniqueFmTracks(res?.tracks, first);
+  if (!fresh.length) return;
+  const html = fresh.map((t, i) => songRowHtml(t, first.length + i, 'fmSongs')).join('');
+  box.insertAdjacentHTML('beforeend', html);
+  fmSongs = first.concat(fresh);
+  plTracksCache.set('ncm:fm', { tracks: fmSongs, sig: tracksSig(fmSongs), at: monoNow() });
+  if (titleEl) titleEl.textContent = '私人漫游 · ' + fmSongs.length + ' 首';
+  syncEqState();
+}
+
 async function loadFmTab(forceRefresh = false) {
-  const reqSeq = ++fmReqSeq;
+  if (awaitingAccount) return;
   const box = document.getElementById('fmSongsBox');
   const titleEl = document.getElementById('fmTitle');
   if (!box) return;
@@ -4624,10 +4619,11 @@ async function loadFmTab(forceRefresh = false) {
     fmSongs = [];
     box.innerHTML = '<div class="list-empty">正在加载私人漫游 FM…</div>';
   }
+  const reqSeq = ++fmReqSeq, epoch = accountEpoch;
   try {
-    const res = await api('/api/music/playlist/tracks', { id: 'ncm:fm' });
-    if (reqSeq !== fmReqSeq) return;
-    const tracks = res.tracks || [];
+    const res = await api('/api/music/playlist/tracks', { id: 'ncm:fm', first_batch: true });
+    if (reqSeq !== fmReqSeq || epoch !== accountEpoch) return;
+    const tracks = uniqueFmTracks(res.tracks);
     const nextSig = tracksSig(tracks);
     plTracksCache.set('ncm:fm', { tracks, sig: nextSig, at: monoNow() });
     fmSongs = tracks;
@@ -4637,19 +4633,22 @@ async function loadFmTab(forceRefresh = false) {
       return;
     }
     if (!cached || nextSig !== cached.sig) renderSongRows(fmSongs, 'fmSongsBox', 'fmSongs', false);
+    if (tracks.length < FM_LIMIT) void fillFmTab(reqSeq, epoch, tracks, box, titleEl);
   } catch (e) {
     if (!cached && reqSeq === fmReqSeq) box.innerHTML = '<div class="list-empty">私人漫游加载失败，请稍后再试</div>';
   }
 }
 
-async function loadMine(forceRefresh = false) {
+async function loadMine(forceRefresh = false, refreshServer = false) {
+  if (awaitingAccount) return;
+  const epoch = accountEpoch;
   if (!forceRefresh && (loadingMine || mineLoadedForAcc || myPlaylists.length > 0 || myUsbTracks.length > 0)) return;
   if (forceRefresh) plTracksCache.clear();
   const reqSeq = ++mineReqSeq;
   loadingMine = true;
   try {
-    const res = await api('/api/music/playlists');
-    if (reqSeq !== mineReqSeq) return;
+    const res = await api(refreshServer ? '/api/music/playlists?refresh=1' : '/api/music/playlists');
+    if (epoch !== accountEpoch || reqSeq !== mineReqSeq) return;
     mineRetryAfter = 0;
     myPlaylists = res.playlists || [];
     myUsbTracks = res.usb_tracks || [];
@@ -4682,6 +4681,7 @@ async function loadMine(forceRefresh = false) {
       document.getElementById('curPlTitle').textContent = '歌单歌曲';
       document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到其他歌单</div>';
     }
+    if (epoch !== accountEpoch || reqSeq !== mineReqSeq) return;
     if (currentTab === 'liked') loadLikedTab(false);
     updateAccountUi(state.user_profile, state.netease_profile);
   } catch (e) {
@@ -4698,6 +4698,7 @@ async function loadMine(forceRefresh = false) {
 }
 
 async function selectMyPlaylist(plId, titleText, btnEl) {
+  if (awaitingAccount) return;
   const key = String(plId);
   selectedPlId = key;
   const reqSeq = ++plReqSeq;
@@ -4718,11 +4719,11 @@ async function selectMyPlaylist(plId, titleText, btnEl) {
   }
   try {
     const res = await api('/api/music/playlist/tracks', { id: plId });
+    if (selectedPlId !== key || reqSeq !== plReqSeq) return;
     const tracks = res.tracks || [];
     const nextSig = tracksSig(tracks);
     plTracksCache.set(key, { tracks, sig: nextSig, at: monoNow() });
     while (plTracksCache.size > 20) plTracksCache.delete(plTracksCache.keys().next().value);
-    if (selectedPlId !== key || reqSeq !== plReqSeq) return;
     myPlaylistSongs = tracks;
     if (!cached || nextSig !== cached.sig) renderSongRows(myPlaylistSongs, 'myPlaylistSongsBox', 'myPlaylistSongs', false);
   } catch (e) {
@@ -4806,6 +4807,8 @@ function setSearchSource(src, silent = false) {
   if (!silent) searchSourceUserSet = true;
   if (searchSource === next) return;
   searchSource = next;
+  const input = document.getElementById('searchInput');
+  if (input) input.placeholder = next === 'qq' ? '搜索 QQ 音乐歌曲、歌手' : '搜索网易云歌曲、歌手';
   const bN = document.getElementById('searchSrcNetease');
   const bQ = document.getElementById('searchSrcQq');
   if (bN) bN.classList.toggle('active', next === 'netease');
@@ -5198,29 +5201,17 @@ async function bindUin() {
     return;
   }
   bindBusy = true;
-  stateMutSeq++;
+  const seq = qrReqSeq;
   try {
     const res = await api('/api/music/bind', { input: val });
+    if (seq !== qrReqSeq) return;
     if (res && res.ok) {
-      forceShowLogin = false;
-      lastAccSig = '';
-      lastUiBoxMode = '';
-      qrReqSeq++;
-      currentQrsig = '';
-      qrCreating = false;
-      if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-      mineReqSeq++;
-      loadingMine = false;
-      mineLoadedForAcc = '';
-      mineRetryAfter = 0;
-      myPlaylists = [];
-      await pollStatus(true);
-      if (!loadingMine && !mineLoadedForAcc) await loadMine(true);
+      await refreshAccountSession();
     } else if (res && res.error) {
       document.getElementById('qrStatus').textContent = res.error;
     }
   } catch (e) {
-    document.getElementById('qrStatus').textContent = '绑定失败，请稍后重试';
+    if (seq === qrReqSeq) document.getElementById('qrStatus').textContent = '绑定失败，请稍后重试';
   } finally {
     bindBusy = false;
   }
@@ -5251,16 +5242,17 @@ function holdSaverForQr() {
 }
 
 async function startQr() {
-  if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-  const reqSeq = ++qrReqSeq;
+  if (awaitingAccount) return;
+  stopQr();
+  const reqSeq = qrReqSeq, mode = currentQrMode;
   qrCreating = true;
-  currentQrsig = '';
   const box = document.getElementById('qrBox');
   const stEl = document.getElementById('qrStatus');
   box.innerHTML = '正在生成二维码…';
   let res;
   try {
-    res = await api('/api/music/qr/create', { mode: currentQrMode });
+    qrController = new AbortController();
+    res = await api('/api/music/qr/create', { mode }, 8000, qrController);
   } catch (e) {
     if (reqSeq === qrReqSeq) {
       qrRetryAfter = monoNow() + 10000;
@@ -5268,7 +5260,7 @@ async function startQr() {
     }
     return;
   } finally {
-    if (reqSeq === qrReqSeq) qrCreating = false;
+    if (reqSeq === qrReqSeq) { qrCreating = false; qrController = null; }
   }
   if (reqSeq !== qrReqSeq) return;
   if (!res || !res.ok) {
@@ -5285,48 +5277,43 @@ async function startQr() {
   let qrBusy = false;
   const qrStartedAt = monoNow();
   qrTimer = setInterval(async () => {
-    if (!isPageActive() || qrBusy || !currentQrsig) return;
+    if (reqSeq !== qrReqSeq || !isPageActive() || qrBusy || !currentQrsig) return;
     if (monoNow() - qrStartedAt > 300000) {
       stEl.textContent = '二维码过期了，点「刷新二维码」';
       clearInterval(qrTimer); qrTimer = null;
       return;
     }
     qrBusy = true;
-    const myQrsig = currentQrsig, myMode = currentQrMode;
+    const myQrsig = currentQrsig;
     try {
-    const chk = await api('/api/music/qr/check', { qrsig: myQrsig, mode: myMode });
-    if (reqSeq !== qrReqSeq || currentQrsig !== myQrsig) return;
-    if (!chk || !chk.ok) {
-      stEl.textContent = (chk && chk.error) || '登录校验失败，点「刷新二维码」重试';
-      clearInterval(qrTimer); qrTimer = null;
-      return;
+      qrController = new AbortController();
+      const chk = await api('/api/music/qr/check', { qrsig: myQrsig, mode }, 8000, qrController);
+      if (reqSeq !== qrReqSeq || currentQrsig !== myQrsig) return;
+      if (!chk || !chk.ok) {
+        stEl.textContent = (chk && chk.error) || '登录校验失败，点「刷新二维码」重试';
+        clearInterval(qrTimer); qrTimer = null;
+        return;
+      }
+      if (chk.code === 65) {
+        stEl.textContent = '二维码过期了，点「刷新二维码」';
+        clearInterval(qrTimer); qrTimer = null;
+      } else if (chk.code === 66) {
+        stEl.textContent = mode === 'netease' ? '等待网易云音乐扫码…' : (mode === 'wx' ? '等待微信扫码…' : '等待手机 QQ 扫码…');
+      } else if (chk.code === 67) {
+        stEl.textContent = '已扫码，请在手机上点确认';
+      } else if (chk.code === 0) {
+        stEl.textContent = '登录成功，正在同步歌单…';
+        await refreshAccountSession();
+      } else {
+        stEl.textContent = (chk.code > 0 && chk.message) ? chk.message : '二维码已失效，点「刷新二维码」重试';
+        clearInterval(qrTimer); qrTimer = null;
+      }
+    } catch (e) {
+      // Transient service error: retry the same QR on the next tick.
+    } finally {
+      if (reqSeq === qrReqSeq) qrController = null;
+      qrBusy = false;
     }
-    if (chk.code === 65) {
-      stEl.textContent = '二维码过期了，点「刷新二维码」';
-      clearInterval(qrTimer); qrTimer = null;
-    } else if (chk.code === 66) {
-      stEl.textContent = myMode === 'netease' ? '等待网易云音乐扫码…' : (myMode === 'wx' ? '等待微信扫码…' : '等待手机 QQ 扫码…');
-    } else if (chk.code === 67) {
-      stEl.textContent = '已扫码，请在手机上点确认';
-    } else if (chk.code === 0) {
-      stEl.textContent = '登录成功，正在同步歌单…';
-      clearInterval(qrTimer); qrTimer = null;
-      currentQrsig = '';
-      forceShowLogin = false;
-      lastAccSig = '';
-      lastUiBoxMode = '';
-      mineReqSeq++;
-      loadingMine = false;
-      mineLoadedForAcc = '';
-      mineRetryAfter = 0;
-      myPlaylists = [];
-      await pollStatus(true);
-      if (!loadingMine && !mineLoadedForAcc) await loadMine(true);
-    } else {
-      stEl.textContent = (chk.code > 0 && chk.message) ? chk.message : '二维码已失效，点「刷新二维码」重试';
-      clearInterval(qrTimer); qrTimer = null;
-    }
-    } catch (e) {} finally { qrBusy = false; }
   }, 2000);
   holdSaverForQr();
 }
@@ -5810,7 +5797,8 @@ async function toggleFav() {
     return;
   }
   if (!t || !t.mid || t.is_local) { favHud('先播放一首在线歌曲', false); return; }
-  if (favBusy) return;
+  if (favBusy || awaitingAccount) return;
+  const epoch = accountEpoch;
   const mid = t.mid, prevLiked = favLiked, want = favLiked !== true;
   ++favReqSeq;
   const isNcm = String(mid).startsWith('ncm:');
@@ -5819,6 +5807,7 @@ async function toggleFav() {
   favBusy = true; renderFav();
   try {
     const r = await api('/api/music/fav', { mid, on: want }, 12000);
+    if (epoch !== accountEpoch) return;
     if (r && r.ok) {
       if (favMid === mid) favLiked = !!r.liked;
       favHud(r.message || (want ? '已加入「我喜欢」' : '已从「我喜欢」移除'), !!r.liked);
@@ -5843,8 +5832,8 @@ async function toggleFav() {
     } else {
       favHud((r && r.error) || '没有成功，请再试一次', false);
     }
-  } catch (e) { favHud('没有成功，请检查网络', false); }
-  finally { favBusy = false; renderFav(); }
+  } catch (e) { if (epoch === accountEpoch) favHud('没有成功，请检查网络', false); }
+  finally { if (epoch === accountEpoch) { favBusy = false; renderFav(); } }
 }
 (() => {
   const b = document.getElementById('btnLikeList');
@@ -6114,12 +6103,7 @@ function syncMusicVisibility() {
     cancelActiveScrub();
     if (typeof window.tsStopPortraitScroll === 'function') window.tsStopPortraitScroll();
     closeSleepMenu();
-    if (qrTimer) { clearInterval(qrTimer); qrTimer = null; }
-    if (currentQrsig || qrCreating) {
-      qrReqSeq++; currentQrsig = ''; qrCreating = false;
-      const qb = document.getElementById('qrBox');
-      if (qb) qb.textContent = '正在加载二维码…';
-    }
+    stopQr();
   }
 }
 window.addEventListener('message', e => {
@@ -6297,10 +6281,8 @@ function renderTheaterLyrics(lines, elapsed, mid) {
   }
   if (activeIdx === thLastActiveIdx && !first) return;
   const prev = thLastActiveIdx >= 0 ? thLrcEls[thLastActiveIdx] : box.querySelector('.th-lrc-line.active');
+  updatePastLyrics(thLrcEls, thLastActiveIdx, activeIdx);
   thLastActiveIdx = activeIdx;
-  for (let i = 0; i < thLrcEls.length; i++) {
-    thLrcEls[i].classList.toggle('past', i < activeIdx);
-  }
   const cur = thLrcEls[activeIdx];
   if (!cur && prev) prev.classList.remove('active');
   if (cur && cur !== prev) {

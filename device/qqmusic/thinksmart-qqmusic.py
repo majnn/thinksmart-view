@@ -3002,7 +3002,7 @@ def netease_daily_songs(limit: int = 50) -> list:
     return [_format_netease_song(s, default_q=dq) for s in songs[:limit] if isinstance(s, dict) and s.get('id')]
 
 
-def netease_personal_fm(target_count: int = 15, max_rounds: int = 5) -> list:
+def netease_personal_fm(target_count: int = 15, max_rounds: int = 5, *, first_batch=False) -> list:
     cfg = load_config()
     cookie = str(cfg.get('netease_cookie') or '').strip()
     if not cookie:
@@ -3010,9 +3010,21 @@ def netease_personal_fm(target_count: int = 15, max_rounds: int = 5) -> list:
     dq = _default_quality_label(cfg)
     out = []
     seen = set()
-    for _ in range(max(1, int(max_rounds))):
-        res = _netease_api('/personal_fm', cookie=cookie, timeout=8.0, use_post=True)
-        batch = res.get('data') if isinstance(res.get('data'), list) else []
+    # Keep the old, deduplicated multi-batch API inside a shared budget. The tab can
+    # opt into a single batch so its first render never waits on follow-up requests.
+    deadline = time.monotonic() + 6.0
+    for _ in range(1 if first_batch else max(1, int(max_rounds))):
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        res = _netease_api('/personal_fm', cookie=cookie, timeout=remaining, use_post=True)
+        if isinstance(res, dict) and res.get('code') in (301, 401, 403):
+            break
+        if not isinstance(res, dict) or not isinstance(res.get('data'), list):
+            if first_batch:
+                raise OSError('personal FM unavailable')
+            break
+        batch = res['data']
         added = 0
         for s in batch:
             if not isinstance(s, dict) or not s.get('id'):
@@ -6641,6 +6653,7 @@ class QQMusicEngine:
             'user_profile': cfg.get('user_profile'),
             'netease_profile': cfg.get('netease_profile'),
             'netease_api_url': _netease_base_url(cfg),
+            'nas_supported': False,
             'quality_level': cfg.get('quality_level', 'lossless'),
             'radio_audio_mode': _get_radio_audio_mode(cfg),
             'max_cache_mb': cfg.get('max_cache_mb', 200),
@@ -7774,8 +7787,22 @@ class QQMusicEngine:
         paused_idle_release = False
         fade_prev = None
         unduck_left = 0
-        pacat_retry_mono = 0.0
+        output_failures = 0
+        output_failed = False
         live_drain_next = None
+
+        def release_pacat():
+            nonlocal pacat
+            if pacat is None:
+                return
+            with self._lock:
+                if self._pacat is pacat:
+                    self._pacat = None
+            _reap_subproc(pacat)
+            with contextlib.suppress(Exception):
+                pacat.stdin.close()
+            pacat = None
+
         try:
             while True:
                 with self._lock:
@@ -7804,6 +7831,7 @@ class QQMusicEngine:
 
                 if is_paused:
                     if not user_paused and track.get('is_live'):
+                        output_failures = 0
                         fade_prev = 0.0
                         unduck_left = 12
                         now_m = time.monotonic()
@@ -7823,35 +7851,35 @@ class QQMusicEngine:
 
                 live_drain_next = None
                 pause_started = None
-                got = self._readinto_exact(proc.stdout, pcm_mv)
-                if not got:
-                    break
-                if got < block_bytes:
-                    # Pad final partial block to exact 7680-byte frame boundary
-                    aligned_len = (got // 8) * 8
-                    pcm_mv[aligned_len:] = b'\x00' * (block_bytes - aligned_len)
+                # Retry the same, already mastered frame; never drain ffmpeg during a sink outage.
+                if not output_failures:
+                    got = self._readinto_exact(proc.stdout, pcm_mv)
+                    if not got:
+                        break
+                    if got < block_bytes:
+                        # Pad final partial block to exact 7680-byte frame boundary
+                        aligned_len = (got // 8) * 8
+                        pcm_mv[aligned_len:] = b'\x00' * (block_bytes - aligned_len)
 
-                got_any = True
-
-                # Round 109 sleep timer fade-out + smooth unduck / listen-duck ramp (~240ms)
-                with self._lock:
-                    fade_target = self._sleep_gain_locked()
-                    if getattr(self, 'listen_duck', False):
-                        fade_target *= 0.25
-                if fade_prev is None:
-                    fade_prev = fade_target
-                if unduck_left > 0:
-                    fade_blk = min(fade_target, max(fade_prev, fade_target * (13 - unduck_left) / 12.0))
-                    unduck_left -= 1
-                elif fade_target > fade_prev + 0.04:
-                    fade_blk = min(fade_target, fade_prev + 0.04)
-                elif fade_target < fade_prev - 0.08:
-                    fade_blk = max(fade_target, fade_prev - 0.08)
-                else:
-                    fade_blk = fade_target
-                if fade_blk < 0.9999 or fade_prev < 0.9999:
-                    self._apply_gain(pcm_buf, fade_prev, fade_blk)
-                fade_prev = fade_blk
+                    # Round 109 sleep timer fade-out + smooth unduck / listen-duck ramp (~240ms)
+                    with self._lock:
+                        fade_target = self._sleep_gain_locked()
+                        if getattr(self, 'listen_duck', False):
+                            fade_target *= 0.25
+                    if fade_prev is None:
+                        fade_prev = fade_target
+                    if unduck_left > 0:
+                        fade_blk = min(fade_target, max(fade_prev, fade_target * (13 - unduck_left) / 12.0))
+                        unduck_left -= 1
+                    elif fade_target > fade_prev + 0.04:
+                        fade_blk = min(fade_target, fade_prev + 0.04)
+                    elif fade_target < fade_prev - 0.08:
+                        fade_blk = max(fade_target, fade_prev - 0.08)
+                    else:
+                        fade_blk = fade_target
+                    if fade_blk < 0.9999 or fade_prev < 0.9999:
+                        self._apply_gain(pcm_buf, fade_prev, fade_blk)
+                    fade_prev = fade_blk
 
                 # Send PCM to our non-invasive AEC bridge inside thinksmart-client (serialized against flush)
                 sent_to_aec = False
@@ -7884,7 +7912,7 @@ class QQMusicEngine:
 
                 if not sent_to_aec:
                     try:
-                        if pacat is None and time.monotonic() >= pacat_retry_mono:
+                        if pacat is None:
                             pacat = subprocess.Popen(
                                 ['pacat', '--rate=48000', '--channels=2', '--format=float32le', '--latency-msec=60'],
                                 stdin=subprocess.PIPE,
@@ -7895,45 +7923,41 @@ class QQMusicEngine:
                                 if gen != self._gen or not self.playing:
                                     break
                                 self._pacat = pacat
-                        if pacat is not None:
-                            pacat.stdin.write(pcm_mv)
-                            pacat.stdin.flush()
-                    except OSError:
-                        pacat_retry_mono = time.monotonic() + 0.3
-                        if pacat is not None:
-                            _reap_subproc(pacat)
-                            if pacat.stdin:
-                                try:
-                                    pacat.stdin.close()
-                                except Exception:
-                                    pass
-                            pacat = None
+                        if pacat.stdin.write(pcm_mv) != block_bytes:
+                            raise BrokenPipeError('incomplete PCM write')
+                        pacat.stdin.flush()
+                    except (OSError, ValueError) as exc:
+                        release_pacat()
                         with self._lock:
-                            if self._pacat is not None and gen == self._gen:
-                                self._pacat = None
-                    if pacat is None:
-                        time.sleep(0.02)
+                            if gen != self._gen or not self.playing:
+                                break
+                        output_failures += 1
+                        if output_failures >= 3:
+                            output_failed = True
+                            log.warning('Audio output unavailable after %d attempts; pausing (%s)',
+                                        output_failures, type(exc).__name__)
+                            break
+                        time.sleep(0.3)
+                        continue
                 elif pacat is not None:
-                    _reap_subproc(pacat)
-                    if pacat.stdin:
-                        try:
-                            pacat.stdin.close()
-                        except Exception:
-                            pass
-                    pacat = None
-                    with self._lock:
-                        if self._pacat is not None and gen == self._gen:
-                            self._pacat = None
+                    release_pacat()
 
+                output_failures = 0
+                got_any = True
                 with self._lock:
                     if gen == self._gen and not self.paused and not self.ducked and not getattr(self, 'alarm_ringing', False) and time.monotonic() >= getattr(self, 'study_duck_until', 0.0):
                         if not self.play_started_mono:
                             self.play_started_mono = time.monotonic()
-                        self.elapsed_base += 0.02
+                        self.elapsed_base += (got // 8) / OUT_RATE
         except Exception:
-            pass
+            if gen == self._gen and self.playing:
+                log.exception('Audio decoder worker failed')
         finally:
             with self._lock:
+                if output_failed and gen == self._gen and self.playing:
+                    # Atomically detach the decoder and pause so resume starts from the last sent frame.
+                    self.paused = True
+                    self.just_started = False
                 if self._proc is proc:
                     self._proc = None
                     self._pacat = None
@@ -7956,7 +7980,7 @@ class QQMusicEngine:
             cur_elapsed = self.elapsed_base
 
         if still_paused:
-            if paused_idle_release:
+            if paused_idle_release or output_failed:
                 self.save_session()
                 _trim_idle_heap()
             return
@@ -8780,17 +8804,21 @@ def make_app(ctrl_pool=None) -> web.Application:
         tracks = await asyncio.get_running_loop().run_in_executor(None, qq_toplist, top_id, 40)
         return web.json_response({'ok': True, 'toplists': TOPLISTS, 'tracks': tracks})
 
-    def _cached_local_500():
+    def _cached_local_500(force=False):
         if search_local is not _ORIG_SEARCH_LOCAL:
             return search_local('', 500)
         sig = (local_lib_sig(), usb_mount_sig())
         with _LOCAL_ALL_LOCK:
-            if _LOCAL_ALL_CACHE['sig'] == sig and _LOCAL_ALL_CACHE['val'] is not None:
+            # Root mtimes miss nested album edits. Manual refresh must bypass the cache.
+            if (not force and _LOCAL_ALL_CACHE['sig'] == sig and _LOCAL_ALL_CACHE['val'] is not None
+                    and time.monotonic() - _LOCAL_ALL_CACHE.get('at', 0.0) < 180.0):
                 return list(_LOCAL_ALL_CACHE['val'])
+            scan_id = _LOCAL_ALL_CACHE.get('scan_id', 0) + 1
+            _LOCAL_ALL_CACHE['scan_id'] = scan_id
         tracks = search_local('', 500)
         with _LOCAL_ALL_LOCK:
-            _LOCAL_ALL_CACHE['sig'] = sig
-            _LOCAL_ALL_CACHE['val'] = list(tracks)
+            if _LOCAL_ALL_CACHE['scan_id'] == scan_id:
+                _LOCAL_ALL_CACHE.update(sig=sig, val=list(tracks), at=time.monotonic())
         return tracks
 
     async def playlists(req):
@@ -8799,7 +8827,7 @@ def make_app(ctrl_pool=None) -> web.Application:
         pls_ncm, pls_qq, usb = await asyncio.gather(
             loop.run_in_executor(None, netease_user_playlists),
             loop.run_in_executor(None, (lambda: qq_user_playlists(force=True)) if force else qq_user_playlists),
-            loop.run_in_executor(None, _cached_local_500),
+            loop.run_in_executor(None, _cached_local_500, force),
         )
         pls = list(pls_ncm) + [
             (dict(p, source=p.get('source') or 'QQ音乐') if isinstance(p, dict) else p)
@@ -8811,7 +8839,15 @@ def make_app(ctrl_pool=None) -> web.Application:
         body = await _json_body(req)
         pl_id = str(body.get('id', ''))
         loop = asyncio.get_running_loop()
-        if pl_id.startswith('ncm:'):
+        if pl_id == 'ncm:fm' and body.get('first_batch') is True:
+            try:
+                tracks = await asyncio.wait_for(
+                    loop.run_in_executor(None, _functools.partial(netease_personal_fm, first_batch=True)),
+                    timeout=7.0,
+                )
+            except (asyncio.TimeoutError, OSError):
+                return web.json_response({'ok': False, 'error': '私人漫游暂时不可用，请稍后再试'}, status=502)
+        elif pl_id.startswith('ncm:'):
             tracks = await loop.run_in_executor(None, netease_playlist_tracks, pl_id[4:])
         else:
             tracks = await loop.run_in_executor(None, qq_playlist_tracks, pl_id)

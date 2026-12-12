@@ -4,28 +4,28 @@
    约定：纯色卡片不用渐变和毛玻璃；字重只用 400/700，整数 px，正文不小于 15px；选中 = 浅底 + 描边 + 深色字；
    动画只动 transform / opacity（CPU 光栅化，Cortex-A53）。 */
 :root {
-  --bg: #120d2a; --card: #1b1538; --ctl: #261e4b; --ctl2: #32275f; --line: #342960; --inset: #151030; --hair: transparent;
-  --t1: #f5f2ff; --t2: #c5bce0; --t3: #9186b5;
+  --bg: #141329; --card: #211e39; --ctl: #322e4d; --ctl2: #403c5b; --line: #3f3b57; --inset: #1a1830; --hair: transparent;
+  --t1: #f4f1fc; --t2: #c9c4df; --t3: #b7b3cd;
   --xz: #a78bfa; --xz-soft: #271d4d; --xz-ink: #dfd3ff;
   --mu: #46e0a8; --mu-soft: #162b30; --mu-ink: #8ef2cc; --fo: #ff8e66; --fo-soft: #331e2c; --fo-ink: #ffb599;
   --ms: #f5c458; --ms-soft: #34271e; --ms-ink: #f7d683; --sv: #76bfff; --sv-soft: #1c244a; --sv-ink: #b2d8ff;
   --vi-soft: #332054; --vi-ink: #e2c6ff; --gr-soft: #261f47; --gr-ink: #cec4e8;
   --ok: #46e0a8; --warn: #f5c458; --bad: #ff7582; --bad-soft: #3f1d2e; --bad-ink: #ffb3bd;
-  --sel: #b388ff; --sel-soft: #2b2054; --sel-ink: #e4d4ff; --fill: #4c3787; --knob: #c8a8ff;
-  --solid: #a78bfa; --solid-ink: #120d2a; --shade: rgba(8,5,20,.74); --shadow: 0 14px 40px rgba(6,3,18,.48);
+  --sel: #b8a7fa; --sel-soft: #362e56; --sel-ink: #e4dbff; --fill: #4c3787; --knob: #c8a8ff;
+  --solid: #b8a7fa; --solid-ink: #141329; --shade: rgba(8,5,20,.74); --shadow: 0 14px 40px rgba(6,3,18,.48);
   --toast-bg: #241b47; --toast-fg: #f5f2ff;
   --c1: #c8a8ff; --c2: #7c56d9;
 }
 html.ts-light {
-  --bg: #e5edf8; --card: #f7f9fd; --ctl: #e6edf7; --ctl2: #d7e2f2; --line: #cfdcef; --inset: #edf2fa; --hair: #cfdcef;
-  --t1: #131c33; --t2: #43506c; --t3: #677594;
+  --bg: #eaf0f8; --card: #fafcff; --ctl: #e6edf7; --ctl2: #d7e2f2; --line: #cfdcef; --inset: #edf2fa; --hair: #cfdcef;
+  --t1: #18243a; --t2: #394d67; --t3: #4d5f77;
   --xz: #5264c9; --xz-soft: #dfe5fb; --xz-ink: #3343a0;
   --mu: #0f828c; --mu-soft: #d0eef2; --mu-ink: #0b666e; --fo: #d4633a; --fo-soft: #fae1d6; --fo-ink: #9e4120;
   --ms: #b57418; --ms-soft: #f7e8cc; --ms-ink: #8a5409; --sv: #2472cc; --sv-soft: #d6e9fc; --sv-ink: #1a559c;
   --vi-soft: #eeddf5; --vi-ink: #5f358d; --gr-soft: #e2e8f4; --gr-ink: #43506c;
   --ok: #1f7a4c; --warn: #9c6a00; --bad: #c4313b; --bad-soft: #f8d8df; --bad-ink: #a82842;
-  --sel: #3568d4; --sel-soft: #dce9fc; --sel-ink: #1f48a3; --fill: #bdd5fa; --knob: #3568d4;
-  --solid: #1c3566; --solid-ink: #f7f9fd; --shade: rgba(19,28,51,.40); --shadow: 0 10px 30px rgba(25,42,86,.14);
+  --sel: #315dbd; --sel-soft: #dce9fc; --sel-ink: #1f48a3; --fill: #bdd5fa; --knob: #3568d4;
+  --solid: #315dbd; --solid-ink: #fff; --shade: rgba(19,28,51,.40); --shadow: 0 10px 30px rgba(25,42,86,.14);
   --toast-bg: #131c33; --toast-fg: #f7f9fd;
   --c1: #8ea8f2; --c2: #4c66c9;
 }
@@ -138,10 +138,10 @@ html.ts-light .msg.user .ts { opacity: .88; }
 .chip i { flex: none; width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; }
 
 /* ===== 弹出的整页：选模型、设置、Wi-Fi ===== */
-.sheet { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; overflow: hidden; padding: 14px 18px 16px; background: linear-gradient(180deg, #2b1a4a 0%, #1d143d 42%, #120d2a 100%); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .16s ease, visibility 0s linear .16s; }
+.sheet { position: fixed; inset: 0; z-index: 20; display: flex; flex-direction: column; overflow: hidden; padding: 14px 18px 16px; background: var(--bg); opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .16s ease, visibility 0s linear .16s; }
 #settings:not(.on) #pending *, body.sheet-open #pending *, body.ringing #pending *, html.ts-render-paused * { animation-play-state: paused !important; }
 #sheet { z-index: 26; }
-html.ts-light .sheet { background: linear-gradient(165deg, #dceff9 0%, #e4ecfb 52%, #f0e4f4 100%); }
+html.ts-light .sheet { background: var(--bg); }
 .sheet.on { opacity: 1; visibility: visible; pointer-events: auto; transition: opacity .16s ease; }
 html.ts-portrait .sheet { padding: 14px 16px 16px; }
 .sheet-bar { flex: none; display: flex; align-items: center; gap: 14px; height: 64px; margin-bottom: 14px; }
@@ -184,10 +184,11 @@ html.ts-portrait .set-body { grid-template-columns: 188px minmax(0, 1fr); gap: 1
 .set-nav [data-sec="voice"] i { background: var(--xz-soft); color: var(--xz-ink); }
 .set-nav [data-sec="chat"] i { background: var(--vi-soft); color: var(--vi-ink); }
 .set-nav [data-sec="weather"] i { background: var(--fo-soft); color: var(--fo-ink); }
-.set-nav [data-sec="music"] i { background: var(--mu-soft); color: var(--mu-ink); }
+.set-nav [data-sec="music"] i { background: var(--sel-soft); color: var(--sel-ink); }
 .set-nav [data-sec="study"] i { background: var(--xz-soft); color: var(--xz-ink); }
 .set-nav [data-sec="plugins"] i { background: var(--vi-soft); color: var(--vi-ink); }
 .set-nav [data-sec="sys"] i { background: var(--gr-soft); color: var(--gr-ink); }
+.set-nav button.on i { background: var(--solid); color: var(--solid-ink); }
 .set-nav button[hidden] { display: none; }
 .save-pill { flex: none; padding: 0 14px; height: 34px; line-height: 34px; border-radius: 999px; font-size: 15px; font-weight: 700; background: var(--mu-soft); color: var(--mu-ink); opacity: 0; transition: opacity .16s; white-space: nowrap; }
 .save-pill.on { opacity: 1; }
@@ -487,7 +488,7 @@ html.ts-light .toast::before { background: #6fd69a; } html.ts-light .toast.error
    好几处说明文字因此被省略号截断。只把「·」这一个字符换成 Noto Sans 的窄点（unicode-range），
    别的字一个不变；电脑上没有这个字体时这条规则自动跳过，显示不变。 */
 @font-face { font-family: "TS Dot"; src: local("Noto Sans"), local("NotoSans-Regular"); unicode-range: U+00B7; }
-body { font-family: "TS Dot", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif; }
+body { font-family: "TS Dot", "HarmonyOS Sans SC", "Noto Sans CJK SC", "Noto Sans SC", "PingFang SC", sans-serif; }
 
 /* ---- 插件中心（独立设置页签） ---- */
 .plg-grp { justify-content: space-between; align-items: center; }
@@ -592,8 +593,9 @@ html.ts-light .wk-rules { box-shadow: inset 0 0 0 1px var(--line); }
 .wk-test-msg.ok { color: var(--mu-ink); font-weight: 700; }
 .wk-test-msg.bad { color: var(--bad-ink); font-weight: 700; }
 
-/* ===== 2026-12-08 Claude r28：全页面字体按钮统一（设置）=====
-   插件中心分组「全部关闭 / 全部开启」原来 36px 高、15px 字，比别的按钮小一圈也难按：加到 44px、16px；
-   NAS 密码「显示 / 隐藏」和 Wi-Fi 密码那颗一样用 16px。 */
-.plg-grp-btn { height: 44px; padding: 0 16px; border-radius: 14px; font-size: 16px; }
+/* 分组操作与分段选择共用 48px 热区；密码操作和 Wi-Fi 一样用 16px。 */
+.plg-grp-btn { height: 48px; padding: 0 16px; border-radius: 14px; font-size: 16px; }
+#musicBody .plg-grp-btn { background: var(--solid); color: var(--solid-ink); box-shadow: none; }
+#musicBody .plg-grp-l, #musicSubBox .plg-grp-l { row-gap: 2px; }
+#musicBody .grp small, #musicSubBox .grp small { font-size: 16px; }
 .sub-eye { font-size: 16px; }

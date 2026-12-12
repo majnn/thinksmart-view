@@ -142,7 +142,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .m-prog { display: flex; align-items: center; gap: 12px; margin-top: 10px; font-size: 17px; line-height: 24px; color: var(--t2); cursor: default; }
 .m-prog > .num { min-width: 42px; flex-shrink: 0; }
 #mCur { text-align: right; }
-.m-bar { position: relative; flex: 1; height: 44px; margin: -12px 0; display: flex; align-items: center; cursor: pointer; touch-action: none; contain: layout style; }
+.m-bar { position: relative; flex: 1; height: 48px; margin: -14px 0; display: flex; align-items: center; cursor: pointer; touch-action: none; contain: layout style; }
 .m-rail { position: relative; width: 100%; height: 8px; border-radius: 4px; background: var(--line); overflow: hidden; }
 .m-bar.dragging .m-rail { height: 10px; border-radius: 5px; }
 .m-fill { height: 100%; width: 100%; background: var(--mu); border-radius: 4px; transform-origin: left center; transform: scaleX(0); }
@@ -1681,13 +1681,9 @@ body {
   font-family: "HarmonyOS Sans SC", "PingFang SC", "Noto Sans CJK SC", -apple-system, sans-serif;
 }
 
-/* Orion Nebula · 猎户星云 backdrop (#5C3976 → #4E2F6A → #2A1E56 → #1D164D, deepened for night IPS comfort) */
+/* One pool of light behind the clock, quiet surfaces around the cover. */
 html, body {
-  background:
-    radial-gradient(ellipse 56% 48% at 22% 16%, rgba(92, 57, 118, 0.56) 0%, transparent 66%),
-    radial-gradient(ellipse 48% 42% at 78% 36%, rgba(224, 110, 186, 0.18) 0%, transparent 62%),
-    radial-gradient(ellipse 58% 50% at 62% 90%, rgba(78, 47, 106, 0.36) 0%, transparent 66%),
-    linear-gradient(180deg, #352154 0%, #26194a 36%, #1b133e 70%, #120d2c 100%) !important;
+  background: radial-gradient(ellipse 72% 90% at 18% 0%, #332951, #141329 88%) !important;
 }
 
 /* Spatial layout proportions: spacious floating hero, sleeker music pill, floating Apple Dock */
@@ -1808,28 +1804,55 @@ html, body {
   box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.52), 0 6px 16px rgba(173, 102, 230, 0.46);
 }
 
-/* ===== MUSIC BAR: Sleeker Floating Liquid Glass Pill + WenKai Lyrics ===== */
-.music { padding: 16px 22px; gap: 20px; }
+/* The full-width player shares the music page's daylight and night palette. */
+:root {
+  --music-accent: #b8a7fa; --music-ink: #141329; --music-line: rgba(218, 211, 252, 0.16);
+  --music-panel: #211e39; --music-text: #f4f1fc; --music-muted: #b7b3cd; --music-control: #322e4d;
+  --music-shadow: 0 12px 32px -16px rgba(0, 0, 0, 0.52);
+}
+html[data-theme="light"] {
+  --music-accent: #315dbd; --music-ink: #fff; --music-line: rgba(38, 62, 107, 0.15);
+  --music-panel: #fafcff; --music-text: #18243a; --music-muted: #4d5f77; --music-control: #eaf0f8;
+  --music-shadow: 0 10px 26px -14px rgba(29, 48, 87, 0.19);
+}
+.music { padding: 16px 22px; gap: 24px; }
+.card.music, html[data-theme="light"] .card.music {
+  background: var(--music-panel);
+  border-color: var(--music-line);
+  box-shadow: var(--music-shadow);
+  color: var(--music-text);
+}
+.card.music::before { display: none; }
 .m-art, .m-cover { width: 164px; height: 164px; border-radius: 22px; }
-.m-art {
-  border: 1px solid rgba(230, 214, 255, 0.24);
-  box-shadow: 0 12px 26px rgba(8, 4, 22, 0.52);
-}
-.m-title { font-family: "HarmonyOS Sans SC", sans-serif; font-size: 30px; line-height: 40px; }
-.m-lyric { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 27px; line-height: 38px; }
-.m-lyric2 { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", serif; font-size: 20px; }
-.m-rail { background: rgba(226, 208, 255, 0.16); }
-.m-fill { background: linear-gradient(90deg, #b388ff 0%, #f08ad0 100%); }
+.m-art { box-shadow: var(--music-shadow); }
+.m-title { font-family: inherit; font-size: 30px; line-height: 40px; }
+.m-meta { display: flex; align-items: center; gap: 10px; color: var(--music-muted); }
+.m-artist-in { min-width: 0; flex-shrink: 1; color: inherit; }
+.m-status { flex: none; font-size: 16px; font-weight: 700; line-height: 26px; }
+.m-status:empty { display: none; }
+.m-status.on { color: var(--music-accent); }
+.m-status:not(:empty) + .m-artist-in:not(:empty)::before { content: "·"; margin-right: 10px; }
+.m-lyric { font-family: "LXGW WenKai GB Screen", "HarmonyOS Sans SC", "Noto Sans CJK SC", sans-serif; font-size: 27px; line-height: 38px; color: var(--music-accent); }
+.m-lyric2 { font-family: inherit; font-size: 19px; color: var(--music-muted); }
+.m-prog { color: var(--music-muted); }
+.m-rail { height: 6px; background: var(--music-line); }
+.m-fill { background: var(--music-accent); }
+.m-thumb, .m-seek-tip { border-color: var(--music-accent); }
+.m-thumb { background: var(--music-panel); }
 .m-btn, .m-qbtn, .m-sleep {
-  background: linear-gradient(155deg, rgba(255, 255, 255, 0.15) 0%, rgba(255, 255, 255, 0.05) 100%);
-  border: 1px solid rgba(226, 208, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+  background: var(--music-control);
+  color: var(--music-text);
+  box-shadow: none;
 }
-.m-btn.main {
-  background: linear-gradient(160deg, #ffffff 0%, #eadfff 100%);
-  color: #160f36;
-  border: 1px solid rgba(255, 255, 255, 0.72);
-  box-shadow: inset 0 1px 1px #ffffff, 0 8px 20px rgba(10, 4, 26, 0.40);
+.m-btn.main, html[data-theme="light"] .m-btn.main {
+  background: var(--music-accent);
+  color: var(--music-ink);
+  box-shadow: var(--music-shadow);
+}
+.m-sleep.on, html[data-theme="light"] .m-sleep.on {
+  background: var(--music-control);
+  color: var(--music-accent);
+  box-shadow: inset 0 0 0 2px currentColor;
 }
 
 /* ===== BOTTOM DOCK: Single Unified Apple-Style Floating Liquid Glass Capsule ===== */
@@ -1868,12 +1891,9 @@ html, body {
   color: rgba(240, 246, 255, 0.90);
 }
 
-/* ===== LIGHT THEME: Cloud Line · 云境 (180° #B7E3FB → #ABE0FD → #B7CAFA → #E4C3EA + Frosted Cloud Cards) ===== */
+/* Daylight */
 html[data-theme="light"], html[data-theme="light"] body {
-  background:
-    radial-gradient(ellipse 68% 52% at 24% 18%, rgba(255, 255, 255, 0.36) 0%, transparent 66%),
-    radial-gradient(ellipse 56% 48% at 84% 88%, rgba(228, 195, 234, 0.48) 0%, transparent 64%),
-    linear-gradient(180deg, #c6e8fc 0%, #bce5fe 33%, #c9d8fc 67%, #ead2ef 100%) !important;
+  background: radial-gradient(ellipse 72% 90% at 18% 0%, #f9fcff, #eaf0f8 88%) !important;
 }
 html[data-theme="light"] .card,
 html[data-theme="light"] .dock,
@@ -1964,19 +1984,11 @@ html[data-theme="light"] .w-days .w-day {
 }
 html[data-theme="light"] .dock .app .an { color: #1b2540; }
 html[data-theme="light"] .cd small { color: #5b6987; }
-html[data-theme="light"] .m-btn,
-html[data-theme="light"] .m-qbtn,
-html[data-theme="light"] .m-sleep,
 html[data-theme="light"] .cal-now,
 html[data-theme="light"] .cal-arw {
   background: linear-gradient(155deg, rgba(255, 255, 255, 0.86) 0%, rgba(238, 244, 255, 0.68) 100%);
   border-color: rgba(255, 255, 255, 0.90);
   box-shadow: inset 0 1px 0 #ffffff, 0 4px 10px -4px rgba(25, 42, 86, 0.12);
-}
-html[data-theme="light"] .m-btn.main {
-  background: linear-gradient(160deg, #3c72e0 0%, #2452b8 100%);
-  color: #f7f9fd;
-  border-color: rgba(255, 255, 255, 0.48);
 }
 html[data-theme="light"] .cd.today {
   background: linear-gradient(135deg, #4378e6 0%, #2c5cc7 100%);
@@ -1985,6 +1997,7 @@ html[data-theme="light"] .cd.today {
 }
 
 @media (orientation: portrait) {
+  .music { padding: 16px; gap: 16px; }
   .dock { border-radius: 28px; padding: 6px 8px; }
   .m-art, .m-cover { width: 156px; height: 156px; }
 }
@@ -2050,10 +2063,13 @@ html[data-theme="light"] .cd.today {
   </section>
   <section class="mid">
     <div class="card music" id="musicCard" aria-label="音乐">
-      <div class="m-art" id="mArt"><img class="m-cover" id="mCover" decoding="async" alt="" onerror="if(typeof cover0==='function'&&this.src!==cover0())this.src=cover0()"></div>
+      <button type="button" class="m-art" id="mArt" aria-label="打开音乐"><img class="m-cover" id="mCover" decoding="async" alt="" onerror="if(typeof cover0==='function'&&this.src!==cover0())this.src=cover0()"></button>
       <div class="m-body" id="mBody">
-        <div class="m-title-row"><div class="m-title" id="mTitle">还没有在听歌</div><span class="m-artist-in" id="mArtist"></span></div>
-        <div class="m-lyrics" id="mLyrics"><div class="m-lyric hint" id="mLyric">点这里打开音乐选歌</div><div class="m-lyric2" id="mLyric2">也可以对小智说「放首歌」</div></div>
+        <div class="m-title-row">
+          <div class="m-title" id="mTitle">想听点什么？</div>
+          <div class="m-meta"><span class="m-status" id="mStatus"></span><span class="m-artist-in" id="mArtist"></span></div>
+        </div>
+        <div class="m-lyrics" id="mLyrics"><div class="m-lyric hint" id="mLyric">轻触封面选歌</div><div class="m-lyric2" id="mLyric2">也可以对小智说「放首歌」</div></div>
         <div class="m-prog" id="mProg" style="display:none"><span class="num" id="mCur">0:00</span><div class="m-bar" id="mBar" role="slider" aria-label="歌曲播放进度"><span class="m-seek-tip num" id="mSeekTip" aria-hidden="true">0:00</span><div class="m-rail"><div class="m-fill" id="mFill"></div></div><i class="m-thumb" id="mThumb" aria-hidden="true"></i></div><span class="num" id="mDur">0:00</span></div>
       </div>
       <div class="m-side">
@@ -3454,7 +3470,7 @@ function paintHomeLyric(overrideSec = null) {
   }
   if (!t) {
     el.className = 'm-lyric hint';
-    setText(el, '点这里打开音乐选歌');
+    setText(el, '轻触封面选歌');
     setText(el2, '也可以对小智说「放首歌」');
     lastLrcText = '';
     return;
@@ -3561,6 +3577,14 @@ function paintMusicBar(e, d) {
     if (homeLyrics.length) paintHomeLyric(mSeekOffCancel ? liveMusicSec() : e);
   }
 }
+function paintTrackStatus(m, playing, paused = m && m.paused) {
+  const status = $('mStatus');
+  const t = m && !m.ambient && m.track;
+  // Broadcast and USB errors already have their own text. Do not repeat it.
+  const song = t && !t.is_live && !t.missing;
+  setText(status, !song ? '' : playing ? '播放中' : paused ? '已暂停' : '');
+  toggleCls(status, 'on', !!(song && playing));
+}
 function renderMusic(m) {
   const t = m && m.track;
   const amb = m && m.ambient;
@@ -3569,18 +3593,24 @@ function renderMusic(m) {
   if (cover !== lastCover) { const had = lastCover !== null; lastCover = cover; $('mCover').src = cover || cover0(); if (had) replay($('mCover'), 'swap'); }
   const pMeta = amb ? ambMeta(amb.preset) : null;
   const lMeta = (amb && amb.layer) ? ambMeta(amb.layer) : null;
-  const title = amb ? `${(pMeta && pMeta.name) || amb.primary_name || amb.name || '自然声景'}${lMeta ? ' + ' + lMeta.short : ''}` : (t ? (t.title || '未知歌曲') : '还没有在听歌');
+  const title = amb ? `${(pMeta && pMeta.name) || amb.primary_name || amb.name || '自然声景'}${lMeta ? ' + ' + lMeta.short : ''}` : (t ? (t.title || '未知歌曲') : '想听点什么？');
   const trackChanged = title !== lastTitle;
   setText($('mTitle'), title);
   const artistInline = amb ? '声景' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude
   setText($('mArtist'), artistInline);
   if (trackChanged) { if (lastTitle !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); } lastTitle = title; mSeekHoldUntil = 0; }
-  toggleCls($('mPrev'), 'off', !t && !amb); toggleCls($('mNext'), 'off', !t && !amb);
+  setAttr($('mArt'), 'aria-label', m && m.sleep_session ? '打开睡眠页' : amb ? '打开声景设置' : t && t.radio_id ? '打开电台' : '打开音乐');
+  for (const id of ['mPrev', 'mNext']) {
+    const btn = $(id), unavailable = !t && !amb;
+    toggleCls(btn, 'off', unavailable);
+    if (btn.disabled !== unavailable) btn.disabled = unavailable;
+  }
   const showProg = !!(t && !amb && !t.is_live && !t.missing);
   const wasHidden = $('mProg').style.display === 'none';
   setDisp($('mProg'), showProg ? 'flex' : 'none');
   if (showProg && (wasHidden || !mBarW)) syncBarWidth();
   const playing = !!(amb || (m && m.playing));
+  paintTrackStatus(m, playing);
   if (!showProg) {
     if (mSeekDrag) cancelHomeScrub();
     if (!t) mBase = null;
@@ -3786,7 +3816,7 @@ function setMusicPlayingUi(next) {
   if (next && !mBase.playing) mBase.at = monoNow();
   else if (!next && mBase.playing) mBase.e = Math.min(mBase.d || Infinity, mBase.e + elapsedSince(mBase.at));
   mBase.playing = next; lastPlaying = next;
-  if (st && st.music) st.music.playing = next;
+  if (st && st.music) { st.music.playing = next; paintTrackStatus(st.music, next, !next); }
   $('mPlayIco').innerHTML = next ? PAUSE : PLAY;
   setAttr($('mPlay'), 'aria-label', next ? '暂停' : '播放');
   syncSecTimer();

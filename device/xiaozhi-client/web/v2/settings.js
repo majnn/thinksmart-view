@@ -794,6 +794,12 @@
     const host = $('musicSubBox');
     if (!host) return;
     if (!D.music) { host.innerHTML = ''; nasInputsBuilt = false; return; }
+    // 只在音乐服务明确缺少接口时收起表单；连接超时不应丢掉编辑中的配置。
+    if (D.music.nas_supported === false) {
+      nasInputsBuilt = false;
+      host.innerHTML = grpBtn('NAS 和共享文件夹', '当前音乐服务暂不支持网络曲库，可播放本地或 U 盘音乐', '');
+      return;
+    }
     syncNasDraftsFromData();
     if (!nasInputsBuilt || !$('nasUrl_' + NAS_ORDER[0])) {
       nasInputsBuilt = true;
@@ -855,7 +861,7 @@
   }
   // 打开这一栏时，开着的曲库各问一次：圆点说的是现在的情况，不是上次保存时的
   function nasCheckLive() {
-    if (cur !== 'music' || !D.music) return;
+    if (cur !== 'music' || !D.music || D.music.nas_supported === false) return;
     for (const src of NAS_ORDER) {
       const s = nasSaved(src), d = nasDrafts[src], live = nasLive[src];
       if (!s.active || d.busy || d.dirty || (live && Date.now() - live.at < 60000)) continue;
@@ -883,6 +889,7 @@
     postNasSource(src, 'save', was);
   }
   async function postNasSource(src, action, revertEnabled = undefined) {
+    if (!D.music || D.music.nas_supported === false) return;
     const d = nasRead(src), meta = NAS_META[src];
     if (d.busy) return;
     blurSheetInput();
@@ -927,8 +934,12 @@
     if (m === undefined) return;
     let h = '';
     if (m) {
-      h += grpBtn('播放与音质', m.logged_in ? (m.vip ? 'QQ 音乐已登录 · 会员' : 'QQ 音乐已登录') : '还没登录 QQ 音乐',
-        `<button type="button" class="plg-grp-btn" data-c="open-music"${m.logged_in ? '>打开音乐' : ' data-v="openAccount">扫码登录'}</button>`);
+      const accounts = [];
+      if (m.netease_logged_in) accounts.push('网易云音乐');
+      if (m.logged_in) accounts.push(m.vip ? 'QQ 音乐会员' : 'QQ 音乐');
+      const summary = accounts.length ? '已登录 · ' + accounts.join('、') : '登录后同步歌单';
+      h += grpBtn('播放与音质', summary,
+        `<button type="button" class="plg-grp-btn" data-c="open-music"${accounts.length ? '>打开音乐' : ' data-v="openAccount">扫码登录'}</button>`);
       h += box(row('在线音质', '', seg('music', 'quality_level', m.quality_level, [['lossless', '无损'], ['hq', '高品质'], ['standard', '标准']]))
         + row('播放顺序', '', seg('music', 'play_mode', m.play_mode, [['loop', '列表循环'], ['single', '单曲'], ['shuffle', '随机']]))
         + row('电台和听书', '', seg('music', 'radio_audio_mode', m.radio_audio_mode, [['hifi', '高保真'], ['voice', '听人声'], ['raw', '原声']]))

@@ -244,7 +244,8 @@ class HttpTests(unittest.TestCase):
                     r = await client.post('/api/home/messages', json={'text': '早点睡', 'who': '爸爸'}, headers=HI)
                     mid = (await r.json())['message']['id']
                     await client.post('/api/home/inbox/ack', json={'id': mid}, headers=HD)
-                    self.assertEqual([x[1]['text'] for x in said if 'voice/say' in x[0]], ['爸爸留言：早点睡'])
+                    self.assertEqual([(url, body['text']) for url, body in said if 'voice/say' in url],
+                                     [(f'{H.CLIENT_API}/api/voice/say', '爸爸留言：早点睡')])
                     # cancel from the screen
                     r = await client.post('/api/home/messages', json={'text': '明天交表', 'who': '萌萌', 'due': time.time() + 600}, headers=HI)
                     cid = (await r.json())['message']['id']

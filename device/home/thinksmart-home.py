@@ -8,7 +8,7 @@ lays this page over it as a full-screen frame and hides it again for 「小智�
 
 Also the phone -> screen message board: the intercom phone page (VPN only) posts messages here,
 the kiosk overlay shows unread ones until 「收到」 is tapped, then the text is read out once
-through the study service's shared voice channel.
+through the voice client's shared channel.
 
 API (loopback only, Host must be 127.0.0.1:8095 / localhost:8095, foreign Origins refused):
   GET  /                      home page              GET /apps.json   app tiles (config driven)
@@ -83,7 +83,7 @@ COUNTDOWN_PATH = STATE / 'countdowns.json'
 HUB_CONFIG = Path('/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/.config.yaml')
 MUSIC = 'http://127.0.0.1:8091/api/music'
 STUDY = 'http://127.0.0.1:8093'
-CLIENT_API = os.environ.get('HOME_CLIENT_URL', 'http://127.0.0.1:8090')
+CLIENT_API = os.environ.get('HOME_CLIENT_URL', 'http://127.0.0.1:8090').rstrip('/')
 LOCAL_TZ = ZoneInfo('Asia/Shanghai')
 DEFAULT_CITY = os.environ.get('WEATHER_DEFAULT_CITY', '北京')
 EXTRA_WEATHER_CITIES = tuple(c.strip() for c in os.environ.get('WEATHER_EXTRA_CITIES', '上海,广州,深圳').split(',') if c.strip())
@@ -4225,7 +4225,7 @@ def make_app(inbox=None, countdowns=None):
         sess = app.get(SESSION)
         if sess is not None and not sess.closed:
             with contextlib.suppress(Exception):
-                await _post_json(sess, f'{STUDY}/api/voice/say', {'cancel_tag': 'timer_alarm'}, 1.5, {'X-TS-Internal': '1'})
+                await _post_json(sess, f'{CLIENT_API}/api/voice/say', {'cancel_tag': 'timer_alarm'}, 1.5, {'X-TS-Internal': '1'})
 
     def _schedule_unduck_check():
         lp = app_loop[0]
@@ -4247,7 +4247,7 @@ def make_app(inbox=None, countdowns=None):
         state_cache['value'] = None
         music_etag_box['etag'] = ''
         study_etag_box['etag'] = ''
-        study_idle_memo['data'] = None
+        study_idle_memo.update(at=-1e9, dsig=None, data=None)
         state_etag_memo['sem_key'] = None
 
     def _cancel_focus_amb():
@@ -4362,7 +4362,7 @@ def make_app(inbox=None, countdowns=None):
             return
         if ducked:
             timer_duck_count[0] += 1
-        handed_to_study = False
+        handed_to_voice = False
         try:
             try:
                 clip_player.play_timer_chime(on_done=_schedule_unduck_check)
@@ -4380,18 +4380,18 @@ def make_app(inbox=None, countdowns=None):
                 if ducked:
                     say_body['from_duck'] = True
                 timer_say_sent[0] = True
-                st_code, _ = await _post_json(sess, f'{STUDY}/api/voice/say', say_body, 3.0, {'X-TS-Internal': '1'})
+                st_code, _ = await _post_json(sess, f'{CLIENT_API}/api/voice/say', say_body, 3.0, {'X-TS-Internal': '1'})
                 if st_code != 200:
                     timer_say_sent[0] = False
                 else:
-                    handed_to_study = ducked
+                    handed_to_voice = ducked
                     if alarm_cancel_ev.is_set() or _alarm_stale(alarm_seq):
                         timer_say_sent[0] = False
-                        await _post_json(sess, f'{STUDY}/api/voice/say', {'cancel_tag': 'timer_alarm'}, 1.5, {'X-TS-Internal': '1'})
+                        await _post_json(sess, f'{CLIENT_API}/api/voice/say', {'cancel_tag': 'timer_alarm'}, 1.5, {'X-TS-Internal': '1'})
         finally:
             if ducked:
                 timer_duck_count[0] = max(0, timer_duck_count[0] - 1)
-                if not handed_to_study:
+                if not handed_to_voice:
                     await _unduck_timer_study_if_idle()
 
     desk_timer = DeskTimer(_forget_state, _on_timer_alarm, timer_path=(inbox.path.parent / 'timer.json'))
@@ -4450,9 +4450,11 @@ def make_app(inbox=None, countdowns=None):
                 local_music_box = dict(music_etag_box)
                 if (
                     use_idle_cache
-                    and isinstance(prev_st, dict)
-                    and not prev_st.get('enabled')
-                    and not ((prev_st.get('focus') or {}).get('phase'))
+                    and (
+                        (prev_st is None and cur_dsig == ((0, 0), (0, 0)))
+                        or (isinstance(prev_st, dict) and not prev_st.get('enabled')
+                            and not ((prev_st.get('focus') or {}).get('phase')))
+                    )
                     and cur_dsig == study_idle_memo['dsig']
                     and (now_m - study_idle_memo['at']) < 15.0
                 ):
@@ -4464,10 +4466,10 @@ def make_app(inbox=None, countdowns=None):
                         _get_json(session, f'{STUDY}/api/study', 1.5, etag_box=local_study_box),
                     )
                     if state_gen == g and use_idle_cache:
-                        if isinstance(study, dict):
-                            study_idle_memo.update(at=time.monotonic(), dsig=cur_dsig, data=study)
-                        else:
-                            study_idle_memo['data'] = None
+                        # No study service on some builds. Cache absence briefly as unavailable,
+                        # never as a successful response, and invalidate it on state changes.
+                        study_idle_memo.update(at=time.monotonic(), dsig=cur_dsig,
+                                               data=study if isinstance(study, dict) else None)
                 today = (study or {}).get('today') if isinstance((study or {}).get('today'), dict) else {}
                 value = {'now': int(time.time()),
                          'music': _music_public(music),
@@ -5169,7 +5171,7 @@ def make_app(inbox=None, countdowns=None):
                 clip_player.stop()
                 await _unduck_home_audio_if_idle()
                 # read the message out once (shared voice channel: never over XiaoZhi / a call / AirPlay)
-                status, _ = await _post_json(request.app[SESSION], f'{STUDY}/api/voice/say',
+                status, _ = await _post_json(request.app[SESSION], f'{CLIENT_API}/api/voice/say',
                                              {'text': f'{item.get("who") or ""}留言：{item["text"]}'[:240]}, 3.0, {'X-TS-Internal': '1'})
                 if status != 200:
                     LOG.warning('message read-out not queued (HTTP %s)', status)
@@ -5486,7 +5488,7 @@ def make_app(inbox=None, countdowns=None):
             if time.time() - (m.get('due') or 0) <= 3600:   # read it out once (not when it is hours late)
                 who = m.get('who') or ''
                 say = f'{who}，提醒你：{m["text"]}' if who else f'提醒：{m["text"]}'
-                status, _ = await _post_json(app[SESSION], f'{STUDY}/api/voice/say', {'text': say[:240]}, 3.0, {'X-TS-Internal': '1'})
+                status, _ = await _post_json(app[SESSION], f'{CLIENT_API}/api/voice/say', {'text': say[:240]}, 3.0, {'X-TS-Internal': '1'})
                 if status != 200:
                     LOG.warning('reminder read-out not queued (HTTP %s)', status)
             LOG.info('reminder shown (%d chars)', len(m['text']))

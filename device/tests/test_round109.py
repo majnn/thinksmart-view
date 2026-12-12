@@ -2467,6 +2467,7 @@ class Supplement16SecurityTests(unittest.TestCase):
 
             with mock.patch.object(h, 'MUSIC', f'http://127.0.0.1:{cm.port}'), \
                  mock.patch.object(h, 'STUDY', f'http://127.0.0.1:{cs.port}'), \
+                 mock.patch.object(h, 'CLIENT_API', f'http://127.0.0.1:{cs.port}'), \
                  mock.patch.object(h, 'CALL_FLAG', fake_call_flag), \
                  mock.patch.object(h, 'MIRROR_FLAG', fake_mirror_flag), \
                  mock.patch.object(h.DeskTimer, '_arm', _fast_arm), \
@@ -3460,6 +3461,7 @@ class Supplement16SecurityTests(unittest.TestCase):
 
             with mock.patch.object(h, 'MUSIC', f'http://127.0.0.1:{cm.port}'), \
                  mock.patch.object(h, 'STUDY', f'http://127.0.0.1:{cs.port}'), \
+                 mock.patch.object(h, 'CLIENT_API', f'http://127.0.0.1:{cs.port}'), \
                  mock.patch.object(h, 'CALL_FLAG', pathlib.Path(TMP.name, 'no_call_s48')), \
                  mock.patch.object(h, 'MIRROR_FLAG', pathlib.Path(TMP.name, 'no_mirror_s48')), \
                  mock.patch.object(h.SpeakerClipPlayer, 'play_timer_chime', lambda *_a, **_k: None), \
@@ -3903,6 +3905,7 @@ class Supplement16SecurityTests(unittest.TestCase):
 
             with mock.patch.object(h, 'MUSIC', f'http://127.0.0.1:{cm.port}'), \
                  mock.patch.object(h, 'STUDY', f'http://127.0.0.1:{cs.port}'), \
+                 mock.patch.object(h, 'CLIENT_API', f'http://127.0.0.1:{cs.port}'), \
                  mock.patch.object(h, 'CALL_FLAG', pathlib.Path(TMP.name, 'no_call_s49')), \
                  mock.patch.object(h, 'MIRROR_FLAG', pathlib.Path(TMP.name, 'no_mirror_s49')), \
                  mock.patch.object(h, 'AUDIO_MIRROR_FLAG', aud_flag):
