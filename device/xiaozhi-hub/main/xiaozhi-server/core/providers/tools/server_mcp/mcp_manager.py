@@ -114,7 +114,7 @@ class ServerMCPManager:
 
     async def execute_tool(self, tool_name: str, arguments: Dict[str, Any]) -> Any:
         """执行工具调用，失败时会尝试重新连接"""
-        logger.bind(tag=TAG).info(f"执行服务端MCP工具 {tool_name}，参数: {arguments}")
+        logger.bind(tag=TAG).info(f"执行服务端MCP工具 {tool_name}")
 
         max_retries = 3  # 最大重试次数
         retry_interval = 2  # 重试间隔(秒)
@@ -141,7 +141,7 @@ class ServerMCPManager:
                     raise
 
                 logger.bind(tag=TAG).warning(
-                    f"执行工具 {tool_name} 失败 (尝试 {attempt+1}/{max_retries}): {e}"
+                    f"执行工具 {tool_name} 失败 (尝试 {attempt+1}/{max_retries}): {type(e).__name__}"
                 )
 
                 # 尝试重新连接（加锁串行化并行重连，避免泄漏孤儿 stdio 子进程，并同步刷新工具表）
@@ -212,7 +212,7 @@ class ServerMCPManager:
     # 可选回调方法
 
     async def logging_callback(self, params: LoggingMessageNotificationParams):
-        logger.bind(tag=TAG).info(f"[Server Log - {params.level.upper()}] {params.data}")
+        logger.bind(tag=TAG).info(f"[Server Log - {params.level.upper()}]")
 
     async def progress_callback(self, progress: float, total: float | None, message: str | None) -> None:
-        logger.bind(tag=TAG).info(f"[Progress {progress}/{total}]: {message}")
+        logger.bind(tag=TAG).info(f"[Progress {progress}/{total}]")

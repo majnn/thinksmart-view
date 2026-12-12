@@ -145,7 +145,7 @@ async def checkWakeupWords(conn: "ConnectionHandler", text):
     conn.client_is_speaking = True
     await send_tts_message(conn, "start")
 
-    conn.logger.bind(tag=TAG).info(f"播放唤醒词回复: {response.get('text')}")
+    conn.logger.bind(tag=TAG).info(f"播放唤醒词回复: {len(str(response.get('text') or ''))} 字")
     await sendAudioMessage(conn, SentenceType.FIRST, opus_packets, response.get("text"), sentence_id=sid)
     await sendAudioMessage(conn, SentenceType.LAST, [], None, sentence_id=sid)
 
@@ -219,4 +219,4 @@ async def wakeupWordsResponse(conn: "ConnectionHandler"):
             await asyncio.to_thread(_persist_wakeup_audio)
     except Exception as e:
         if getattr(conn, "logger", None):
-            conn.logger.bind(tag=TAG).warning(f"生成唤醒回复音频失败: {e}")
+            conn.logger.bind(tag=TAG).warning(f"生成唤醒回复音频失败: {type(e).__name__}")

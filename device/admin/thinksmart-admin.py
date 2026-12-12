@@ -3999,6 +3999,9 @@ class Admin:
             qq_disk_cfg = read_json(QQ_CFG_DIR / 'config.json', {})
             if not isinstance(qq_disk_cfg, dict):
                 qq_disk_cfg = {}
+            ncm_profile = qq_disk_cfg.get('netease_profile')
+            if not isinstance(ncm_profile, dict):
+                ncm_profile = {}
             extra_out = {
                 'monitor_provider': str(mon_cfg.get('provider') or 'nezha').strip().lower(),
                 'nezha_host': str(mon_cfg.get('nezha_host') or DEFAULT_NEZHA_HOST),
@@ -4008,8 +4011,8 @@ class Admin:
                 'netease': {
                     'api_url': str(qq_disk_cfg.get('netease_api_url') or 'http://192.168.100.1:3000'),
                     'logged_in': bool(str(qq_disk_cfg.get('netease_cookie') or '').strip()),
-                    'uid': str(qq_disk_cfg.get('netease_uid') or ''),
-                    'nickname': str(qq_disk_cfg.get('netease_nickname') or ''),
+                    'uid': str(ncm_profile.get('userId') or qq_disk_cfg.get('netease_uid') or ''),
+                    'nickname': str(ncm_profile.get('nickname') or qq_disk_cfg.get('netease_nickname') or '')[:64],
                 },
                 'password_on': self.auth.record() is not None,
                 'username': self.auth.username(),
@@ -4155,7 +4158,7 @@ class Admin:
             {'id': 'white_noise', 'name': '柔和白噪音'},
         ]
         qq_info = {
-            'online': False, 'logged_in': False, 'nickname': '', 'vip': False,
+            'online': False,
             'quality': 'lossless', 'max_cache_mb': 200,
             'radio_audio_mode': disk_rmode, 'play_mode': disk_pmode,
             'wake': True, 'wake_time': '06:30',
@@ -4168,7 +4171,9 @@ class Admin:
                     async with self.sess.get(QQ_API + '/api/music/status?omit_heavy=1', timeout=aiohttp.ClientTimeout(total=1.5)) as r:
                         if r.status == 200:
                             qj = json.loads((await read_resp_bounded(r, 262144)).decode('utf-8'))
-                            up = qj.get('user_profile') if isinstance(qj.get('user_profile'), dict) else {}
+                            # Show the effective player endpoint, including environment overrides.
+                            if qj.get('netease_api_url'):
+                                snap['extra']['netease']['api_url'] = str(qj['netease_api_url'])
                             try:
                                 q_mb = max(10, min(500, int(qj.get('max_cache_mb') or 200)))
                             except (TypeError, ValueError):
@@ -4181,9 +4186,6 @@ class Admin:
                                 pm_val = disk_pmode
                             qq_info.update({
                                 'online': True,
-                                'logged_in': bool(up.get('userId') or up.get('nickname')),
-                                'nickname': str(up.get('nickname') or '')[:32],
-                                'vip': bool(up.get('isVip')),
                                 'quality': str(qj.get('quality_level') or 'lossless'),
                                 'max_cache_mb': q_mb,
                                 'radio_audio_mode': rm_val,
@@ -5853,57 +5855,6 @@ class Admin:
     async def save_settings_extra(self, request):
         d = await json_body(request, 16384)
         act = str(d.get('action') or '').strip()
-        if act == 'qq_bind':
-            raw_bind = str(d.get('input') or '').strip()
-            if not raw_bind or len(raw_bind) > 4096:
-                raise ApiError('请输入有效的 QQ 号或包含 qm_keyst 的 y.qq.com Cookie')
-            try:
-                async with self.sess.post(
-                    QQ_API + '/api/music/bind',
-                    json={'input': raw_bind},
-                    timeout=aiohttp.ClientTimeout(total=6, sock_connect=2),
-                ) as r:
-                    rj = json.loads((await read_resp_bounded(r, 16384)).decode('utf-8'))
-                    if r.status != 200 or not rj.get('ok'):
-                        raise ApiError(str(rj.get('error') or '绑定 QQ 音乐账号失败'), 400)
-            except ApiError:
-                raise
-            except Exception as e:
-                raise ApiError(fmt_net_err(e, '大屏 QQ 音乐服务'), 502)
-            prof = rj.get('profile') if isinstance(rj.get('profile'), dict) else {}
-            nick_s = str(prof.get('nickname') or 'QQ 音乐用户')[:32]
-            log.info('settings/extra qq_bind ok (vip=%s)', bool(prof.get('isVip')))
-            return jok(note=f'已绑定大屏音乐账号：{nick_s}', **(await self._full_settings()))
-
-        if act in ('qq_qr_create', 'qq_qr_check', 'qq_logout'):
-            try:
-                if act == 'qq_qr_create':
-                    q_mode = 'wx' if d.get('mode') == 'wx' else 'qq'
-                    async with self.sess.post(QQ_API + '/api/music/qr/create', json={'mode': q_mode}, timeout=aiohttp.ClientTimeout(total=10, sock_connect=2)) as r:
-                        rj = json.loads((await read_resp_bounded(r, 262144)).decode('utf-8'))
-                        if r.status != 200 or not rj.get('ok'):
-                            raise ApiError(str(rj.get('error') or '生成登录二维码失败'), 502)
-                        return jok(mode=rj.get('mode') or q_mode, qrsig=rj.get('qrsig') or '', qr_img=rj.get('qr_img') or '')
-                if act == 'qq_qr_check':
-                    q_mode = 'wx' if d.get('mode') == 'wx' else 'qq'
-                    q_sig = str(d.get('qrsig') or '').strip()[:512]
-                    if not q_sig:
-                        raise ApiError('缺少二维码凭证 qrsig')
-                    async with self.sess.post(QQ_API + '/api/music/qr/check', json={'qrsig': q_sig, 'mode': q_mode}, timeout=aiohttp.ClientTimeout(total=8, sock_connect=2)) as r:
-                        rj = json.loads((await read_resp_bounded(r, 65536)).decode('utf-8'))
-                        done_ok = bool(rj.get('logged_in') or rj.get('status') == 'done' or rj.get('code') == 0 or rj.get('user_profile'))
-                        extra_snap = (await self._full_settings()) if done_ok else {}
-                        return jok(qr_res=rj, done=done_ok, **extra_snap)
-                async with self.sess.post(QQ_API + '/api/music/logout', json={}, timeout=aiohttp.ClientTimeout(total=5, sock_connect=2)) as r:
-                    rj = json.loads((await read_resp_bounded(r, 16384)).decode('utf-8'))
-                    if r.status != 200 or not rj.get('ok'):
-                        raise ApiError(str(rj.get('error') or '退出登录失败'), 502)
-                return jok(note='已退出大屏 QQ 音乐账号', **(await self._full_settings()))
-            except ApiError:
-                raise
-            except Exception as e:
-                raise ApiError(fmt_net_err(e, '大屏 QQ 音乐服务'), 502)
-
         if act == 'qq_sleep':
             s_act = str(d.get('sleep_action') or 'start').strip()
             if s_act not in ('start', 'stop', 'extend', 'screen_off'):
@@ -5986,7 +5937,7 @@ class Admin:
                     timeout=aiohttp.ClientTimeout(total=4, sock_connect=2),
                 ) as r:
                     if r.status != 200:
-                        raise ApiError(f'QQ 音乐服务返回 HTTP {r.status}', 502)
+                        raise ApiError(f'大屏音乐服务返回 HTTP {r.status}', 502)
                 if r_mode:
                     async with self.sess.post(
                         QQ_API + '/api/music/radio/audio_mode',
@@ -6029,26 +5980,29 @@ class Admin:
             except ApiError:
                 raise
             except Exception as e:
-                raise ApiError(fmt_net_err(e, '大屏 QQ 音乐服务'), 502)
+                raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
             log.info('settings/extra qq_quality: quality=%s cache_mb=%d radio=%s', q_lvl, q_mb, r_mode or '-')
             return jok(note='音乐音质、电台音效与晨间叫醒设置已保存生效', **(await self._full_settings()))
 
-        if action == 'netease_api':
+        if act == 'netease_api':
             raw_ncm = str(d.get('netease_api_url') or '').strip().rstrip('/')
-            if raw_ncm and not raw_ncm.startswith(('http://', 'https://')):
+            if raw_ncm and '://' not in raw_ncm:
                 raw_ncm = 'http://' + raw_ncm
-            ncm_url = check_safe_url(raw_ncm, '网易云自建 API 地址', allow_empty=True, schemes=('http', 'https'))
+            ncm_url = check_safe_url(raw_ncm, '网易云 API 地址')
+            if any(ch in ncm_url for ch in ('?', '#', '@', '\\')):
+                raise ApiError('请填写不含账号、查询参数或片段的网易云 API 地址')
+            # Only the player may switch the endpoint and invalidate its old login.
+            result = await self.qq('POST', '/api/music/netease/config', {'api_url': ncm_url})
+            if not result.get('ok'):
+                raise ApiError('未能保存网易云 API 地址', 502)
+            note = '网易云 API 地址已保存'
+            if result.get('login_reset'):
+                note += '，请在大屏重新扫码登录'
+            return jok(note=note, **(await self._full_settings()))
 
-            def _write_ncm():
-                with self.cfg_lock:
-                    qcfg = read_json(QQ_CFG_DIR / 'config.json', {})
-                    if not isinstance(qcfg, dict):
-                        qcfg = {}
-                    qcfg['netease_api_url'] = ncm_url or 'http://192.168.100.1:3000'
-                    write_private_json(QQ_CFG_DIR / 'config.json', qcfg)
-
-            await asyncio.get_running_loop().run_in_executor(None, _write_ncm)
-            return jok(note='网易云 API 地址已保存', **(await self._full_settings()))
+        # Legacy clients must not fall through and overwrite monitor configuration.
+        if act:
+            raise ApiError('不支持的设置操作')
 
         raw_prov = str(d.get('monitor_provider') or '').strip().lower()
         if raw_prov not in ('', 'komari', 'nezha'):
@@ -7581,9 +7535,9 @@ def _backup_specs() -> list[dict]:
          'src': HOME_STATE / 'countdowns.json', 'target': HOME_STATE / 'countdowns.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
         {'arc': 'home/holidays_extra.json', 'module': 'home', 'label': '自定义节假日调休表',
          'src': HOME_STATE / 'holidays_extra.json', 'target': HOME_STATE / 'holidays_extra.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
-        {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
+        {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': '音乐播放偏好',
          'src': QQ_CFG_DIR / 'config.json', 'target': QQ_CFG_DIR / 'config.json', 'mode': 0o600, 'kind': 'json_sanitized', 'scopes': ('sanitized',)},
-        {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': 'QQ 音乐偏好',
+        {'arc': 'qqmusic/config.json', 'module': 'qqmusic', 'label': '音乐播放偏好',
          'src': QQ_CFG_DIR / 'config.json', 'target': QQ_CFG_DIR / 'config.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'qqmusic/sleep.json', 'module': 'qqmusic', 'label': '助眠与叫醒配置',
          'src': QQ_CFG_DIR / 'sleep.json', 'target': QQ_CFG_DIR / 'sleep.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('sanitized', 'full')},
@@ -7625,7 +7579,7 @@ def _backup_specs() -> list[dict]:
          'src': hub_data / 'chat.db', 'target': hub_data / 'chat.db', 'mode': 0o600, 'kind': 'sqlite_db', 'scopes': ('full',)},
         {'arc': 'home/messages.json', 'module': 'home', 'label': '家庭文字留言',
          'src': HOME_STATE / 'messages.json', 'target': HOME_STATE / 'messages.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
-        {'arc': 'qqmusic/session.json', 'module': 'qqmusic', 'label': 'QQ 音乐登录态',
+        {'arc': 'qqmusic/session.json', 'module': 'qqmusic', 'label': '旧版音乐登录态',
          'src': QQ_CFG_DIR / 'session.json', 'target': QQ_CFG_DIR / 'session.json', 'mode': 0o600, 'kind': 'json_raw', 'scopes': ('full',)},
         {'arc': 'study/secret', 'module': 'study', 'label': '学习伴学密封密钥',
          'src': STUDY_STATE / 'secret', 'target': STUDY_STATE / 'secret', 'mode': 0o600, 'kind': 'raw', 'scopes': ('full',)},

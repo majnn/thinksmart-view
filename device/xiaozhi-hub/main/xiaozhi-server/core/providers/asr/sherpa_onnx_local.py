@@ -63,9 +63,9 @@ class CaptureOutput:
         finally:
             _STDOUT_CAPTURE_LOCK.release()
 
-        # 将捕获到的内容通过 logger 输出
+        # 第三方识别器的标准输出可能包含识别结果。
         if self.output:
-            logger.bind(tag=TAG).info(self.output.strip())
+            logger.bind(tag=TAG).info(f"识别器输出: {len(self.output)} 字")
 
 
 class ASRProvider(ASRProviderBase):
@@ -278,11 +278,11 @@ class ASRProvider(ASRProviderBase):
             # [xiaozhi-hub] 放到线程里读取并解码：长句要好几秒，期间主事件循环（其他连接、后台接口）不被卡住
             text = await asyncio.to_thread(_decode_sync)
             logger.bind(tag=TAG).debug(
-                f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {text}"
+                f"语音识别耗时: {time.time() - start_time:.3f}s | 结果: {len(text or '')} 字"
             )
 
             return text, file_path
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"语音识别失败: {e}", exc_info=True)
+            logger.bind(tag=TAG).error(f"语音识别失败: {type(e).__name__}")
             return "", file_path

@@ -204,7 +204,7 @@ class PromptManager:
         else:
             self.logger.bind(tag=TAG).debug("未指定设备ID，直接使用传入的提示词")
 
-        self.logger.bind(tag=TAG).info(f"使用快速提示词: {user_prompt[:50]}...")
+        self.logger.bind(tag=TAG).info(f"使用快速提示词: {len(user_prompt or '')} 字")
         return user_prompt
 
     def _get_current_time_info(self) -> tuple:

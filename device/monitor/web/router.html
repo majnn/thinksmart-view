@@ -399,61 +399,106 @@ function render(d) {
   `).join('') || '<div class="c-sub">暂无终端</div>';
 }
 
-let pollTimer = null;
-async function poll() {
-  if (document.hidden || !subVisible) return;
-  try {
-    const r = await fetch('/api/router', { cache: 'no-store' });
-    const d = await r.json();
-    if (!d.ok) throw new Error(d.error || 'err');
-    render(d);
-  } catch (e) {
-    $('connPill').className = 'pill bad';
-    $('connTxt').textContent = '软路由离线';
+// Keep router monitoring inactive while this embedded page is hidden.
+let subVisible = window.parent === window;
+let routerPollTimer = 0, routerClockTimer = 0;
+let routerRequest = null, routerProbeQueued = false;
+const routerPollActive = () => !document.hidden && subVisible;
+
+function scheduleRouterPoll(delay = 2000) {
+  clearTimeout(routerPollTimer);
+  routerPollTimer = 0;
+  if (routerPollActive() && !routerRequest) {
+    routerPollTimer = setTimeout(() => { routerPollTimer = 0; void pollRouter(); }, delay);
   }
 }
 
-async function triggerProbe() {
-  $('btnProbe').disabled = true;
+async function pollRouter() {
+  if (!routerPollActive() || routerRequest) return;
+  const ctrl = new AbortController();
+  routerRequest = ctrl;
+  const probe = routerProbeQueued;
+  routerProbeQueued = false;
+  const deadline = setTimeout(() => ctrl.abort(), 7000);
   try {
-    await fetch('/api/router?probe=1', { cache: 'no-store' });
-    await poll();
-  } catch (e) {}
-  $('btnProbe').disabled = false;
+    const r = await fetch(probe ? '/api/router?probe=1' : '/api/router', {
+      cache: 'no-store', signal: ctrl.signal,
+    });
+    if (!r.ok) throw new Error('router unavailable');
+    if (!probe) {
+      const data = await r.json();
+      if (routerRequest !== ctrl || !routerPollActive() || ctrl.signal.aborted) return;
+      if (!data?.ok) throw new Error('router unavailable');
+      render(data);
+    }
+  } catch (e) {
+    if (!probe && routerRequest === ctrl && routerPollActive()) {
+      $('connPill').className = 'pill bad';
+      $('connTxt').textContent = '软路由离线';
+    }
+  } finally {
+    clearTimeout(deadline);
+    if (routerRequest === ctrl) {
+      routerRequest = null;
+      if (probe && !routerProbeQueued) $('btnProbe').disabled = false;
+      scheduleRouterPoll(probe || routerProbeQueued ? 0 : 2000);
+    }
+  }
 }
 
+function triggerProbe() {
+  if (!routerPollActive() || $('btnProbe').disabled) return;
+  $('btnProbe').disabled = true;
+  routerProbeQueued = true;
+  scheduleRouterPoll(0);
+}
 $('btnProbe').addEventListener('click', triggerProbe);
 
-// Home button: support parent home_overlay.js iframe messaging
+const routerEmbedded = window.parent !== window;
+const routerParentOrigin = 'http://127.0.0.1:8090';
 $('btnHome').addEventListener('click', (e) => {
-  if (window.parent && window.parent !== window) {
+  if (routerEmbedded) {
     e.preventDefault();
-    try { window.parent.postMessage({ ts: 'sub', cmd: 'close' }, '*'); } catch (_) {}
+    try { window.parent.postMessage({ ts: 'sub', cmd: 'close' }, routerParentOrigin); } catch (_) {}
   }
 });
-if (window.parent && window.parent !== window) {
-  try { window.parent.postMessage({ ts: 'sub', cmd: 'ready' }, '*'); } catch (_) {}
-}
-let subVisible = true;
-window.addEventListener('message', (e) => {
-  if (e.data && e.data.ts === 'sub' && typeof e.data.visible === 'boolean') {
-    subVisible = e.data.visible;
-    if (subVisible) poll();
-  }
-});
-
-function tickClock() {
+function tickRouterClock() {
+  clearTimeout(routerClockTimer);
+  routerClockTimer = 0;
+  if (!routerPollActive()) return;
   const now = new Date();
-  $('hdrClock').textContent = `${String(now.getHours()).padStart(2,'0')}:${String(now.getMinutes()).padStart(2,'0')}`;
+  const label = String(now.getHours()).padStart(2,'0') + ':' + String(now.getMinutes()).padStart(2,'0');
+  if ($('hdrClock').textContent !== label) $('hdrClock').textContent = label;
+  routerClockTimer = setTimeout(tickRouterClock, 60030 - now.getSeconds()*1000 - now.getMilliseconds());
 }
-tickClock();
-setInterval(tickClock, 10000);
-
-poll();
-pollTimer = setInterval(poll, 2000);
-document.addEventListener('visibilitychange', () => {
-  if (!document.hidden) poll();
+function syncRouterVisibility() {
+  if (routerPollActive()) {
+    tickRouterClock();
+    scheduleRouterPoll(0);
+    return;
+  }
+  clearTimeout(routerPollTimer);
+  clearTimeout(routerClockTimer);
+  routerPollTimer = routerClockTimer = 0;
+  const ctrl = routerRequest;
+  routerRequest = null;
+  if (ctrl) ctrl.abort();
+  routerProbeQueued = false;
+  $('btnProbe').disabled = false;
+}
+window.addEventListener('message', (e) => {
+  if (!routerEmbedded || e.source !== window.parent ||
+      ![routerParentOrigin, 'http://localhost:8090'].includes(e.origin) ||
+      e.data?.ts !== 'sub' || typeof e.data.visible !== 'boolean' ||
+      subVisible === e.data.visible) return;
+  subVisible = e.data.visible;
+  syncRouterVisibility();
 });
+document.addEventListener('visibilitychange', syncRouterVisibility);
+if (routerEmbedded) {
+  try { window.parent.postMessage({ ts: 'sub', cmd: 'ready' }, routerParentOrigin); } catch (_) {}
+}
+syncRouterVisibility();
 </script>
 </body>
 </html>

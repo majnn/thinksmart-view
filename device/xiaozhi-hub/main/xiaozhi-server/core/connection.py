@@ -8,7 +8,6 @@ import time
 import queue
 import asyncio
 import threading
-import traceback
 import subprocess
 import websockets
 import opuslib_next
@@ -314,8 +313,7 @@ class ConnectionHandler:
             self.logger.bind(tag=TAG).error(f"Authentication failed: {str(e)}")
             return
         except Exception as e:
-            stack_trace = traceback.format_exc()
-            self.logger.bind(tag=TAG).error(f"Connection error: {str(e)}-{stack_trace}")
+            self.logger.bind(tag=TAG).error(f"Connection error: {type(e).__name__}")
             return
         finally:
             try:
@@ -348,7 +346,7 @@ class ConnectionHandler:
                             )
                         )
                     except Exception as e:
-                        self.logger.bind(tag=TAG).error(f"保存记忆失败: {e}")
+                        self.logger.bind(tag=TAG).error(f"保存记忆失败: {type(e).__name__}")
                     finally:
                         try:
                             loop.close()
@@ -358,7 +356,7 @@ class ConnectionHandler:
                 # 启动线程保存记忆，不等待完成
                 threading.Thread(target=save_memory_task, daemon=True).start()
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"保存记忆失败: {e}")
+            self.logger.bind(tag=TAG).error(f"保存记忆失败: {type(e).__name__}")
         finally:
             # 立即关闭连接，不等待记忆保存完成
             try:
@@ -737,7 +735,7 @@ class ConnectionHandler:
                 )
                 self.change_system_prompt(prompt)
                 self.logger.bind(tag=TAG).info(
-                    f"快速初始化组件: prompt成功 {prompt[:50]}..."
+                    f"快速初始化组件: prompt成功 {len(prompt or '')} 字"
                 )
 
             """初始化本地组件"""
@@ -981,7 +979,7 @@ class ConnectionHandler:
         if turn is None:
             turn = turn_gen.current(self)
         elif turn_gen.stale(self, turn):
-            self.logger.bind(tag=TAG).info(f"这一轮还没开始就被打断了，不问模型: {query}")
+            self.logger.bind(tag=TAG).info(f"这一轮还没开始就被打断了，不问模型: {len(str(query or ''))} 字")
             return None
         comp_ev = getattr(self, "_components_ready", None)
         if comp_ev is not None and not comp_ev.is_set():
@@ -997,7 +995,7 @@ class ConnectionHandler:
         try:
             return self._chat(query, depth, sentence_id, turn_dialogue=pinned_dlg, turn_llm=pinned_llm)
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"chat 处理未捕获异常: {e}", exc_info=True)
+            self.logger.bind(tag=TAG).error(f"chat 处理未捕获异常: {type(e).__name__}")
             reply_progress.cut(self, 0, sentence_id=sentence_id)
             if not self._superseded(sentence_id):
                 if self.tts is None and not self._is_closing():
@@ -1095,7 +1093,7 @@ class ConnectionHandler:
         active_llm = turn_llm if turn_llm is not None else self.llm
 
         if query is not None:
-            self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {query}")
+            self.logger.bind(tag=TAG).info(f"大模型收到用户消息: {len(str(query or ''))} 字")
 
         # 为最顶层时新建会话ID和发送FIRST请求
         if depth == 0:
@@ -1114,7 +1112,7 @@ class ConnectionHandler:
             if not_ready:
                 if self._superseded(current_sentence_id):
                     return None
-                self.logger.bind(tag=TAG).warning(f"模型还没配置好，不请求: {query}")
+                self.logger.bind(tag=TAG).warning(f"模型还没配置好，不请求: {len(str(query or ''))} 字")
                 for sentence_type, content_type, detail in (
                         (SentenceType.FIRST, ContentType.ACTION, None),
                         (SentenceType.MIDDLE, ContentType.TEXT, not_ready),
@@ -1259,7 +1257,7 @@ class ConnectionHandler:
                 lambda: self._superseded(current_sentence_id),
             )
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"LLM 处理出错 {query}: {e}")
+            self.logger.bind(tag=TAG).error(f"LLM 处理出错 {len(str(query or ''))} 字: {type(e).__name__}")
             if depth == 0:
                 reply_progress.cut(self, 0, sentence_id=current_sentence_id)
                 if not self._superseded(current_sentence_id):
@@ -1440,7 +1438,7 @@ class ConnectionHandler:
                 # [xiaozhi-hub] 打断时主动断开了模型的流式请求（llm.abort），读流报错是预期的，不播报错误
                 self.logger.bind(tag=TAG).info(f"这一轮已被打断，模型请求已断开: {type(e).__name__}")
                 return None
-            self.logger.bind(tag=TAG).error(f"LLM stream processing error: {e}")
+            self.logger.bind(tag=TAG).error(f"LLM stream processing error: {type(e).__name__}")
             try:
                 if not getattr(e, "_from_failover_backup", False) and mac_failover._llm_failover_worthy(e):
                     _pt = mac_failover._target(getattr(getattr(self, "llm", None), "base_url", ""))
@@ -1511,9 +1509,7 @@ class ConnectionHandler:
                 else:
                     bHasError = True
                 if bHasError:
-                    self.logger.bind(tag=TAG).error(
-                        f"function call error: {content_arguments}"
-                    )
+                    self.logger.bind(tag=TAG).error("function call error: invalid arguments")
                     if not "".join(response_message).strip():
                         if depth == 0:
                             reply_progress.cut(self, 0, sentence_id=current_sentence_id)
@@ -1613,9 +1609,7 @@ class ConnectionHandler:
                 self._current_turn_tool_count = len(tool_calls_list)
                 futures_with_data = []
                 for tool_call_data in tool_calls_list:
-                    self.logger.bind(tag=TAG).debug(
-                        f"function_name={tool_call_data['name']}, function_id={tool_call_data['id']}, function_arguments={tool_call_data['arguments']}"
-                    )
+                    self.logger.bind(tag=TAG).debug(f"执行工具: {tool_call_data['name']}")
 
                     # 使用公共方法上报工具调用（防御截断/非法 JSON 参数导致 _chat 漏发 SentenceType.LAST）
                     try:
@@ -1651,7 +1645,7 @@ class ConnectionHandler:
                     except Exception as e:
                         future.cancel()
                         self.logger.bind(tag=TAG).error(
-                            f"工具调用超时或异常: {tool_call_data['name']}, 错误: {e}"
+                            f"工具调用超时或异常: {tool_call_data['name']}, 错误: {type(e).__name__}"
                         )
                         tool_results.append((
                             ActionResponse(action=Action.ERROR, result="哎呀，网络遇到点问题，请稍后再试下！"),
@@ -1695,12 +1689,7 @@ class ConnectionHandler:
                         content_type=ContentType.ACTION,
                     )
                 )
-            # 使用lambda延迟计算，只有在DEBUG级别时才执行get_llm_dialogue()
-            self.logger.bind(tag=TAG).debug(
-                lambda: json.dumps(
-                    self.dialogue.get_llm_dialogue(), indent=4, ensure_ascii=False
-                )
-            )
+            self.logger.bind(tag=TAG).debug("对话轮次处理完成")
 
         return True
 
@@ -2061,7 +2050,7 @@ class ConnectionHandler:
             self.close_after_chat = True
             self.chat(text)
         except Exception as e:
-            self.logger.bind(tag=TAG).error(f"Chat and close error: {str(e)}")
+            self.logger.bind(tag=TAG).error(f"Chat and close error: {type(e).__name__}")
 
     async def _check_timeout(self):
         """检查连接超时"""

@@ -121,7 +121,7 @@ class UnifiedToolHandler:
                         try:
                             c_args = json.loads(c_args) if c_args else {}
                         except json.JSONDecodeError:
-                            self.logger.error(f"无法解析函数参数: {c_args}")
+                            self.logger.error(f"无法解析函数参数: {len(c_args or '')} 字")
                             responses.append(ActionResponse(action=Action.ERROR, response="无法解析函数参数"))
                             continue
                     elif c_args is None:
@@ -145,7 +145,7 @@ class UnifiedToolHandler:
                 try:
                     arguments = json.loads(arguments) if arguments else {}
                 except json.JSONDecodeError:
-                    self.logger.error(f"无法解析函数参数: {arguments}")
+                    self.logger.error(f"无法解析函数参数: {len(arguments or '')} 字")
                     return ActionResponse(
                         action=Action.ERROR,
                         response="无法解析函数参数",
@@ -153,26 +153,26 @@ class UnifiedToolHandler:
             elif arguments is None:
                 arguments = {}
             if not isinstance(arguments, dict):
-                self.logger.error(f"函数参数不是字典对象: {arguments}")
+                self.logger.error(f"函数参数不是字典对象: {type(arguments).__name__}")
                 return ActionResponse(
                     action=Action.ERROR,
                     response="函数参数格式错误",
                 )
 
-            self.logger.debug(f"调用函数: {function_name}, 参数: {arguments}")
+            self.logger.debug(f"调用函数: {function_name}")
 
             # 发送工具调用显示消息到设备
             try:
                 await send_display_message(self.conn, f"% {function_name}")
             except Exception as e:
-                self.logger.warning(f"发送工具调用显示消息失败: {e}")
+                self.logger.warning(f"发送工具调用显示消息失败: {type(e).__name__}")
 
             # 执行工具调用
             result = await self.tool_manager.execute_tool(function_name, arguments)
             return result
 
         except Exception as e:
-            self.logger.error(f"处理function call错误: {e}")
+            self.logger.error(f"处理function call错误: {type(e).__name__}")
             return ActionResponse(action=Action.ERROR, response=str(e))
 
     def _combine_responses(self, responses: List[ActionResponse]) -> ActionResponse:

@@ -59,7 +59,7 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
 async def startToChat(conn: "ConnectionHandler", text, gen=None):
     """gen：这句话说完时的轮次代次（turn_gen）；之后设备打断过就不再回答它。"""
     if gen is not None and turn_gen.stale(conn, gen):
-        conn.logger.bind(tag=TAG).info(f"这句话说完后被打断过，不再回答: {text}")
+        conn.logger.bind(tag=TAG).info(f"这句话说完后被打断过，不再回答: {len(text or '')} 字")
         return
     # 检查输入是否是JSON格式（包含说话人信息）
     speaker_name = None
@@ -74,7 +74,7 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
                 if isinstance(raw_spk, str) and raw_spk.strip():
                     speaker_name = raw_spk.strip()
                     actual_content = data["content"]
-                    conn.logger.bind(tag=TAG).info(f"解析到说话人信息: {speaker_name}")
+                    conn.logger.bind(tag=TAG).info("解析到说话人信息")
 
                     # 仅在该说话人首次出现时保留 {"speaker":...} JSON，让模型自然称呼一次；
                     # 后续轮降为纯文本，避免每轮重复出现名字诱导模型反复称呼
@@ -140,7 +140,7 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
         return
 
     if turn_gen.stale(conn, gen):
-        conn.logger.bind(tag=TAG).info(f"开始回答前被打断，不再回答: {actual_text}")
+        conn.logger.bind(tag=TAG).info(f"开始回答前被打断，不再回答: {len(actual_text or '')} 字")
         return
 
     conn.client_abort = False

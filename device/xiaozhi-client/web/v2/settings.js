@@ -934,12 +934,10 @@
     if (m === undefined) return;
     let h = '';
     if (m) {
-      const accounts = [];
-      if (m.netease_logged_in) accounts.push('网易云音乐');
-      if (m.logged_in) accounts.push(m.vip ? 'QQ 音乐会员' : 'QQ 音乐');
-      const summary = accounts.length ? '已登录 · ' + accounts.join('、') : '登录后同步歌单';
+      const loggedIn = !!m.netease_logged_in;
+      const summary = loggedIn ? '已登录 · 网易云音乐' : '登录网易云音乐后同步歌单';
       h += grpBtn('播放与音质', summary,
-        `<button type="button" class="plg-grp-btn" data-c="open-music"${accounts.length ? '>打开音乐' : ' data-v="openAccount">扫码登录'}</button>`);
+        `<button type="button" class="plg-grp-btn" data-c="open-music"${loggedIn ? '>打开音乐' : ' data-v="openAccount">扫码登录'}</button>`);
       h += box(row('在线音质', '', seg('music', 'quality_level', m.quality_level, [['lossless', '无损'], ['hq', '高品质'], ['standard', '标准']]))
         + row('播放顺序', '', seg('music', 'play_mode', m.play_mode, [['loop', '列表循环'], ['single', '单曲'], ['shuffle', '随机']]))
         + row('电台和听书', '', seg('music', 'radio_audio_mode', m.radio_audio_mode, [['hifi', '高保真'], ['voice', '听人声'], ['raw', '原声']]))

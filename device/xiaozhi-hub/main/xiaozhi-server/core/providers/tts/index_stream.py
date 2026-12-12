@@ -268,7 +268,7 @@ class TTSProvider(TTSProviderBase):
             finally:
                 self._display_text = None
             if success:
-                logger.bind(tag=TAG).info(f"语音生成成功: {original_text}")
+                logger.bind(tag=TAG).info(f"语音生成成功: {len(original_text or '')} 字")
             elif speak_text and speak_text.strip() and not (self.conn and self.conn.client_abort):
                 logger.bind(tag=TAG).warning("本段语音未完成，不记录为生成成功")
         except Exception as exc:
@@ -572,7 +572,7 @@ class TTSProvider(TTSProviderBase):
             elif emitted and is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
                 emit(b"", end_of_stream=True)
         except Exception as e:
-            logger.bind(tag=TAG).warning(f"备用合成（豆包）失败: {type(e).__name__} {str(e)[:120]}")
+            logger.bind(tag=TAG).warning(f"备用合成（豆包）失败: {type(e).__name__}")
             if emitted and not stopped():
                 even = len(buf) & ~1
                 if even:
@@ -587,7 +587,7 @@ class TTSProvider(TTSProviderBase):
             if finalize_on_fail and is_last and not stopped():
                 self._process_before_stop_play_files()
             return False
-        logger.bind(tag=TAG).info(f"备用合成（豆包）完成: {text} ({time.monotonic() - t0:.2f}s)")
+        logger.bind(tag=TAG).info(f"备用合成（豆包）完成: {len(text or '')} 字 ({time.monotonic() - t0:.2f}s)")
         if is_last:
             self._process_before_stop_play_files()
         return True
@@ -748,12 +748,7 @@ class TTSProvider(TTSProviderBase):
                 resp_ct = str(response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 bad_ct = resp_ct.startswith("text/") or any(t in resp_ct for t in ("json", "html", "xml"))
                 if response.status_code != 200 or bad_ct:
-                    err_preview = ""
-                    if hasattr(response, "iter_content"):
-                        err_preview = next(response.iter_content(chunk_size=512), b"").decode("utf-8", errors="replace")[:200]
-                    else:
-                        err_preview = (response.text or "")[:200]
-                    logger.bind(tag=TAG).error(f"TTS请求失败: {response.status_code}, {resp_ct}, {err_preview}")
+                    logger.bind(tag=TAG).error(f"TTS请求失败: HTTP {response.status_code}, 响应类型异常={bad_ct}")
                     if bad_ct:
                         mac_failover.mark_failed("tts", "BAD_CTYPE")
                     elif response.status_code >= 500 or response.status_code in (401, 403, 404, 408, 429):
@@ -772,7 +767,7 @@ class TTSProvider(TTSProviderBase):
                     raw_pcm = bytes(pcm_buf)
                 else:
                     raw_pcm = response.content or b""
-                logger.bind(tag=TAG).info(f"TTS请求成功: {text}, 耗时: {time.time() - start_time:.3f}秒")
+                logger.bind(tag=TAG).info(f"TTS请求成功: {len(text or '')} 字, 耗时: {time.time() - start_time:.3f}秒")
 
                 # 使用独立临时opus编码器处理PCM数据，兼容 RIFF WAV 返回与非 24kHz 采样率
                 opus_datas = []

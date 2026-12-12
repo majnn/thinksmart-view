@@ -17,3 +17,6 @@ device/xiaozhi-hub/main/xiaozhi-server/data/*
 device/xiaozhi-hub/main/xiaozhi-server/tmp/
 device/xiaozhi-hub/main/xiaozhi-server/models/
 device/xiaozhi-hub/main/xiaozhi-server/music/
+
+# macOS Finder text clippings may contain private notes or credentials.
+*.textClipping

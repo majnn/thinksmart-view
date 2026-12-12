@@ -526,7 +526,7 @@ def _correct_asr_homophones(text: str) -> str:
     for pattern, replacement in ASR_HOMOPHONE_RULES:
         corrected = pattern.sub(replacement, corrected)
     if corrected != text:
-        logger.info("ASR homophone corrected: %r -> %r", text, corrected)
+        logger.info("ASR homophone corrected: chars=%d -> %d", len(text), len(corrected))
     return corrected
 
 
@@ -873,7 +873,7 @@ async def _async_tts_pcm_chunks(**kwargs):
                     break
                 offer(chunk)
         except Exception as exc:
-            logger.exception("TTS worker failed")
+            logger.error("TTS worker failed: %s", type(exc).__name__)
             offer(exc)
         finally:
             iterator.close()
@@ -948,7 +948,7 @@ def _transcribe_file(audio_path: str, language: str = "auto", use_itn: bool = Fa
     elif normal_mode and re.fullmatch(
         r"[\uac00-\ud7af\u3040-\u30ff\s.,!?，。！？、~～]+", clean_text
     ):
-        logger.info("Filtered foreign-script hallucination in normal mode: %r", clean_text)
+        logger.info("Filtered foreign-script hallucination in normal mode: chars=%d", len(clean_text))
         clean_text = ""
     elif re.search(r"[\u4e00-\u9fff]", clean_text):
         clean_text = _correct_asr_homophones(clean_text)
@@ -1542,7 +1542,7 @@ async def create_transcription(
             context = prompt[:600] or None
         res = await asyncio.to_thread(_transcribe_file, tmp_path, language, use_itn, model, context)
     except Exception as e:
-        logger.exception("ASR transcription failed: %s", e)
+        logger.error("ASR transcription failed: %s", type(e).__name__)
         raise HTTPException(status_code=500, detail=f"ASR failed: {e}") from e
     finally:
         if tmp_path and os.path.exists(tmp_path):
@@ -1997,9 +1997,9 @@ async def slm_high_availability_proxy(subpath: str, request: Request):
                         _SLM_LOCAL_MODELS_CACHE["models"].discard(LOCAL_SLM_MODEL)
                         _SLM_LOCAL_MODELS_CACHE["ts"] = time.monotonic()
                         _SLM_LOCAL_MODELS_CACHE["unserved_logged"].add(LOCAL_SLM_MODEL)
-                logger.warning("SLM local upstream failed (%s), falling back to DeepSeek", e)
+                logger.warning("SLM local upstream failed (%s), falling back to DeepSeek", type(e).__name__)
             except Exception as e:
-                logger.warning("SLM local upstream failed (%s), falling back to DeepSeek", e)
+                logger.warning("SLM local upstream failed (%s), falling back to DeepSeek", type(e).__name__)
 
         if ds_auth:
             try:
@@ -2029,7 +2029,7 @@ async def slm_high_availability_proxy(subpath: str, request: Request):
                     if content:
                         return content, "deepseek-flash"
             except Exception as e:
-                logger.warning("SLM DeepSeek fallback failed (%s)", e)
+                logger.warning("SLM DeepSeek fallback failed (%s)", type(e).__name__)
         return None, "fallback-local"
 
     content, used_model = await asyncio.to_thread(_try_upstreams)

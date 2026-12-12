@@ -8,7 +8,6 @@ import queue
 import shutil
 import asyncio
 import tempfile
-import traceback
 import threading
 
 from abc import ABC, abstractmethod
@@ -135,9 +134,7 @@ class ASRProviderBase(ABC):
             except queue.Empty:
                 continue
             except Exception as e:
-                logger.bind(tag=TAG).error(
-                    f"处理ASR文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
-                )
+                logger.bind(tag=TAG).error(f"处理ASR文本失败: {type(e).__name__}")
                 continue
 
     @staticmethod
@@ -292,7 +289,7 @@ class ASRProviderBase(ABC):
 
             # 记录识别结果 - 检查是否为异常
             if isinstance(asr_result, Exception):
-                logger.bind(tag=TAG).error(f"ASR识别失败: {asr_result}")
+                logger.bind(tag=TAG).error(f"ASR识别失败: {type(asr_result).__name__}")
                 raw_text = ""
             else:
                 raw_text, _ = asr_result
@@ -314,32 +311,19 @@ class ASRProviderBase(ABC):
                 if speaker_name:
                     raw_text["speaker"] = speaker_name
 
-                # 记录识别结果
-                if raw_text.get("language"):
-                    logger.bind(tag=TAG).info(f"识别语言: {raw_text['language']}")
-                if raw_text.get("emotion"):
-                    logger.bind(tag=TAG).info(f"识别情绪: {raw_text['emotion']}")
-                if raw_text.get("content"):
-                    logger.bind(tag=TAG).info(f"识别文本: {raw_text['content']}")
-                if speaker_name:
-                    logger.bind(tag=TAG).info(f"识别说话人: {speaker_name}")
-
                 # 转换为 JSON 字符串用于下游
                 enhanced_text = json.dumps(raw_text, ensure_ascii=False)
                 content_for_length_check = str(raw_text.get("content") or "")
             else:
                 # 其他 ASR 返回的纯文本
-                if raw_text:
-                    logger.bind(tag=TAG).info(f"识别文本: {raw_text}")
-                if speaker_name:
-                    logger.bind(tag=TAG).info(f"识别说话人: {speaker_name}")
-
                 # 构建包含说话人信息的JSON字符串
                 enhanced_text = self._build_enhanced_text(raw_text, speaker_name)
                 content_for_length_check = raw_text or ""
 
             # 性能监控
             total_time = time.monotonic() - total_start_time
+            if content_for_length_check:
+                logger.bind(tag=TAG).info(f"识别文本: {len(content_for_length_check)} 字，用时 {total_time:.3f}s")
             logger.bind(tag=TAG).debug(f"总处理耗时: {total_time:.3f}s")
 
             # 检查文本长度
@@ -349,13 +333,13 @@ class ASRProviderBase(ABC):
             # [xiaozhi-hub] 回复期间识别出的是回复自己的回声（开着回声消除时麦克风不关）就丢掉
             if text_len > 0 and reply_echo.during_reply(conn):
                 logger.bind(tag=TAG).info(
-                    f"回复期间识别: {content_for_length_check} | 峰值 {reply_echo.level_db(pcm_data):.1f} dBFS")
+                    f"回复期间识别: {len(content_for_length_check)} 字 | 峰值 {reply_echo.level_db(pcm_data):.1f} dBFS")
                 if reply_echo.is_echo(conn, content_for_length_check, last_voice_ms=last_voice_ms):
-                    logger.bind(tag=TAG).info(f"忽略回声识别: {content_for_length_check}")
+                    logger.bind(tag=TAG).info(f"忽略回声识别: {len(content_for_length_check)} 字")
                     text_len = 0
 
             if text_len > 0 and turn_gen.stale(conn, gen):
-                logger.bind(tag=TAG).info(f"识别中被打断，丢掉这句: {content_for_length_check}")
+                logger.bind(tag=TAG).info(f"识别中被打断，丢掉这句: {len(content_for_length_check)} 字")
                 text_len = 0
 
             if text_len > 0:
@@ -364,11 +348,8 @@ class ASRProviderBase(ABC):
                 # 被打断丢掉的不用说：设备已经在听下一句了
                 await send_vad_event(conn, "empty")  # [xiaozhi-hub] 没识别出字，或只是回复的回声
         except Exception as e:
-            logger.bind(tag=TAG).error(f"处理语音停止失败: {e}")
+            logger.bind(tag=TAG).error(f"处理语音停止失败: {type(e).__name__}")
             await send_vad_event(conn, "empty")  # [xiaozhi-hub]
-            import traceback
-
-            logger.bind(tag=TAG).debug(f"异常详情: {traceback.format_exc()}")
         finally:
             conn._turn_processing = False
 
@@ -505,7 +486,7 @@ class ASRProviderBase(ABC):
             logger.bind(tag=TAG).error(f"文件操作错误: {e}")
             return None, None
         except Exception as e:
-            logger.bind(tag=TAG).error(f"语音识别失败: {e}")
+            logger.bind(tag=TAG).error(f"语音识别失败: {type(e).__name__}")
             return None, None
         finally:
             try:

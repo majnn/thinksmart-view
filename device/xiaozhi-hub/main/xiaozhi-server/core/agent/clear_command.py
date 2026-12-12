@@ -86,7 +86,7 @@ async def handle(conn: "ConnectionHandler", text: str):
                 await _speak(conn, plain, KEPT)
                 return None
     if is_clear(plain):
-        conn.logger.bind(tag=TAG).info(f"语音清除聊天记录，先确认：{plain}")
+        conn.logger.bind(tag=TAG).info(f"语音清除聊天记录，先确认：{len(plain or '')} 字")
         res = await _speak(conn, plain, ASK)
         if res is True:
             conn.chat_clear_asked = time.monotonic()

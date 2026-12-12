@@ -968,6 +968,78 @@ class Round65AdminAuditTests(Base):
         self.assertIn('_cdVisibleInEmbed()', ic_src)
 
 
+class MusicSettingsTests(Base):
+    async def test_admin_only_offers_netease_and_player_controls(self):
+        html = await (await self.client.get('/admin/')).text()
+        for old in ('绿钻', 'qqBindInp', 'qqQr', 'btnWxQrLogin', 'btnQqLogout', 'qm_keyst', 'QQ 音乐'):
+            self.assertNotIn(old, html)
+        for dom_id in ('ncmApiUrl', 'btnSaveNcmApi', 'qqQualitySel', 'qqCacheMb',
+                       'qqWakeTime', 'qqSleepBox', 'btnOpenSongsTab'):
+            self.assertIn(f'id="{dom_id}"', html)
+
+    async def test_retired_actions_do_not_forward_or_write_monitor(self):
+        await self.login()
+        sent = []
+        async def unexpected(req):
+            sent.append(req.path)
+            return web.json_response({'ok': True})
+        player = web.Application()
+        player.router.add_post('/{path:.*}', unexpected)
+        A.QQ_API = await self.fake(player)
+        monitor = A.MONITOR_STATE / 'config.json'
+        monitor.write_text('{"provider":"komari"}')
+        for action in ('qq_bind', 'qq_qr_create', 'qq_qr_check', 'qq_logout'):
+            r = await self.client.post('/admin/api/settings/extra', headers=self.hdr(),
+                                       json={'action': action, 'input': 'dummy-input', 'qrsig': 'dummy-input'})
+            self.assertEqual(r.status, 400, action)
+            self.assertNotIn('dummy-input', await r.text())
+        self.assertEqual(sent, [])
+        self.assertEqual(monitor.read_text(), '{"provider":"komari"}')
+
+    async def test_netease_save_uses_local_player_and_keeps_private_data_private(self):
+        await self.login()
+        path = '/admin/api/settings/extra'
+        sent = []
+        async def save(req):
+            sent.append(await req.json())
+            return web.json_response({'ok': True, 'login_reset': True})
+        player = web.Application()
+        player.router.add_post('/api/music/netease/config', save)
+        player.router.add_get('/api/music/status', lambda _r: web.json_response({
+            'quality_level': 'hq', 'user_profile': {'nickname': 'legacy-account', 'isVip': True},
+            'netease_api_url': 'http://router.lan:3000',
+        }))
+        A.QQ_API = await self.fake(player)
+        for bad in ('ftp://router.lan', 'http://127.0.0.1:8097', 'http://me:pw@router.lan',
+                    'http://router.lan?cookie=test', 'http://router.lan#fragment'):
+            r = await self.client.post(path, headers=self.hdr(), json={'action': 'netease_api', 'netease_api_url': bad})
+            self.assertEqual(r.status, 400, bad)
+        self.assertEqual(sent, [])
+        payload = {'action': 'netease_api', 'netease_api_url': 'router.lan:3000/'}
+        bad_origin = await self.client.post(path, headers=self.hdr(Origin='https://other.invalid'), json=payload)
+        self.assertEqual(bad_origin.status, 403)
+        r = await self.client.post(path, headers=self.hdr(), json=payload)
+        self.assertEqual(r.status, 200, await r.text())
+        self.assertEqual(sent, [{'api_url': 'http://router.lan:3000'}])
+        self.assertIn('重新扫码', (await r.json())['note'])
+        self.assertFalse((A.QQ_CFG_DIR / 'config.json').exists())
+        A.write_private_json(A.QQ_CFG_DIR / 'config.json', {
+            'netease_cookie': 'private-test-value', 'netease_profile': {'nickname': '小云', 'userId': 123},
+        })
+        status = await self.client.get('/admin/api/settings')
+        self.assertEqual(status.status, 200, await status.text())
+        extra = (await status.json())['extra']
+        self.assertEqual(extra['netease'], {
+            'api_url': 'http://router.lan:3000', 'logged_in': True, 'nickname': '小云', 'uid': '123',
+        })
+        self.assertEqual(extra['qqmusic']['quality'], 'hq')
+        self.assertNotIn('private-test-value', await status.text())
+        self.assertNotIn('legacy-account', await status.text())
+        self.client.session.cookie_jar.clear()
+        self.assertEqual((await self.client.post(path, headers=self.hdr(), json=payload)).status, 401)
+        self.assertEqual(len(sent), 1)
+
+
 class SettingsConsoleTests(Base):
     """2026-11-20 付总新增：统一「接口与模型」配置中心回归测试。
     覆盖：网页直接设密/改密/消密、5 大配置分组保存与密钥脱敏（留空保留原密钥、ruamel 保留注释）、
@@ -1056,9 +1128,9 @@ class SettingsConsoleTests(Base):
         }, headers=self.hdr())
         self.assertEqual(r2.status, 200)
         j2 = await r2.json()
-        # 保存后返回值必须带上 qqmusic 在线状态，防止前端把 QQ 音乐状态刷成“服务未响应”
+        # 保留播放器在线状态，但不再透传旧账号或会员信息。
         self.assertTrue(j2['extra']['qqmusic']['online'])
-        self.assertTrue(j2['extra']['qqmusic']['vip'])
+        self.assertTrue({'vip', 'nickname', 'logged_in'}.isdisjoint(j2['extra']['qqmusic']))
         ds_v2 = next(v for v in j2['llm']['vendors'] if v['id'] == 'deepseek')
         self.assertEqual(ds_v2['base_url'], 'https://api.deepseek.com/v1')
         disk_txt = custom_yaml.read_text(encoding='utf-8')
@@ -1865,7 +1937,7 @@ class SettingsConsoleTests(Base):
         self.assertFalse(jvc['session']['delete_audio'])
         self.assertAlmostEqual(jvc['wakeup']['kws_score'], 2.8, places=1)
 
-        # 3) Study toggle + QQ Music radio_audio_mode / wake / QR login / logout + Device mic_on / snooze / play_reports
+        # 3) Study toggle + player radio_audio_mode / wake + Device mic_on / snooze / play_reports
         st_calls, qq_calls, dv_calls = [], [], []
         st_app = web.Application()
         async def st_toggle(req):
@@ -1881,11 +1953,10 @@ class SettingsConsoleTests(Base):
         self.assertTrue((await r_st.json())['study']['enabled'])
         self.assertEqual(st_calls, [{'enabled': True}])
 
-        qq_state = {'logged_in': False, 'radio': 'hifi', 'wake': True, 'wake_time': '06:30'}
+        qq_state = {'radio': 'hifi', 'wake': True, 'wake_time': '06:30'}
         qq_app = web.Application()
         qq_app.router.add_get('/api/music/status', lambda _r: web.json_response({
-            'logged_in': qq_state['logged_in'], 'quality_level': 'lossless', 'max_cache_mb': 200,
-            'user_profile': {'nickname': '付总VIP', 'isVip': True} if qq_state['logged_in'] else None,
+            'quality_level': 'lossless', 'max_cache_mb': 200,
         }))
         async def qq_sleep_ep(req):
             if req.method == 'POST':
@@ -1907,19 +1978,6 @@ class SettingsConsoleTests(Base):
         qq_app.router.add_post('/api/music/sleep_session', qq_sleep_ep)
         qq_app.router.add_post('/api/music/quality', lambda _r: web.json_response({'ok': True}))
         qq_app.router.add_post('/api/music/radio/audio_mode', qq_radio_ep)
-        qq_app.router.add_post('/api/music/qr/create', lambda _r: web.json_response({
-            'ok': True, 'mode': 'qq', 'qrsig': 'sig123', 'qr_img': 'data:image/png;base64,AAAA',
-        }))
-        async def qq_qr_chk(req):
-            b = await req.json()
-            qq_calls.append(('qr_check', b))
-            qq_state['logged_in'] = True
-            return web.json_response({'ok': True, 'code': 0, 'message': '登录成功'})
-        async def qq_out_ep(_r):
-            qq_state['logged_in'] = False
-            return web.json_response({'ok': True})
-        qq_app.router.add_post('/api/music/qr/check', qq_qr_chk)
-        qq_app.router.add_post('/api/music/logout', qq_out_ep)
         A.QQ_CFG_DIR = self.tmp / 'qqcfg'
         A.QQ_API = await self.fake(qq_app)
 
@@ -1936,18 +1994,6 @@ class SettingsConsoleTests(Base):
         jqq = (await r_qq_ok.json())['extra']['qqmusic']
         self.assertEqual(jqq['radio_audio_mode'], 'voice')
         self.assertEqual(jqq['wake_time'], '06:45')
-
-        r_qrc = await self.client.post('/admin/api/settings/extra', json={'action': 'qq_qr_create', 'mode': 'qq'}, headers=self.hdr())
-        self.assertEqual(r_qrc.status, 200)
-        self.assertEqual((await r_qrc.json())['qrsig'], 'sig123')
-        r_qrk = await self.client.post('/admin/api/settings/extra', json={'action': 'qq_qr_check', 'qrsig': 'sig123', 'mode': 'qq'}, headers=self.hdr())
-        self.assertEqual(r_qrk.status, 200)
-        jqrk = await r_qrk.json()
-        self.assertTrue(jqrk['done'])
-        self.assertTrue(jqrk['extra']['qqmusic']['logged_in'])
-        r_qout = await self.client.post('/admin/api/settings/extra', json={'action': 'qq_logout'}, headers=self.hdr())
-        self.assertEqual(r_qout.status, 200)
-        self.assertFalse((await r_qout.json())['extra']['qqmusic']['logged_in'])
 
         cli_r75 = web.Application()
         async def cli_events_r75(req):
@@ -1984,9 +2030,9 @@ class SettingsConsoleTests(Base):
         for bad_patch in ({'ipv6': 'true'}, {'allow-lan': True}, {'bind-address': '0.0.0.0'}, {'external-controller': '0.0.0.0:9090'}):
             self.assertFalse(A.clash_body_ok('PATCH', 'configs', json.dumps(bad_patch).encode()), bad_patch)
 
-    async def test_r76_round7_grokbot_voice_tuning_study_focus_and_qq_bind(self):
+    async def test_r76_round7_grokbot_voice_tuning_study_focus_and_alarm(self):
         """R76 第七轮审查回归：呼名语音试录 schema 修复与 GrokBot_* 保真、Grok Bot PKCE/多机器人管理、
-        EdgeTTS/火山/Sherpa双模型/豆包多语种/KWS路径微调、中新网RSS、立即检测+番茄专注、QQ号/Cookie绑定与零扬声器铃声试听。"""
+        EdgeTTS/火山/Sherpa双模型/豆包多语种/KWS路径微调、中新网RSS、立即检测+番茄专注与零扬声器铃声试听。"""
         await self.login()
 
         # Prepare both local Sherpa model dirs + one Ogg ringtone file
@@ -2214,36 +2260,7 @@ class SettingsConsoleTests(Base):
         self.assertEqual(r_fsp.status, 200)
         self.assertFalse((await r_fsp.json())['study']['focus']['active'])
 
-        # 5) Extra: qq_bind forwards input to /api/music/bind and never leaks raw cookie/input in response
-        qq_binds = []
-        qq_app = web.Application()
-
-        async def qq_bind_post(req):
-            b = await req.json()
-            qq_binds.append(b)
-            return web.json_response({'ok': True, 'profile': {'nickname': '付总音乐号', 'isVip': True}})
-
-        async def qq_status_get(req):
-            return web.json_response({
-                'logged_in': bool(qq_binds),
-                'user_profile': {'nickname': '付总音乐号', 'isVip': True} if qq_binds else None,
-            })
-
-        qq_app.router.add_post('/api/music/bind', qq_bind_post)
-        qq_app.router.add_get('/api/music/status', qq_status_get)
-        A.QQ_API = await self.fake(qq_app)
-
-        secret_cookie = 'uin=12345678; qm_keyst=SUPER_SECRET_QM_KEY_999'
-        r_qb = await self.client.post('/admin/api/settings/extra', json={'action': 'qq_bind', 'input': secret_cookie}, headers=self.hdr())
-        self.assertEqual(r_qb.status, 200, await r_qb.text())
-        raw_qb_txt = await r_qb.text()
-        self.assertNotIn('SUPER_SECRET_QM_KEY_999', raw_qb_txt)
-        j_qb = json.loads(raw_qb_txt)
-        self.assertIn('付总音乐号', j_qb['note'])
-        self.assertEqual(qq_binds, [{'input': secret_cookie}])
-        self.assertTrue(j_qb['extra']['qqmusic']['logged_in'])
-
-        # 6) Zero-speaker alarm ringtone preview: Ogg file ('coffee') & synthesized marimba WAV ('marimba')
+        # 5) Zero-speaker alarm ringtone preview: Ogg file ('coffee') & synthesized marimba WAV ('marimba')
         r_tc = await self.client.post('/admin/api/settings/test', json={'kind': 'alarm_tone_preview', 'tone': 'coffee'}, headers=self.hdr())
         self.assertEqual(r_tc.status, 200, await r_tc.text())
         j_tc = await r_tc.json()
@@ -2374,7 +2391,7 @@ class SettingsConsoleTests(Base):
         self.assertIn('+0', raw_dot_yaml)
         self.assertIn('tmp/', raw_dot_yaml)
 
-        # 4) QQ Music bedtime sleep session remote control
+        # 4) Player bedtime sleep session remote control
         sl_calls = []
         sl_active = {'session': None, 'sleep_volume': 25}
         qq_app = web.Application()
@@ -2576,7 +2593,7 @@ class SettingsConsoleTests(Base):
         finally:
             A._PROTECTED_LOOPBACK_PORTS = saved_prot
 
-        # 7) QQ Music default play_mode ('shuffle' / 'single' / 'loop') round-trip
+        # 7) Player default play_mode ('shuffle' / 'single' / 'loop') round-trip
         qq_ctl_calls = []
         pm_state = {'mode': 'loop'}
         qq_app = web.Application()

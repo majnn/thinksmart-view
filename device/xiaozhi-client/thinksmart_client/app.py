@@ -248,7 +248,7 @@ class Client:
                            cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
                            keep_recent=keep_rec)
         except ValueError as e:
-            log.warning('invalid configured wake_words %r (%s); sanitizing fallback', cfg.get('wake_words'), e)
+            log.warning('invalid configured wake_words (%s); sanitizing fallback', type(e).__name__)
             valid_words = []
             for w in (cfg.get('wake_words') or []):
                 try:
@@ -467,7 +467,7 @@ class Client:
             if (kws is not self.kws or test_seq != getattr(self, '_wake_test_seq', 0)
                     or user_gen != getattr(self, '_user_gen', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0)):
                 return
-            log.info('wake word: %s', hit)
+            log.info('wake word detected')
             if not testing:
                 if self.vad_ended:
                     self.uploading = False   # keep what follows for the new question, not the old one
@@ -1198,7 +1198,7 @@ class Client:
             self.abort_pending = None
             return True   # our own abort: what comes next was already decided
         if kind == 'stt' or (kind == 'tts' and state in ('start', 'sentence_start')):
-            log.info('dropped from the interrupted turn: %s %s', kind, state or msg.get('text'))
+            log.info('dropped from the interrupted turn: %s, chars=%d', kind, len(str(msg.get('text') or '')))
             return True
         return False
 
@@ -1213,7 +1213,7 @@ class Client:
             if text.startswith('% '):
                 # not speech: the hub's note that the model calls a tool (for the screens of ESP32 boards)
                 raw_tool = text[2:].strip()
-                log.info('the model calls %s', raw_tool)
+                log.info('the model called a tool: chars=%d', len(raw_tool))
                 self.events.publish('tool', {
                     'name': (raw_tool.split()[0] if raw_tool else ''),
                     'raw': raw_tool[:240],
@@ -1222,12 +1222,12 @@ class Client:
                 })
             elif text:
                 if self.speech_end > self.listen_since:
-                    log.info('recognised %.1f s after the user stopped talking: %s',
-                             time.monotonic() - self.speech_end, text)
+                    log.info('recognised %.1f s after the user stopped talking: chars=%d',
+                             time.monotonic() - self.speech_end, len(text))
                 else:
                     # said before this listening began (right after the wake word, in its backlog):
                     # the last time we heard talking belongs to an earlier turn
-                    log.info('recognised: %s', text)
+                    log.info('recognised: chars=%d', len(text))
                 # a long sentence the client's deadline closed the mic on is still a spoken question:
                 # listen again after its reply too (not after push-to-talk, which never does)
                 late = self.awaiting_text and self.listen_mode == 'realtime'
@@ -1399,7 +1399,7 @@ class Client:
             self.bot_msg = self.question = None
             self.events.publish('thread', {'entry': self.view_entry(), 'messages': [], 'reset': True})
         elif kind == 'server':
-            log.info('server message: %s', msg)
+            log.info('server message: fields=%d', len(msg))
             if msg.get('action') == 'reconnect_idle':
                 buf_s = self.audio.player.buffered() if getattr(getattr(self, 'audio', None), 'player', None) else 0.0
                 if self.state == 'idle' and not self.in_turn() and not getattr(self, 'ptt_held', False) and buf_s <= 0.02:
@@ -1699,7 +1699,7 @@ class Client:
             view_res = assistant.view(self.cfg)
             if hasattr(self, 'events') and self.events is not None:
                 self.events.publish('assistant', view_res)
-            log.info('assistant settings: %s', patch)
+            log.info('assistant settings updated: fields=%d', len(patch))
             return view_res
 
     async def clear_history(self, memory_only=False):
@@ -1981,7 +1981,7 @@ class Client:
             payload['city'] = clean_city
         if clean_query:
             payload['query'] = clean_query
-        log.info('screen navigate: %s', payload)
+        log.info('screen navigate: %s', target)
         self.events.publish('navigate', payload)
         return {
             'success': True,
@@ -2724,7 +2724,7 @@ class Client:
                                 return None
                             chunks.append(chunk)
                         return b''.join(chunks)
-                    log.warning('the hub did not synthesise %r: %s %s', text, r.status, await r.text())
+                    log.warning('the hub did not synthesise: chars=%d status=%s', len(text or ''), r.status)
                     return None
 
             if shared is not None:
@@ -2732,7 +2732,7 @@ class Client:
             async with aiohttp.ClientSession(timeout=t_out, trust_env=False) as s:
                 return await _do_tts(s)
         except Exception as e:
-            log.warning('the hub did not synthesise %r: %s', text, e)
+            log.warning('the hub did not synthesise: chars=%d error=%s', len(text or ''), type(e).__name__)
         return None
 
     async def _alarm_loop(self):
@@ -2788,7 +2788,7 @@ class Client:
             self.ring['notes'] += notes
             self.ring['fired'].update((i['id'], now) for i in items)
             self.ring['joined'].append((time.monotonic(), all(i['kind'] == 'reminder' for i in items)))
-            log.info('joined the ring: %s', [(i['id'], i['kind'], i['label']) for i in items])
+            log.info('joined the ring: items=%d', len(items))
             self.publish_alarms()
         elif items:
             self.ring = {'items': items, 'notes': notes, 'started': now, 'volume': self.alarm_volume,
@@ -2807,8 +2807,7 @@ class Client:
         self.backlog = None
         answered = False
         note = None
-        log.info('ringing: %s%s', [(i['id'], i['kind'], i['label']) for i in ring['items']],
-                 f" ({'；'.join(ring['notes'])})" if ring['notes'] else '')
+        log.info('ringing: items=%d notes=%d', len(ring['items']), len(ring['notes'] or []))
         try:
             self.ptt_held = False
             await self._stop_preview()
@@ -2992,7 +2991,7 @@ class Client:
                     await asyncio.sleep(0.08)
                 return True
         except Exception:
-            log.debug('say_internal failed', exc_info=True)
+            log.debug('say_internal failed')
             return False
         finally:
             if from_duck:

@@ -61,7 +61,7 @@ TOOLS = [
         'name': 'self.screen.navigate',
         'description': (
             '切换屏幕页面或返回主页。【铁律：用户要求回主页/回桌面/退出当前页/关闭页面时必须调本工具传 page="home"，严禁仅口头说已返回！】'
-            '支持：主页(home)、QQ音乐(music)、电台(radio)、服务器监控(server)、工具箱(tools)、计算器(calculator)、'
+            '支持：主页(home)、网易云音乐(music)、电台(radio)、服务器监控(server)、工具箱(tools)、计算器(calculator)、'
             '英语词典与48音标(dictionary，可传query)、双孩课表(schedule)、汇率(fx)、天气(weather，可传city)、闹钟(alarms)、'
             '留言板(messages)、吃药提醒(checkins)、倒数日(countdown)、计时专注(timer)、助眠(sleep)、系统设置(settings，可传section)。'
         ),

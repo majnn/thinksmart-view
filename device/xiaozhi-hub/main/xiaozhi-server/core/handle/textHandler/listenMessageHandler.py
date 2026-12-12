@@ -140,7 +140,7 @@ class ListenTextMessageHandler(TextMessageHandler):
                     call_text = original_text[len("[device_call]"):].strip()
                     if not call_text:
                         return
-                    conn.logger.bind(tag=TAG).info(f"收到设备呼叫指令: {call_text}")
+                    conn.logger.bind(tag=TAG).info(f"收到设备呼叫指令: {len(call_text or '')} 字")
                     if getattr(conn, "client_is_speaking", False) and getattr(conn, "websocket", None) is not None:
                         from core.handle.abortHandle import handleAbortMessage
                         await handleAbortMessage(conn)

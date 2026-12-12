@@ -475,7 +475,7 @@ svg.i { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-widt
 .sp-note { font-size: 16px; color: var(--t3); white-space: nowrap; }
 .sp-sc svg { width: 28px; height: 28px; }
 .sp-pl .sp-sc { flex-direction: row; gap: 12px; height: 68px; }
-.sp-pl .sp-sc span { font-size: 19px; }
+.sp-pl .sp-sc span { font-size: 19px; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .sp-sc.pick { border-color: var(--sv); background: var(--sv-soft); font-weight: 700; }
 .sp-sc.pick svg { color: var(--sv); }
 .sp-sc.lay { border-color: var(--mu); background: var(--mu-soft); }
@@ -2231,7 +2231,7 @@ html[data-theme="light"] .cd.today {
         <div class="sp-h"><b>选一个声音</b><small class="sp-note">每个都配好了第二层</small><span id="spNow"></span></div>
         <div class="sp-g"><small>自然声</small><div class="sp-row" id="spNature"></div></div>
         <div class="sp-g"><small>白噪音与冥想</small><div class="sp-row sp-row5" id="spNoise"></div></div>
-        <div class="sp-g"><small>助眠音乐 · QQ 歌单（随机播放，不能叠加）</small><div class="sp-row sp-pl" id="spMusic"></div></div>
+        <div class="sp-g" id="spMusicGroup" style="display:none"><small>助眠音乐 · 网易云歌单（随机播放，不能叠加）</small><div class="sp-row sp-pl" id="spMusic"></div></div>
         <div class="sp-mix" id="spMix"><span>第二层</span><button class="sp-layer" id="spLayer">换一个</button><button class="sp-lay2" id="spLayerOff">不叠加</button><input type="range" class="vol-range" id="spGain" min="10" max="80" value="35" aria-label="第二层的音量比例"><b class="num" id="spGainVal">35%</b></div>
       </section>
       <section class="tp-card sp-right" aria-label="睡多久">
@@ -3428,7 +3428,7 @@ function safeCover(u) {
   if (typeof u !== 'string') return '';
   const s = u.trim();
   if (/[\x00-\x20\x7f\\]/.test(s)) return '';
-  return /^(?:https?:\/\/([a-z0-9-]+\.)*(gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn|126\.net|163\.com)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$)/i.test(s) ? s : '';
+  return /^(?:https?:\/\/([a-z0-9-]+\.)*(126\.net|163\.com)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$)/i.test(s) ? s : '';
 }
 let mSeekDrag = false, mSeekRect = null, mSeekSec = 0, mSeekRaf = 0, mSeekHoldUntil = 0, mSeekGuardUntil = 0, mSeekQueued = null, mSeekBusy = false, mSeekOffCancel = false, mFingerX = 0, mBarW = 0, lastFillTf = '', lastThumbTf = '', lastTipTf = '', cancelHomeScrub = () => {};
 function syncBarWidth() {
@@ -3517,7 +3517,7 @@ function syncLrcTimer() {
   else if (lrcTimer) { clearInterval(lrcTimer); lrcTimer = 0; }
 }
 const CREDIT_ROLE_PAT = '(?:(?:音乐|词曲|联合|首席|执行|企划|宣传|发行|制作|艺人|项目|商务|总)?(?:作词|词|作曲|曲|词曲|编曲|制作人?|出品(?:人|方)?|监制|统筹|策划|企划|宣传|推广|营销|发行|顾问|总监|设计|录音(?:师|室|棚|工程师?)?|混音(?:师|室|工程师?)?|母带(?:后期)?(?:处理)?(?:工程师?|师|室)?|版权(?:方|提供|所有)?)|配唱(?:制作人)?|和声(?:编写)?|合声|人声(?:编辑)?|吉他|木吉他|电吉他|贝斯|鼓|打击乐|弦乐(?:编写|监制)?|钢琴|键盘|合成器|笛子|箫|古筝|二胡|琵琶|唢呐|大提琴|小提琴|管弦乐|编舞|封面|视觉|平面|文案|鸣谢|特别鸣谢|监棚|导唱|原唱|翻唱|演唱|歌手|OP|SP|Arrangement|Arranged by|Composer|Composed by|Lyricist|Lyrics by|Producer|Produced by|Mixed by|Mastered by|Recorded by|Vocal)';
-const CREDIT_LRC_RE = new RegExp('^(?:' + CREDIT_ROLE_PAT + '(?:\\s*[/／、&＆+＋]\\s*' + CREDIT_ROLE_PAT + ')*\\s*[:：]|未经著作权人书面许可|腾讯音乐人|QQ音乐享有本翻译作品)', 'i');
+const CREDIT_LRC_RE = new RegExp('^(?:' + CREDIT_ROLE_PAT + '(?:\\s*[/／、&＆+＋]\\s*' + CREDIT_ROLE_PAT + ')*\\s*[:：]|未经著作权人书面许可)', 'i');
 function isCreditLyric(txt, sec, title) {
   const s = String(txt || '').trim();
   if (!s) return false;
@@ -4690,7 +4690,21 @@ const SP_NATURE = [['rain', '细雨'], ['waves', '海浪'], ['forest', '微风']
 const SP_NOISE = [['white_noise', '白噪音'], ['pink_noise', '粉噪音'], ['brown_noise', '褐噪音'], ['singing_bowl', '颂钵'], ['sleep_piano', '轻琴']];
 // every sound comes with a matching second layer (付总 11-12): main -> [layer, share %, name]; the music service has the same list
 const SP_PAIR = { rain: ['fireplace', 40, '雨夜壁炉'], waves: ['singing_bowl', 35, '深度入眠'], forest: ['stream', 35, '林间溪涧'], stream: ['sleep_piano', 30, '溪边琴音'], night: ['waves', 35, '海边夏夜'], fireplace: ['rain', 45, '炉边听雨'], white_noise: ['rain', 30, '白噪细雨'], pink_noise: ['waves', 35, '粉噪海浪'], brown_noise: ['rain', 40, '褐噪细雨'], singing_bowl: ['stream', 35, '溪畔冥想'], sleep_piano: ['fireplace', 30, '围炉轻琴'] };
-const SP_LISTS = [['8401506970', '助眠钢琴', 'pl_piano'], ['7275679373', '睡前轻音乐', 'pl_music'], ['7333764360', '钢琴摇篮曲', 'pl_lullaby']];
+let spLists = [];
+const validSleepSound = s => !!s && (s.kind === 'ambient' || (s.kind === 'playlist' && /^ncm:\d+$/.test(s.id)));
+function updateSleepLists(lists) {
+  const icons = ['pl_piano', 'pl_music', 'pl_lullaby'];
+  spLists = (Array.isArray(lists) ? lists : []).filter(p => p && /^ncm:\d+$/.test(p.id))
+    .slice(0, icons.length).map((p, i) => [p.id, String(p.name || '助眠歌单'), icons[i]]);
+  const box = $('spMusic');
+  const sig = JSON.stringify(spLists);
+  if (box.dataset.sig === sig) return;
+  box.dataset.sig = sig;
+  box.innerHTML = spLists.map(([id, name, icon]) =>
+    '<button class="ta-sc sp-sc" data-k="pl:' + id + '" aria-label="' + esc(name) + '">' +
+    sceneSvg(icon) + '<span>' + esc(name) + '</span></button>').join('');
+  setDisp($('spMusicGroup'), spLists.length ? '' : 'none');
+}
 const SP_MORNING = 6 * 60 + 30;   // 付总 11-12: the night is 00:00-06:30 every day
 const spWithPair = id => SP_PAIR[id] ? { kind: 'ambient', preset: id, layer: SP_PAIR[id][0], layer_gain: SP_PAIR[id][1] / 100 } : { kind: 'ambient', preset: id, layer: '', layer_gain: null };
 const spPick = { sound: spWithPair('rain'), timer: { minutes: 45 }, untilMin: 23 * 60 + 30, fade: 600, volume: 25 };
@@ -4699,7 +4713,7 @@ let spServerSeen = false, spBusy = false, lastSsStarted = 0, spFetchedAt = -1e9,
   try {
     const p = JSON.parse(localStorage.getItem(SP_KEY) || 'null');
     if (p && typeof p === 'object') {
-      if (p.sound && (p.sound.kind === 'ambient' || p.sound.kind === 'playlist')) spPick.sound = p.sound;
+      if (validSleepSound(p.sound)) spPick.sound = p.sound;
       if (p.sound && p.sound.kind === 'ambient' && !(typeof p.sound.layer_gain === 'number' && p.sound.layer)) { spPick.sound.layer = ''; spPick.sound.layer_gain = null; }
       if (p.timer && typeof p.timer === 'object') spPick.timer = p.timer;
       if (Number.isInteger(p.untilMin) && p.untilMin >= 0 && p.untilMin < 1440) spPick.untilMin = p.untilMin;
@@ -4725,7 +4739,7 @@ const spShort = id => { const hit = SP_NATURE.concat(SP_NOISE).find(x => x[0] ==
 const spPairOf = snd => snd && snd.kind === 'ambient' && snd.layer && SP_PAIR[snd.preset] && SP_PAIR[snd.preset][0] === snd.layer ? SP_PAIR[snd.preset] : null;
 function spLabel(snd) {
   if (!snd) return '';
-  if (snd.kind === 'playlist') { const l = SP_LISTS.find(x => x[0] === snd.id); return l ? l[1] : '助眠音乐'; }
+  if (snd.kind === 'playlist') { const l = spLists.find(x => x[0] === snd.id); return l ? l[1] : '助眠音乐'; }
   if (snd.preset === 'deep_sleep') return '深度入眠';
   const pr = spPairOf(snd);
   if (pr) return pr[2];
@@ -4752,12 +4766,13 @@ async function fetchSleepInfo(force = false) {
   spFetchedAt = monoNow();
   try {
     const j = await api('/api/home/sleepmode');
-    if (j && j.last && j.last.sound) spLastText = j.last.sound.kind === 'playlist' ? spLabel(j.last.sound)
+    updateSleepLists(j && j.playlists);
+    if (j && j.last && validSleepSound(j.last.sound)) spLastText = j.last.sound.kind === 'playlist' ? spLabel(j.last.sound)
       : spLabel(Object.assign({ layer: '', layer_gain: null }, j.last.sound.preset === 'deep_sleep' ? { preset: 'waves', layer: 'singing_bowl', layer_gain: 0.35 } : j.last.sound));
     if (j && j.last && !spServerSeen) {
       spServerSeen = true;
       const l = j.last;
-      if (l.sound && (l.sound.kind === 'ambient' || l.sound.kind === 'playlist')) {
+      if (validSleepSound(l.sound)) {
         spPick.sound = { kind: l.sound.kind, preset: l.sound.preset, id: l.sound.id, layer: l.sound.layer || '', layer_gain: typeof l.sound.layer_gain === 'number' ? l.sound.layer_gain : null };
         if (spPick.sound.preset === 'deep_sleep') Object.assign(spPick.sound, { preset: 'waves', layer: 'singing_bowl', layer_gain: 0.35 });
       }
@@ -4793,11 +4808,10 @@ function renderSpSetup() {
   fetchSleepInfo();
   spPick.untilMin = smartUntilMin(spPick.untilMin);
   if (spPick.timer && spPick.timer.until) spPick.timer.until = hhmmOf(spPick.untilMin);
-  const tile = ([id, name, ico], kind) => `<button class="ta-sc sp-sc" data-k="${kind === 'pl' ? 'pl:' + id : 'amb:' + id}" aria-label="${name}">${sceneSvg(kind === 'pl' ? ico : id)}<span>${name}</span>${kind === 'amb' && SP_PAIR[id] ? `<em>+ ${spShort(SP_PAIR[id][0])}</em>` : ''}</button>`;
+  const tile = ([id, name]) => `<button class="ta-sc sp-sc" data-k="amb:${id}" aria-label="${name}">${sceneSvg(id)}<span>${name}</span>${SP_PAIR[id] ? `<em>+ ${spShort(SP_PAIR[id][0])}</em>` : ''}</button>`;
   if (!$('spNature').firstChild) {
-    $('spNature').innerHTML = SP_NATURE.map(x => tile(x, 'amb')).join('');
-    $('spNoise').innerHTML = SP_NOISE.map(x => tile(x, 'amb')).join('');
-    $('spMusic').innerHTML = SP_LISTS.map(x => tile(x, 'pl')).join('');
+    $('spNature').innerHTML = SP_NATURE.map(tile).join('');
+    $('spNoise').innerHTML = SP_NOISE.map(tile).join('');
   }
   const snd = spPick.sound, k = spKey(snd), isAmb = snd.kind === 'ambient', lay = isAmb ? (snd.layer || '') : '';
   $('spGrid').querySelectorAll('.sp-sc').forEach(b => {
@@ -5039,7 +5053,9 @@ $('mdFocus').onclick = () => { setTpMode('focus'); renderTpage(); };
 $('mdSleep').onclick = () => { if ($('tpage').dataset.mode === 'sleep' && sleepNow()) { openTimerPage('night'); return; } setTpMode('sleep'); renderTpage(); };
 $('spGrid').addEventListener('click', e => {
   const b = e.target.closest('.sp-sc'); if (!b) return;
-  const [kind, id] = b.dataset.k.split(':');
+  const key = b.dataset.k, split = key.indexOf(':');
+  const kind = key.slice(0, split), id = key.slice(split + 1);
+  if (kind === 'pl' && !spLists.some(p => p[0] === id)) return;
   const cur = spPick.sound;
   if (spLayerPick && kind === 'amb' && cur.kind === 'ambient') {   // choosing the second layer
     spLayerPick = false;

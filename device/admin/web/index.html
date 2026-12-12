@@ -1678,25 +1678,34 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
             </div>
           </div>
 
-          <div class="card" id="cfgQqCard">
+          <div class="card" id="cfgNcmCard">
             <div class="card-hd">
-              <h2>音乐大屏（网易云 + QQ 音乐）账号、音效与助眠</h2>
-              <span class="pill" id="qqStatePill"><i></i>检测中</span>
+              <h2>网易云音乐</h2>
+              <span class="pill" id="ncmStatePill"><i></i>读取中</span>
             </div>
-            <div class="note" id="ncmStateNote" style="margin-top:10px">网易云音乐：正在读取配置…</div>
+            <div class="note" id="ncmStateNote" style="margin-top:10px">正在读取网易云账号…</div>
             <div class="cfg-grid" style="margin-top:10px;align-items:end">
-              <label class="field">网易云自建 API 地址（netease_api_url）
+              <label class="field">软路由上的网易云 API 地址
                 <input class="inp" type="url" id="ncmApiUrl" placeholder="http://192.168.100.1:3000" spellcheck="false">
               </label>
-              <div>
+              <div class="act-bar">
                 <button class="btn sm tint" type="button" id="btnSaveNcmApi"><svg class="i s"><use href="#i-check"/></svg>保存网易云 API</button>
+                <span class="sv-d">有改动还没保存</span>
               </div>
             </div>
-            <div class="note" id="qqStateNote" style="margin-top:10px">正在读取大屏音乐服务状态…</div>
+            <p class="muted small" style="margin:8px 0 0">只填写可信的 API 地址。更换地址后，请在大屏重新扫码登录。</p>
+          </div>
+
+          <div class="card" id="cfgQqCard">
+            <div class="card-hd">
+              <h2>播放、音效与助眠</h2>
+              <span class="pill" id="qqStatePill"><i></i>检测中</span>
+            </div>
+            <div class="note" id="qqStateNote" style="margin-top:10px" hidden>大屏播放器暂时未响应，请稍后刷新重试。</div>
             <div class="cfg-grid" id="qqQualityBox" style="margin-top:12px">
-              <label class="field">默认在线串流音质档位（会员推荐无损 FLAC）
+              <label class="field">在线音质（以歌曲可用音质为准）
                 <select class="sel" id="qqQualitySel">
-                  <option value="lossless">FLAC 无损音质（绿钻会员推荐）</option>
+                  <option value="lossless">FLAC 无损音质</option>
                   <option value="hq">HQ 高品质（320kbps MP3）</option>
                   <option value="standard">标准省流（128kbps）</option>
                 </select>
@@ -1727,23 +1736,8 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
             </div>
             <div class="act-bar">
               <button class="btn solid sm" type="button" id="btnSaveQqQuality"><svg class="i s"><use href="#i-check"/></svg>保存音质、音效与叫醒</button>
-              <button class="btn sm tint" type="button" id="btnQqQrLogin">QQ 扫码登录/续期</button>
-              <button class="btn sm" type="button" id="btnWxQrLogin">微信扫码登录</button>
               <button class="btn sm" type="button" id="btnOpenSongsTab" onclick="go('songs')">去「本地歌曲」传歌</button>
-              <button class="btn sm bad" type="button" id="btnQqLogout" hidden>退出账号</button>
               <span class="sv-d">有改动还没保存</span>
-            </div>
-            <div class="sub-sec" id="qqQrBox" hidden>
-              <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
-                <img id="qqQrImg" alt="登录二维码" style="width:148px;height:148px;border-radius:10px;background:#fff;padding:6px;border:1px solid var(--line)">
-                <div style="flex:1;min-width:180px">
-                  <div style="font-weight:700" id="qqQrStatus">请用手机扫码登录</div>
-                  <div class="muted small" style="margin-top:4px">扫码并在手机确认后，大屏会自动同步绿钻会员歌单与无损曲库权限。</div>
-                  <div class="act-bar" style="margin-top:10px">
-                    <button class="btn sm" type="button" id="btnCloseQqQr">关闭二维码</button>
-                  </div>
-                </div>
-              </div>
             </div>
             <div class="sub-sec" id="qqSleepBox">
               <div class="lbl-row" style="flex-wrap:wrap">
@@ -1774,17 +1768,6 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
                 <button class="btn sm bad" type="button" id="btnStopQqSleep" hidden>停止助眠并恢复音量</button>
               </div>
             </div>
-            <div class="sub-sec">
-              <div class="field">免扫码备用通道（粘贴 QQ 号或包含 qm_keyst 的 y.qq.com Cookie 直接绑定）
-                <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-                  <div class="sec-wrap" style="flex:1;min-width:200px">
-                    <input class="inp" type="password" id="qqBindInp" autocomplete="off" placeholder="输入 5~20 位 QQ 号或完整 Cookie" spellcheck="false">
-                    <button class="sec-eye" type="button" data-eye="qqBindInp" aria-label="显示或隐藏输入"><svg class="i s"><use href="#i-eye"/></svg></button>
-                  </div>
-                  <button class="btn sm" type="button" id="btnQqBind">直接绑定</button>
-                </div>
-              </div>
-            </div>
           </div>
 
           <div class="card" id="cfgBackupCard">
@@ -1792,7 +1775,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
               <h2>整机配置备份导出与恢复</h2>
               <span class="pill ok" id="backupFmtPill"><i></i>安全校验</span>
             </div>
-            <p class="muted small" style="margin:6px 0 0">「导出脱敏配置包」不含 API Key、密码和 QQ 登录态，适合分享或留档；「导出完整迁移备份」含密钥与对话数据库，适合整机换机迁移；恢复前自动留存旧配置。</p>
+            <p class="muted small" style="margin:6px 0 0">「导出脱敏配置包」会移除密钥、密码和登录凭据，分享前请核对内容；「导出完整迁移备份」含密钥、登录凭据与对话数据库，请妥善保管；恢复前自动留存旧配置。</p>
             <div class="note" id="backupInfoNote" style="margin-top:10px">正在统计可备份配置与数据…</div>
             <div class="act-bar">
               <button class="btn solid sm" type="button" id="btnExportSanitized">导出脱敏配置包</button>
@@ -2141,7 +2124,6 @@ function leaveView(id) {
   if (id === 'cfg') {
     clashLeave();
     stopCallLearnPoll();
-    stopQqQrPoll();
   }
   if (id === 'songs' || id === 'cfg') stopPreview();
 }
@@ -3242,22 +3224,11 @@ const cfgUi = {
   alarmPvPending: false,
   audioPrimed: false,
   priming: false,
-  qqQrTimer: null,
-  qqQrSig: '',
-  qqQrMode: 'qq',
   chatHist: null,
   chatHistModel: '',
   chatHistLoading: false,
 };
 
-
-function stopQqQrPoll() {
-  if (cfgUi.qqQrTimer) {
-    clearTimeout(cfgUi.qqQrTimer);
-    cfgUi.qqQrTimer = null;
-  }
-  cfgUi.qqQrSig = '';
-}
 
 function syncClearSecretUi(id) {
   const el = $(id), btn = $('clrBtn-' + id), meta = cfgUi.secretMeta[id];
@@ -3324,7 +3295,6 @@ function switchCfgTab(tab, skipEnter) {
   for (const k of CFG_TABS) $('cfgPane-' + k).hidden = k !== tab;
   if (prev === 'clash' && tab !== 'clash') clashLeave();
   if (prev !== tab) stopPreview();
-  if (prev === 'extra' && tab !== 'extra') stopQqQrPoll();
   if (prev === 'llm' && tab !== 'llm') { stopCallLearnPoll(); }
   if (!skipEnter && cur === 'cfg' && tab === 'clash') clashEnter();
   if (!skipEnter && cur === 'cfg' && tab === 'extra') loadBackupInfo();
@@ -3360,12 +3330,13 @@ async function loadSettings() {
 
 /* 2026-11-21 Claude：设置页记住哪些分组改了还没保存——自动刷新不冲掉、保存栏吸底提示、导航上有小点 */
 const cfgDirty = new Set();
-const CFG_GROUP_NAMES = { llm: '大模型', memory: '长期记忆', voice: '语音', apis: '天气与搜索', study: '学习视觉', device: '大屏显示与声音', nezha: '探针', qqmusic: '音乐音质' };
+const CFG_GROUP_NAMES = { llm: '大模型', memory: '长期记忆', voice: '语音', apis: '天气与搜索', study: '学习视觉', device: '大屏显示与声音', nezha: '探针', netease: '网易云音乐', qqmusic: '播放与助眠' };
 function cfgGroupOf(el) {
   if (!el || !el.closest || el.closest('#cfgPwCard') || el.closest('#cfgSysUpdCard') || el.closest('#cfgBackupCard')) return '';
   if (el.closest('#cfgMemCard')) return 'memory';
   if (el.closest('#cfgDevCard')) return 'device';
   if (el.closest('#cfgNzCard')) return 'nezha';
+  if (el.closest('#cfgNcmCard')) return 'netease';
   if (el.closest('#cfgQqCard')) return 'qqmusic';
   const p = el.closest('.cfg-pane');
   const k = p ? p.id.replace('cfgPane-', '') : '';
@@ -3374,14 +3345,14 @@ function cfgGroupOf(el) {
 function cfgDirtyNames() { return [...cfgDirty].map(g => CFG_GROUP_NAMES[g] || g).join('、'); }
 function syncCfgDirty() {
   const tabDirty = k => k === 'extra'
-    ? (cfgDirty.has('device') || cfgDirty.has('nezha') || cfgDirty.has('qqmusic'))
+    ? (cfgDirty.has('device') || cfgDirty.has('nezha') || cfgDirty.has('netease') || cfgDirty.has('qqmusic'))
     : (k === 'llm' ? (cfgDirty.has('llm') || cfgDirty.has('memory')) : cfgDirty.has(k));
   document.querySelectorAll('#cfgTabs [data-ctab]').forEach(b => b.classList.toggle('dirty', tabDirty(b.dataset.ctab)));
   document.querySelectorAll('[data-view="cfg"] .save-bar').forEach(b => {
     const g = cfgGroupOf(b);
     b.classList.toggle('dirty', g === 'llm' ? (cfgDirty.has('llm') || cfgDirty.has('memory')) : cfgDirty.has(g));
   });
-  for (const [id, g] of [['cfgMemCard', 'memory'], ['cfgDevCard', 'device'], ['cfgNzCard', 'nezha'], ['cfgQqCard', 'qqmusic']]) {
+  for (const [id, g] of [['cfgMemCard', 'memory'], ['cfgDevCard', 'device'], ['cfgNzCard', 'nezha'], ['cfgNcmCard', 'netease'], ['cfgQqCard', 'qqmusic']]) {
     const c = $(id);
     if (c) c.classList.toggle('dirty', cfgDirty.has(g));
   }
@@ -3394,7 +3365,7 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqBindInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen']);
   const onEdit = e => {
     const t = e.target;
@@ -4484,14 +4455,12 @@ function renderSettings(j, keep) {
     if ($('rtUrl')) $('rtUrl').value = ex.router_url || 'http://192.168.100.1:3001';
   }
   const ncm = ex.netease || {};
-  if ($('ncmApiUrl') && document.activeElement !== $('ncmApiUrl')) {
-    $('ncmApiUrl').value = ncm.api_url || 'http://192.168.100.1:3000';
-  }
-  if ($('ncmStateNote')) {
-    $('ncmStateNote').textContent = ncm.logged_in
-      ? `网易云音乐：已登录${ncm.nickname ? '（' + ncm.nickname + '）' : (ncm.uid ? '（UID ' + ncm.uid + '）' : '')} · 自建 API ${ncm.api_url || ''}`
-      : `网易云音乐：未检测到登录 Cookie · 自建 API ${ncm.api_url || 'http://192.168.100.1:3000'}`;
-  }
+  if (!keep.has('netease')) $('ncmApiUrl').value = ncm.api_url || 'http://192.168.100.1:3000';
+  $('ncmStatePill').className = ncm.logged_in ? 'pill ok' : 'pill';
+  $('ncmStatePill').innerHTML = ncm.logged_in ? '<i></i>已登录' : '<i></i>未登录';
+  $('ncmStateNote').textContent = ncm.logged_in
+    ? '当前账号：' + (ncm.nickname || (ncm.uid ? 'UID ' + ncm.uid : '网易云用户'))
+    : '请在大屏的音乐设置里扫码登录网易云。';
   const qq = ex.qqmusic || {};
   const qp = $('qqStatePill'), qn = $('qqStateNote');
   if (!keep.has('qqmusic')) {
@@ -4520,17 +4489,9 @@ function renderSettings(j, keep) {
   } else {
     $('qqSleepStatusNote').textContent = '当前未开启助眠会话';
   }
-  $('btnQqLogout').hidden = !(qq.online && qq.logged_in);
-  if (!qq.online) {
-    qp.className = 'pill warn'; qp.innerHTML = '<i></i>服务未响应';
-    qn.textContent = '大屏 QQ 音乐服务暂时未响应，稍后点右上角刷新重试。';
-  } else if (qq.logged_in) {
-    qp.className = 'pill ok'; qp.innerHTML = `<i></i>已登录${qq.vip ? ' · 绿钻 VIP' : ''}`;
-    qn.textContent = `当前登录账号：${qq.nickname || 'QQ 音乐用户'}${qq.quality ? ' · 当前音质：' + qq.quality : ''}。下方可直接切换串流音质、电台人声增强与晨间叫醒，也可点「扫码登录/续期」直接远程换号或续期 Cookie。`;
-  } else {
-    qp.className = 'pill'; qp.innerHTML = '<i></i>未登录账号';
-    qn.textContent = '当前尚未登录 QQ 音乐会员账号（本机音乐与电台仍可正常播放）。无需走到大屏前，点下方「QQ 扫码登录」或「微信扫码登录」即可远程绑定会员曲库。';
-  }
+  qp.className = qq.online ? 'pill ok' : 'pill warn';
+  qp.innerHTML = qq.online ? '<i></i>播放器在线' : '<i></i>播放器未响应';
+  qn.hidden = !!qq.online;
   renderCfgPasswordBox();
   for (const g of [...cfgDirty]) if (!keep.has(g)) cfgDirty.delete(g);
   syncCfgDirty();
@@ -4829,19 +4790,6 @@ $('btnStopFocus').addEventListener('click', async e => {
 });
 
 
-$('btnQqBind').addEventListener('click', async e => {
-  const raw = $('qqBindInp').value.trim();
-  if (!raw) { toast('请先输入 QQ 号或粘贴包含 qm_keyst 的 Cookie'); $('qqBindInp').focus(); return; }
-  const b = e.currentTarget; b.disabled = true;
-  try {
-    const j = await api('api/settings/extra', { method: 'POST', json: { action: 'qq_bind', input: raw }, timeout: 10000 });
-    $('qqBindInp').value = '';
-    cfgState = j; renderSettings(j, new Set(cfgDirty));
-    toast(j.note || '已绑定 QQ 音乐账号');
-  } catch (err) { toast(err.message); }
-  finally { b.disabled = false; }
-});
-
 $('devAlarmTone').addEventListener('change', () => {
   if (cfgUi.alarmPvPlaying || cfgUi.alarmPvPending) stopPreview();
 });
@@ -4980,72 +4928,6 @@ $('btnSaveQqQuality').addEventListener('click', e => runBtnSave(e.currentTarget,
   wake: $('qqWakeEn').checked,
   wake_time: $('qqWakeTime').value || '06:30',
   sleep_volume: numOr('qqSleepVolInp', 25),
-}));
-
-async function startQqQrLogin(mode) {
-  stopQqQrPoll();
-  const box = $('qqQrBox'), stEl = $('qqQrStatus'), img = $('qqQrImg');
-  stEl.textContent = mode === 'wx' ? '正在生成微信登录二维码…' : '正在生成 QQ 登录二维码…';
-  box.hidden = false;
-  try {
-    const j = await api('api/settings/extra', { method: 'POST', json: { action: 'qq_qr_create', mode }, timeout: 12000 });
-    if (!j.qr_img || !j.qrsig) throw new Error('未能获取到有效登录二维码');
-    img.src = j.qr_img;
-    cfgUi.qqQrSig = j.qrsig;
-    cfgUi.qqQrMode = j.mode || mode;
-    const qrStart = Date.now();
-    stEl.textContent = mode === 'wx' ? '请用手机微信扫上方二维码' : '请用手机 QQ 或 QQ 音乐 App 扫上方二维码';
-    const pollOnce = async () => {
-      if (!cfgUi.qqQrSig || box.hidden) return;
-      if (Date.now() - qrStart > 300000) {
-        stopQqQrPoll();
-        stEl.textContent = '二维码已过期，请再点一次扫码按钮刷新';
-        return;
-      }
-      if (document.hidden) {
-        cfgUi.qqQrTimer = setTimeout(pollOnce, 3000);
-        return;
-      }
-      try {
-        const cj = await api('api/settings/extra', {
-          method: 'POST',
-          json: { action: 'qq_qr_check', qrsig: cfgUi.qqQrSig, mode: cfgUi.qqQrMode },
-          timeout: 10000,
-        });
-        const qr = cj.qr_res || {};
-        if (cj.done || qr.code === 0) {
-          stopQqQrPoll();
-          box.hidden = true;
-          if (cj.extra) { cfgState = cj; renderSettings(cj, new Set(cfgDirty)); } else { loadSettings(); }
-          toast('大屏 QQ 音乐账号登录成功');
-          return;
-        }
-        if (qr.code === 65) {
-          stopQqQrPoll();
-          stEl.textContent = qr.message || '二维码已过期，请再点一次扫码按钮刷新';
-          return;
-        }
-        if (qr.message) stEl.textContent = qr.message;
-      } catch (_e) {}
-      if (cfgUi.qqQrSig && !box.hidden) cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
-    };
-    cfgUi.qqQrTimer = setTimeout(pollOnce, 2200);
-  } catch (err) {
-    box.hidden = true;
-    toast(err.message);
-  }
-}
-$('btnQqQrLogin').addEventListener('click', () => startQqQrLogin('qq'));
-$('btnWxQrLogin').addEventListener('click', () => startQqQrLogin('wx'));
-$('btnCloseQqQr').addEventListener('click', () => { stopQqQrPoll(); $('qqQrBox').hidden = true; });
-$('btnQqLogout').addEventListener('click', e => armTap(e.currentTarget, '再点一次，退出大屏账号', async () => {
-  stopQqQrPoll();
-  $('qqQrBox').hidden = true;
-  try {
-    const j = await api('api/settings/extra', { method: 'POST', json: { action: 'qq_logout' }, timeout: 8000 });
-    cfgState = j; renderSettings(j, new Set(cfgDirty));
-    toast(j.note || '已退出大屏 QQ 音乐账号');
-  } catch (err) { toast(err.message); }
 }));
 
 $('btnPreviewPrompt').addEventListener('click', async e => {
@@ -6040,7 +5922,6 @@ function teardownBg() {
   clashLeave();
   stopPreview();
   stopCallLearnPoll();
-  stopQqQrPoll();
   clearTimeout(jobT); jobT = 0;
   Object.keys(frames).forEach(dropFrame);
 }

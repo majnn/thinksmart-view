@@ -1,8 +1,6 @@
 (function() {
   // Headless voice-UI bridge on the 小智 kiosk page (127.0.0.1:8090).
-  // 2026-11-10 (Round 109 S21): bottom QQ音乐 dock/mini-player removed per user preference
-  // (all music touch controls & seek bar live on the Home page); keeps only the lightweight
-  // open_ui_seq watcher so voice commands ("小麦小麦，打开QQ音乐") still open #tsSubLayer.
+  // Keep the legacy bridge flag for the native kiosk's readiness check.
   if (window.location.port !== '8090' || window.__tsQqVoiceBridge) return;
   window.__tsQqVoiceBridge = true;
 
@@ -22,7 +20,7 @@
     return tab === 'radio' ? 'openRadio' : (tab === 'account' ? 'openAccount' : (tab === 'fav' ? 'openFav' : ''));
   }
 
-  function openQqMusic(retries = 0, subCmd = undefined) {
+  function openMusic(retries = 0, subCmd = undefined) {
     clearTimeout(pendingOpenTimer);
     pendingOpenTimer = 0;
     wantOpenOnWake = false;
@@ -38,7 +36,7 @@
     } else if (retries < 25) {
       if (retries === 0) pendingOpenAt = Date.now();
       pendingSubCmd = cmd;
-      pendingOpenTimer = setTimeout(() => openQqMusic(retries + 1, cmd), 200);
+      pendingOpenTimer = setTimeout(() => openMusic(retries + 1, cmd), 200);
     } else {
       pendingSubCmd = '';
       pendingOpenAt = 0;
@@ -60,7 +58,7 @@
       lastBootId = st.boot_id || lastBootId;
       lastSeq = seq;
       if (((restarted && seq > 0 && fresh) || (st.open_ui_fresh === true && seq > 0 && (lastVoiceBusyAt > 0 || xzActive()))) && !st.alarm_ringing && !document.body.classList.contains('ringing')) {
-        openQqMusic(0, tabToSubCmd(st.open_ui_tab));
+        openMusic(0, tabToSubCmd(st.open_ui_tab));
       }
     } else {
       lastBootId = st.boot_id || lastBootId;
@@ -68,7 +66,7 @@
         const increased = seq > lastSeq;
         lastSeq = seq;
         if (increased && fresh && !st.alarm_ringing && !document.body.classList.contains('ringing')) {
-          openQqMusic(0, tabToSubCmd(st.open_ui_tab));
+          openMusic(0, tabToSubCmd(st.open_ui_tab));
         }
       }
     }
@@ -151,7 +149,7 @@
         wantOpenOnWake = false;
         if (pendingOpenAt && (Date.now() - pendingOpenAt) < 12000) {
           openNow = true;
-          openQqMusic();
+          openMusic();
         } else {
           pendingSubCmd = '';
           pendingOpenAt = 0;

@@ -105,7 +105,7 @@ class ASRProvider(ASRProviderBase):
         hotwords = [str(w) for w in config.get("hotwords") or []]
         self.hotwords, dropped = asr_text.doubao_hotwords(hotwords, self.enable_multilingual)
         if dropped:
-            logger.bind(tag=TAG).warning(f"热词超出豆包上限，没有带上的 {len(dropped)} 个: {', '.join(dropped)}")
+            logger.bind(tag=TAG).warning(f"热词超出豆包上限，没有带上的 {len(dropped)} 个")
 
     async def open_audio_channels(self, conn):
         await super().open_audio_channels(conn)
@@ -152,24 +152,24 @@ class ASRProvider(ASRProviderBase):
                     full_client_request.extend((len(payload_bytes)).to_bytes(4, "big"))
                     full_client_request.extend(payload_bytes)
 
-                    logger.bind(tag=TAG).info(f"发送初始化请求: {self._loggable(request_params)}")
+                    logger.bind(tag=TAG).info("发送初始化请求")
                     await self.asr_ws.send(full_client_request)
 
                     # 等待初始化响应
                     init_res = await asyncio.wait_for(self.asr_ws.recv(), timeout=10)
                     result = self.parse_response(init_res)
-                    logger.bind(tag=TAG).info(f"收到初始化响应: {result}")
+                    logger.bind(tag=TAG).info("收到初始化响应")
 
                     # 检查初始化响应
                     if "code" in result and result["code"] != 1000:
                         error_msg = f"ASR服务初始化失败: {result.get('payload_msg', {}).get('error', '未知错误')}"
-                        logger.bind(tag=TAG).error(error_msg)
+                        logger.bind(tag=TAG).error("ASR服务初始化失败")
                         raise Exception(error_msg)
 
                 except Exception as e:
-                    logger.bind(tag=TAG).error(f"发送初始化请求失败: {str(e)}")
+                    logger.bind(tag=TAG).error(f"发送初始化请求失败: {type(e).__name__}")
                     if hasattr(e, "__cause__") and e.__cause__:
-                        logger.bind(tag=TAG).error(f"错误原因: {str(e.__cause__)}")
+                        logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
                     raise e
 
                 # 启动接收ASR结果的异步任务
@@ -195,9 +195,9 @@ class ASRProvider(ASRProviderBase):
                             )
 
             except Exception as e:
-                logger.bind(tag=TAG).error(f"建立ASR连接失败: {str(e)}")
+                logger.bind(tag=TAG).error(f"建立ASR连接失败: {type(e).__name__}")
                 if hasattr(e, "__cause__") and e.__cause__:
-                    logger.bind(tag=TAG).error(f"错误原因: {str(e.__cause__)}")
+                    logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
                 if self.asr_ws:
                     await self.asr_ws.close()
                     self.asr_ws = None
@@ -269,7 +269,7 @@ class ASRProvider(ASRProviderBase):
                         self._dispatched_stop = True
                         break
                     result = self.parse_response(response)
-                    logger.bind(tag=TAG).debug(f"收到ASR结果: {result}")
+                    logger.bind(tag=TAG).debug("收到ASR结果")
 
                     if "payload_msg" in result:
                         payload = result["payload_msg"]
@@ -315,7 +315,7 @@ class ASRProvider(ASRProviderBase):
                                     handled_definite = True
                                     current_text = utterance.get("text", "")
                                     logger.bind(tag=TAG).info(
-                                        f"识别到文本: {current_text}"
+                                        f"识别到文本: {len(current_text or '')} 字"
                                     )
 
                                     # 手动模式下累积识别结果
@@ -358,7 +358,7 @@ class ASRProvider(ASRProviderBase):
                                 break
                         elif "error" in payload:
                             error_msg = payload.get("error", "未知错误")
-                            logger.bind(tag=TAG).error(f"ASR服务返回错误: {error_msg}")
+                            logger.bind(tag=TAG).error(f"ASR服务返回错误: {len(str(error_msg))} 字")
                             break
 
                 except websockets.ConnectionClosed:
@@ -366,9 +366,9 @@ class ASRProvider(ASRProviderBase):
                     self.is_processing = False
                     break
                 except Exception as e:
-                    logger.bind(tag=TAG).error(f"处理ASR结果时发生错误: {str(e)}")
+                    logger.bind(tag=TAG).error(f"处理ASR结果时发生错误: {type(e).__name__}")
                     if hasattr(e, "__cause__") and e.__cause__:
-                        logger.bind(tag=TAG).error(f"错误原因: {str(e.__cause__)}")
+                        logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
                     self.is_processing = False
                     break
 
@@ -393,9 +393,9 @@ class ASRProvider(ASRProviderBase):
                     await send_vad_event(conn, "empty")
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"ASR结果转发任务发生错误: {str(e)}")
+            logger.bind(tag=TAG).error(f"ASR结果转发任务发生错误: {type(e).__name__}")
             if hasattr(e, "__cause__") and e.__cause__:
-                logger.bind(tag=TAG).error(f"错误原因: {str(e.__cause__)}")
+                logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
         finally:
             if ws:
                 try:
@@ -488,9 +488,7 @@ class ASRProvider(ASRProviderBase):
         if self.enable_multilingual and self.language:
             req["audio"]["language"] = self.language
 
-        logger.bind(tag=TAG).debug(
-            f"构造请求参数: {json.dumps(self._loggable(req), ensure_ascii=False)}"
-        )
+        logger.bind(tag=TAG).debug("ASR请求参数已构造")
         return req
 
     @staticmethod
@@ -606,16 +604,16 @@ class ASRProvider(ASRProviderBase):
                     raw_payload = _gunzip_bounded(raw_payload)
                 json_data = raw_payload.decode("utf-8")
                 result = json.loads(json_data)
-                logger.bind(tag=TAG).debug(f"成功解析JSON响应: {result}")
+                logger.bind(tag=TAG).debug("成功解析JSON响应")
                 return {"payload_msg": result}
             except (UnicodeDecodeError, json.JSONDecodeError) as e:
-                logger.bind(tag=TAG).error(f"JSON解析失败: {str(e)}")
-                logger.bind(tag=TAG).error(f"原始数据: {res}")
+                logger.bind(tag=TAG).error(f"JSON解析失败: {type(e).__name__}")
+                logger.bind(tag=TAG).error(f"原始数据长度: {len(res)} 字节")
                 raise
 
         except Exception as e:
-            logger.bind(tag=TAG).error(f"解析响应失败: {str(e)}")
-            logger.bind(tag=TAG).error(f"原始响应数据: {res.hex()}")
+            logger.bind(tag=TAG).error(f"解析响应失败: {type(e).__name__}")
+            logger.bind(tag=TAG).error(f"响应数据长度: {len(res)} 字节")
             raise
 
     def recognize_pcm(self, pcm: bytes) -> str:

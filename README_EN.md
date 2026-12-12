@@ -144,7 +144,7 @@ For air-gapped installs or cloning an existing unit's settings onto a new unit:
 | :---: | :---: | :---: |
 | ![Admin LLM Settings](docs/images/admin-settings-llm.png) | ![Admin AI Tutor Settings](docs/images/admin-settings-tutor.png) | ![Admin Voice Settings](docs/images/admin-settings-voice.png) |
 
-| Lossless QQ Music & 76 HD Radio Streams | Pomodoro Focus & Dual-Layer Soundscapes | Nezha Server Probe Dashboard |
+| NetEase Music API & Internet Radio | Pomodoro Focus & Dual-Layer Soundscapes | Nezha Server Probe Dashboard |
 | :---: | :---: | :---: |
 | ![Lossless Music and Radio](docs/images/music-radio.jpg) | ![Focus and Soundscape](docs/images/focus-soundscape.jpg) | ![Server Monitor](docs/images/server-monitor.jpg) |
 

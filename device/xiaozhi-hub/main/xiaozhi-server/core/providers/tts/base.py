@@ -5,7 +5,6 @@ import uuid
 import queue
 import asyncio
 import threading
-import traceback
 import unicodedata
 
 from core.utils import p3
@@ -215,22 +214,22 @@ class TTSProviderBase(ABC):
                             sample_rate=self.conn.sample_rate,
                             opus_encoder=self.opus_encoder if is_opus else None,
                         )
-                        logger.bind(tag=TAG).info(f"本段合成 {len(packets)} 包: {original_text[:20]}")
+                        logger.bind(tag=TAG).info(f"本段合成 {len(packets)} 包: {len(original_text or '')} 字")
                         break
                     else:
                         max_repeat_time -= 1
                 except Exception as e:
                     logger.bind(tag=TAG).warning(
-                        f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
+                        f"语音生成失败{5 - max_repeat_time + 1}次: {len(original_text or '')} 字，错误: {type(e).__name__}"
                     )
                     max_repeat_time -= 1
             if max_repeat_time > 0:
                 logger.bind(tag=TAG).info(
-                    f"语音生成成功: {original_text}，重试{5 - max_repeat_time}次"
+                    f"语音生成成功: {len(original_text or '')} 字，重试{5 - max_repeat_time}次"
                 )
             else:
                 logger.bind(tag=TAG).error(
-                    f"语音生成失败: {original_text}，请检查网络或服务是否正常"
+                    f"语音生成失败: {len(original_text or '')} 字，请检查网络或服务是否正常"
                 )
             return None
         elif self.delete_audio_file:
@@ -259,16 +258,16 @@ class TTSProviderBase(ABC):
                         max_repeat_time -= 1
                 except Exception as e:
                     logger.bind(tag=TAG).warning(
-                        f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
+                        f"语音生成失败{5 - max_repeat_time + 1}次: {len(original_text or '')} 字，错误: {type(e).__name__}"
                     )
                     max_repeat_time -= 1
             if max_repeat_time > 0:
                 logger.bind(tag=TAG).info(
-                    f"语音生成成功: {original_text}，重试{5 - max_repeat_time}次"
+                    f"语音生成成功: {len(original_text or '')} 字，重试{5 - max_repeat_time}次"
                 )
             else:
                 logger.bind(tag=TAG).error(
-                    f"语音生成失败: {original_text}，请检查网络或服务是否正常"
+                    f"语音生成失败: {len(original_text or '')} 字，请检查网络或服务是否正常"
                 )
             return None
         else:
@@ -281,7 +280,7 @@ class TTSProviderBase(ABC):
                         self._run_sync(self.text_to_speak(text, tmp_file))
                     except Exception as e:
                         logger.bind(tag=TAG).warning(
-                            f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
+                            f"语音生成失败{5 - max_repeat_time + 1}次: {len(original_text or '')} 字，错误: {type(e).__name__}"
                         )
                         # 未执行成功，删除文件
                         if os.path.exists(tmp_file):
@@ -292,17 +291,17 @@ class TTSProviderBase(ABC):
                     return None
                 if max_repeat_time > 0 and os.path.exists(tmp_file):
                     logger.bind(tag=TAG).info(
-                        f"语音生成成功: {original_text}:{tmp_file}，重试{5 - max_repeat_time}次"
+                        f"语音生成成功: {len(original_text or '')} 字，重试{5 - max_repeat_time}次"
                     )
                 else:
                     logger.bind(tag=TAG).error(
-                        f"语音生成失败: {original_text}，请检查网络或服务是否正常"
+                        f"语音生成失败: {len(original_text or '')} 字，请检查网络或服务是否正常"
                     )
                     return None
                 self.tts_audio_queue.put((SentenceType.FIRST, None, original_text, expected_sid))
                 self._process_audio_file_stream(tmp_file, callback=opus_handler)
             except Exception as e:
-                logger.bind(tag=TAG).error(f"Failed to generate TTS file: {e}")
+                logger.bind(tag=TAG).error(f"Failed to generate TTS file: {type(e).__name__}")
                 return None
     
     def _synthesize_pcm(self, text, sample_rate) -> Optional[bytes]:
@@ -357,11 +356,11 @@ class TTSProviderBase(ABC):
                     max_repeat_time -= 1
                 except Exception as e:
                     logger.bind(tag=TAG).warning(
-                        f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
+                        f"语音生成失败{5 - max_repeat_time + 1}次: {len(original_text or '')} 字，错误: {type(e).__name__}"
                     )
                     max_repeat_time -= 1
             logger.bind(tag=TAG).error(
-                f"语音生成失败: {original_text}，请检查网络或服务是否正常"
+                f"语音生成失败: {len(original_text or '')} 字，请检查网络或服务是否正常"
             )
             return None
         elif self.delete_audio_file:
@@ -385,16 +384,16 @@ class TTSProviderBase(ABC):
                         max_repeat_time -= 1
                 except Exception as e:
                     logger.bind(tag=TAG).warning(
-                        f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
+                        f"语音生成失败{5 - max_repeat_time + 1}次: {len(original_text or '')} 字，错误: {type(e).__name__}"
                     )
                     max_repeat_time -= 1
             if max_repeat_time > 0:
                 logger.bind(tag=TAG).info(
-                    f"语音生成成功: {original_text}，重试{5 - max_repeat_time}次"
+                    f"语音生成成功: {len(original_text or '')} 字，重试{5 - max_repeat_time}次"
                 )
             else:
                 logger.bind(tag=TAG).error(
-                    f"语音生成失败: {original_text}，请检查网络或服务是否正常"
+                    f"语音生成失败: {len(original_text or '')} 字，请检查网络或服务是否正常"
                 )
             return None
         else:
@@ -407,7 +406,7 @@ class TTSProviderBase(ABC):
                         self._run_sync(self.text_to_speak(text, tmp_file))
                     except Exception as e:
                         logger.bind(tag=TAG).warning(
-                            f"语音生成失败{5 - max_repeat_time + 1}次: {original_text}，错误: {e}"
+                            f"语音生成失败{5 - max_repeat_time + 1}次: {len(original_text or '')} 字，错误: {type(e).__name__}"
                         )
                         # 未执行成功，删除文件
                         if os.path.exists(tmp_file):
@@ -416,17 +415,17 @@ class TTSProviderBase(ABC):
 
                 if max_repeat_time > 0 and os.path.exists(tmp_file):
                     logger.bind(tag=TAG).info(
-                        f"语音生成成功: {original_text}:{tmp_file}，重试{5 - max_repeat_time}次"
+                        f"语音生成成功: {len(original_text or '')} 字，重试{5 - max_repeat_time}次"
                     )
                 else:
                     logger.bind(tag=TAG).error(
-                        f"语音生成失败: {original_text}，请检查网络或服务是否正常"
+                        f"语音生成失败: {len(original_text or '')} 字，请检查网络或服务是否正常"
                     )
                     return None
 
                 return tmp_file
             except Exception as e:
-                logger.bind(tag=TAG).error(f"Failed to generate TTS file: {e}")
+                logger.bind(tag=TAG).error(f"Failed to generate TTS file: {type(e).__name__}")
                 return None
 
     @abstractmethod
@@ -618,9 +617,7 @@ class TTSProviderBase(ABC):
                 except queue.Empty:
                     continue
                 except Exception as e:
-                    logger.bind(tag=TAG).error(
-                        f"处理TTS文本失败: {str(e)}, 类型: {type(e).__name__}, 堆栈: {traceback.format_exc()}"
-                    )
+                    logger.bind(tag=TAG).error(f"处理TTS文本失败: {type(e).__name__}")
                     continue
         finally:
             self._tts_thread_id = None
@@ -709,7 +706,7 @@ class TTSProviderBase(ABC):
                 future.result()
 
             except Exception as e:
-                logger.bind(tag=TAG).error(f"audio_play_priority_thread: {text} {e}")
+                logger.bind(tag=TAG).error(f"audio_play_priority_thread: {type(e).__name__}")
 
     async def start_session(self, session_id):
         pass

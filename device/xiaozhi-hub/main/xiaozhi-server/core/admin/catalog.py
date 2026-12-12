@@ -79,7 +79,7 @@ PLUGINS = [
     {"name": "get_weather", "label": "查天气", "desc": "优先读取 ThinkSmart 主页同源实况与 7 天预报，外地自动回退 Open-Meteo",
      "config": "get_weather", "settings": "get_weather"},
     {"name": "get_news_from_newsnow", "label": "热点新闻", "desc": "澎湃新闻、百度热搜、财联社等热榜"},
-    {"name": "play_music", "label": "音乐与助眠", "desc": "联动 ThinkSmart 音乐电台服务（QQ音乐曲库、广播电台、听书与助眠定时）"},
+    {"name": "play_music", "label": "音乐与助眠", "desc": "联动 ThinkSmart 音乐电台服务（网易云音乐、广播电台、听书与助眠定时）"},
     {"name": "web_search", "label": "联网搜索", "desc": "用 Anthropic 协议接口自带的搜索查实时信息，点「设置」填接口和 Key",
      "config": "web_search", "settings": "web_search"},
     {"name": "change_role", "label": "切换场景角色", "desc": "切换家庭管家、伴学导师、英语老师或故事姐姐模式"},

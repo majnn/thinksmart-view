@@ -351,11 +351,11 @@ class Verifier:
         try:
             text = self.checker.text(audio)
         except Exception as e:
-            log.warning('wake check failed, accepting the wake: %s', e)
+            log.warning('wake check failed, accepting the wake: %s', type(e).__name__)
             return {'ok': True, 'text': None, 'error': str(e)}
         ok, why = self.matcher.judge(text)
-        log.info('wake check %s: heard %r in %.0f ms -> %s (%s)', label, text, (time.monotonic() - t0) * 1000,
-                 'wake' if ok else 'ignored', why)
+        log.info('wake check: chars=%d in %.0f ms -> %s', len(text or ''), (time.monotonic() - t0) * 1000,
+                 'wake' if ok else 'ignored')
         return {'ok': ok, 'text': text, 'why': why}
 
 

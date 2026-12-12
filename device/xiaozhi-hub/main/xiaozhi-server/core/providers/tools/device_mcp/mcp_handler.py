@@ -27,12 +27,12 @@ async def send_mcp_message(conn: "ConnectionHandler", payload: dict) -> bool:
 
     try:
         await conn.websocket.send(message)
-        logger.bind(tag=TAG).debug(f"成功发送MCP消息: {message}")
+        logger.bind(tag=TAG).debug("成功发送MCP消息")
         return True
     except Exception as e:
         if getattr(conn, "stop_event", None) and conn.stop_event.is_set():
             return False
-        logger.bind(tag=TAG).error(f"发送MCP消息失败: {e}")
+        logger.bind(tag=TAG).error(f"发送MCP消息失败: {type(e).__name__}")
         return False
 
 
@@ -47,7 +47,7 @@ async def handle_mcp_message(
     conn: "ConnectionHandler", mcp_client: MCPClient, payload: dict
 ):
     """处理MCP消息,包括初始化、工具列表和工具调用响应等"""
-    logger.bind(tag=TAG).debug(f"处理MCP消息: {str(payload)[:100]}")
+    logger.bind(tag=TAG).debug("处理MCP消息")
 
     if not isinstance(payload, dict):
         logger.bind(tag=TAG).error("MCP消息缺少payload字段或格式错误")
@@ -61,7 +61,7 @@ async def handle_mcp_message(
         # Check for tool call response first
         if msg_id in mcp_client.call_results:
             logger.bind(tag=TAG).debug(
-                f"收到工具调用响应，ID: {msg_id}, 结果: {result}"
+                f"收到工具调用响应，ID: {msg_id}"
             )
             await mcp_client.resolve_call_result(msg_id, result)
             return
@@ -175,7 +175,7 @@ async def handle_mcp_message(
     elif "error" in payload:
         error_data = payload["error"]
         error_msg = error_data.get("message", "未知错误") if isinstance(error_data, dict) else str(error_data or "未知错误")
-        logger.bind(tag=TAG).error(f"收到MCP错误响应: {error_msg}")
+        logger.bind(tag=TAG).error("收到MCP错误响应")
 
         msg_id = _safe_msg_id(payload.get("id", 0))
         if msg_id in (1, 2):
@@ -283,9 +283,7 @@ async def call_mcp_tool(
                         else:
                             raise ValueError(f"参数JSON解析失败: {args}")
                     except Exception as e:
-                        logger.bind(tag=TAG).error(
-                            f"参数JSON解析失败: {str(e)}, 原始参数: {args}"
-                        )
+                        logger.bind(tag=TAG).error(f"参数JSON解析失败: {type(e).__name__}")
                         raise ValueError(f"参数JSON解析失败: {str(e)}")
         elif isinstance(args, dict):
             arguments = args
@@ -317,7 +315,7 @@ async def call_mcp_tool(
         "params": {"name": actual_name, "arguments": arguments},
     }
 
-    logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}，参数: {args}")
+    logger.bind(tag=TAG).info(f"发送客户端mcp工具调用请求: {actual_name}")
     try:
         if not await send_mcp_message(conn, payload):
             await mcp_client.cleanup_call_result(tool_call_id)
@@ -325,7 +323,7 @@ async def call_mcp_tool(
         # Wait for response or timeout
         raw_result = await asyncio.wait_for(result_future, timeout=timeout)
         logger.bind(tag=TAG).info(
-            f"客户端mcp工具调用 {actual_name} 成功，原始结果: {raw_result}"
+            f"客户端mcp工具调用 {actual_name} 已收到响应"
         )
 
         if isinstance(raw_result, dict):

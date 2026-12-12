@@ -559,7 +559,7 @@ def load(conn, dialogue, name: str) -> None:
         try:
             rows = db().recent(device, name, max(int(cfg["max_messages"]), 1))
         except Exception as e:
-            logger.bind(tag=TAG).error(f"读取聊天记录失败: {e}")
+            logger.bind(tag=TAG).error(f"读取聊天记录失败: {type(e).__name__}")
             return
         while rows and rows[0]["role"] != "user":
             rows.pop(0)
@@ -647,7 +647,7 @@ def sync(conn, dialogue=None) -> None:
                     store.delete_ids(gone)
                     dialogue.chat_ids -= gone
         except Exception as e:
-            logger.bind(tag=TAG).error(f"保存聊天记录失败: {e}")
+            logger.bind(tag=TAG).error(f"保存聊天记录失败: {type(e).__name__}")
 
 
 def sync_all(conn) -> None:
@@ -773,7 +773,7 @@ def summarize_now(llm, device: str, cfg: dict, config: dict) -> bool:
     if not text:
         return False
     if _looks_like_error(text):
-        logger.bind(tag=TAG).warning(f"设备 {device}：总结用的模型返回了出错提示「{text[:40]}」，保留原来的记忆")
+        logger.bind(tag=TAG).warning(f"设备 {device}：总结用的模型返回了出错提示（{len(text)} 字），保留原来的记忆")
         return False
     if text in ("无", "无。"):
         text = mem["summary"]
@@ -826,7 +826,7 @@ def maybe_summarize(conn) -> None:
             if llm is not None:
                 summarize_now(llm, device, cfg, config)
         except Exception as e:
-            logger.bind(tag=TAG).error(f"总结聊天记录失败: {e}")
+            logger.bind(tag=TAG).error(f"总结聊天记录失败: {type(e).__name__}")
         finally:
             try:
                 hard_cap = max(int(cfg.get("retain_messages", 300)) * 4, int(cfg["display_limit"]) * 4, 1200)

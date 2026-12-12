@@ -2,7 +2,7 @@
 // top-level page as a WebKit UserScript.
 //  * 127.0.0.1:8090 (the base page; the voice client serves it):
 //    - Lays our home page (thinksmart-home, 127.0.0.1:8095) over it as a persistent frame (#tsHomeLayer, z-index 9000).
-//    - Opens sub-pages (QQ音乐 :8091, 服务器监控 :8092, AI讲题 :8096) in an upper full-screen frame (#tsSubLayer, z-index 9100),
+//    - Opens sub-pages (音乐 :8091, 服务器监控 :8092, AI讲题 :8096) in an upper full-screen frame (#tsSubLayer, z-index 9100),
 //      so 「主页」 reveals the already-warm home page immediately.
 //    - Opens the settings / model / Wi-Fi sheets (z-index 9200+) directly over whatever is on screen.
 //    - 2026-11-25 (Claude, the user's decision): 小麦 has no page of its own. Waking it shows a capsule at the top that
@@ -1100,7 +1100,7 @@
     }
     if (!entry) {
       const f = document.createElement('iframe');
-      const title = u.port === '8091' ? 'QQ音乐' : (u.pathname === '/router' ? '软路由监控' : '服务器监控');
+      const title = u.port === '8091' ? '音乐' : (u.pathname === '/router' ? '软路由监控' : '服务器监控');
       const winName = u.port === '8091' ? 'ts-prewarm' : (u.pathname === '/router' ? 'ts-router-prewarm' : 'ts-monitor-prewarm');
       f.title = title;
       f.dataset.port = u.port;
@@ -1135,7 +1135,7 @@
     }
     syncSubOpaque(false);
     subLayer.classList.remove('ready', 'warm');
-    subLabelEl.textContent = u.port === '8091' ? '正在打开 QQ音乐' : (u.pathname === '/router' ? '正在连接软路由' : '正在连接服务器');
+    subLabelEl.textContent = u.port === '8091' ? '正在打开 音乐' : (u.pathname === '/router' ? '正在连接软路由' : '正在连接服务器');
     root.classList.add('ts-sub');
     apply();
     if (!entry.loading) {
@@ -1241,10 +1241,10 @@
   function scheduleIdlePrewarm() {
     if (prewarmScheduled) return;
     prewarmScheduled = true;
-    // Staggered idle prewarm: QQ音乐 (:8091), Server Monitor skeleton (:8092/ with ts-monitor-prewarm
+    // Staggered idle prewarm: 音乐 (:8091), Server Monitor skeleton (:8092/ with ts-monitor-prewarm
     // which reads static /assets/servers.json ONLY — never /api/state, keeping Nezha WS 100% idle!),
     // and Brightness (:8092/display). AI讲题 (:8096) is socket-activated on demand so it is NOT prewarmed at boot.
-    setTimeout(() => prewarmSub('http://127.0.0.1:8091/', 'QQ音乐', 'ts-prewarm'), 1100);
+    setTimeout(() => prewarmSub('http://127.0.0.1:8091/', '音乐', 'ts-prewarm'), 1100);
     setTimeout(() => prewarmSub('http://127.0.0.1:8092/', '服务器监控', 'ts-monitor-prewarm'), 1700);
     clearTimeout(srvBadgeTimer);
     srvBadgeTimer = setTimeout(pollServerBadge, 3200);
@@ -1909,7 +1909,7 @@
     if (/^\/api\/music\/subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?$/i.test(s)) {
       return isMusic ? s : ('http://127.0.0.1:8091' + s);
     }
-    return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|http:\/\/(?:127\.0\.0\.1|localhost):8091\/api\/music\/(?:radio\/emblem\/[A-Za-z0-9_-]+\.svg|subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?)$)/i.test(s) ? s : '';
+    return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:126\.net|163\.com)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|http:\/\/(?:127\.0\.0\.1|localhost):8091\/api\/music\/(?:radio\/emblem\/[A-Za-z0-9_-]+\.svg|subsonic\/cover\/[A-Za-z0-9_.:@%-]+(?:\?size=\d{2,4})?)$)/i.test(s) ? s : '';
   };
   const line = (d, w = 2) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
   const RC_ICONS = {

@@ -2,7 +2,7 @@
 
 One place for every parameter the screen can change. The client answers for its own settings
 (assistant.py); the others stay with the service that owns them and are asked over loopback, each
-with that service's own checks: the voice gateway (音色、停顿、记忆), QQ音乐 (音质、助眠、温柔叫醒),
+with that service's own checks: the voice gateway (音色、停顿、记忆), 网易云音乐 (音质、助眠、温柔叫醒),
 the home page (天气城市), 学习陪伴, and this device (状态、重启、关机). Secrets and URLs never pass here.
 """
 import asyncio
@@ -210,8 +210,8 @@ def register(app, client, origin_ok):
                                                  ask(MUSIC + '/api/music/sleep_session', timeout=2.5))
         if s1 != 200 or not m:
             return {'music': None}
-        prof = m.get('user_profile') if isinstance(m.get('user_profile'), dict) else {}
         ncm = m.get('netease_profile') if isinstance(m.get('netease_profile'), dict) else {}
+        netease_logged_in = bool(ncm.get('userId'))
         sub = m.get('subsonic') if isinstance(m.get('subsonic'), dict) else None
         nas_sources = m.get('nas_sources') if isinstance(m.get('nas_sources'), dict) else None
         # Older music services have no capability flag. An outage is not evidence of missing support.
@@ -242,8 +242,8 @@ def register(app, client, origin_ok):
             }
         out = {'quality_level': m.get('quality_level') or 'lossless', 'max_cache_mb': m.get('max_cache_mb') or 200,
                'radio_audio_mode': m.get('radio_audio_mode') or 'hifi', 'play_mode': m.get('play_mode') or 'loop',
-               'logged_in': bool(prof.get('userId') or prof.get('nickname')), 'vip': bool(prof.get('isVip')),
-               'netease_logged_in': bool(ncm.get('userId')),
+               'provider': 'netease', 'logged_in': netease_logged_in,
+               'netease_logged_in': netease_logged_in,
                'nas_supported': nas_supported,
                'subsonic': sub or def_sources['subsonic'],
                'nas_sources': nas_sources}

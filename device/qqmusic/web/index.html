@@ -36,10 +36,10 @@
   }
   button { font-family: inherit; touch-action: manipulation; }
   input, .art, .song-row, .lrc-line, .user-pill, .pl-card { touch-action: manipulation; }
-  .tab-btn, .home-btn, .btn-green, .btn-ghost, .chip, .ctrl-btn, .mode-btn, .vol-btn, .qual-btn, .num-key, .kbd-key, .slp-opt, .load-more, .singer-ava {
+  .tab-btn, .home-btn, .btn-green, .btn-ghost, .chip, .ctrl-btn, .mode-btn, .vol-btn, .qual-btn, .kbd-key, .slp-opt, .load-more, .singer-ava {
     transition: transform .14s cubic-bezier(.22,1,.36,1), background-color .14s ease;
   }
-  .tab-btn:active, .home-btn:active, .btn-green:active, .btn-ghost:active, .chip:active, .ctrl-btn:active, .mode-btn:active, .vol-btn:active, .num-key:active, .kbd-key:active, .load-more:active {
+  .tab-btn:active, .home-btn:active, .btn-green:active, .btn-ghost:active, .chip:active, .ctrl-btn:active, .mode-btn:active, .vol-btn:active, .kbd-key:active, .load-more:active {
     transform: scale(0.96);
     transition: transform .05s ease-out, background-color .05s ease;
   }
@@ -250,14 +250,12 @@
   .load-more:disabled { color: var(--muted); cursor: default; }
   .list-empty { color: var(--muted); padding: 40px 8px; font-size: 15px; text-align: center; }
 
-  /* toplist hero */
+  /* radio hero */
   .hero {
     flex-shrink: 0; border-radius: 18px; padding: 16px 18px; margin: 10px 0 12px;
     display: flex; align-items: center; justify-content: space-between; gap: 12px;
     background: linear-gradient(115deg, #1b3a30 0%, #18202c 55%, #2b2318 100%); border: 1px solid var(--line);
   }
-  .hero-t { font-size: 20px; font-weight: 800; }
-  .hero-s { font-size: 13px; color: rgba(242,244,248,0.65); margin-top: 4px; }
 
   /* search */
   .search-bar { display: flex; gap: 8px; margin-bottom: 12px; flex-shrink: 0; }
@@ -307,32 +305,12 @@
     background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 18px;
     display: flex; flex-direction: column; align-items: center; text-align: center;
   }
-  .seg { display: flex; width: 100%; padding: 4px; border-radius: 999px; background: var(--bg); border: 1px solid var(--line); gap: 4px; }
-  .seg .chip { flex: 1; height: 36px; padding: 0; font-size: 13.5px; border: none; background: transparent; }
-  .seg .chip.active { background: var(--green); color: var(--green-ink); }
   .qr-img-box {
     width: 196px; height: 196px; background: #fff; padding: 10px; border-radius: 16px; margin: 16px 0 12px;
     display: flex; align-items: center; justify-content: center; color: #555; font-size: 13px;
   }
   .qr-img-box img { width: 100%; height: 100%; object-fit: contain; }
   .qr-status { font-size: 13.5px; color: var(--gold); min-height: 20px; font-weight: 600; }
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 20px; padding: 18px; }
-  .card-t { font-size: 16px; font-weight: 800; }
-  .card-s { font-size: 13px; color: var(--muted); margin-top: 4px; }
-  .uin-row { display: flex; gap: 8px; margin-top: 14px; }
-  .uin-input {
-    flex: 1; min-width: 0; width: 100%; height: 50px; border-radius: 14px; padding: 0 16px; outline: none; font-family: inherit;
-    background: var(--bg); border: 1px solid var(--line); color: var(--text); font-size: 22px; font-weight: 700; letter-spacing: 2px;
-    font-variant-numeric: tabular-nums;
-  }
-  .numpad { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
-  .num-key {
-    height: 52px; border-radius: 14px; border: none; cursor: pointer;
-    background: var(--panel-2); color: var(--text); font-size: 21px; font-weight: 700; font-family: inherit;
-  }
-  .num-key:active { background: var(--green); color: var(--green-ink); }
-  .num-key.fn { font-size: 15px; color: var(--muted); }
-
   /* ================= Player bar ================= */
   .bottom-bar {
     grid-column: 1 / 4; grid-row: 2 / 3; position: relative;
@@ -681,8 +659,6 @@ body { grid-template-columns: 94px 576px minmax(0, 1fr); grid-template-rows: min
 .qr-panel { padding: 14px 12px; }
 .qr-img-box { width: 180px; height: 180px; margin: 12px 0 8px; }
 .qr-status { font-size: 14.5px; line-height: 1.35; }
-.uin-input { height: 48px; font-size: 20px; padding: 0 12px; }
-.num-key { height: 48px; font-size: 20px; }
 
 /* Bottom player bar & centered sleep dialog polish */
 .bottom-bar { padding: 2px 24px 6px; }
@@ -987,7 +963,6 @@ button:focus-visible { outline: 3px solid #5ab8ff; outline-offset: -3px; }
 .eq b:nth-child(3) { transform: scaleY(.75); }
 .load-more { border: none; border-radius: 16px; background: var(--panel); }
 .hero { background: var(--panel); border: none; border-radius: 20px; }
-.hero-s { color: var(--muted); }
 .search-input { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; color: var(--text); }
 .search-input:focus { border-color: var(--green); }
 .search-clear { background: var(--panel-2); }
@@ -1007,7 +982,7 @@ button:focus-visible { outline: 3px solid #5ab8ff; outline-offset: -3px; }
 .sug-badge { background: #14291f; border: none; color: #8ff0c4; }
 .sug-badge.singer { background: #2f2814; color: #f5d27a; }
 .singer-ava { box-shadow: none; }
-.mine-empty-card, .acc-setting-card, .card, .qr-panel, .acc-hero-card { background: var(--panel); border: none; }
+.mine-empty-card, .acc-setting-card, .qr-panel, .acc-hero-card { background: var(--panel); border: none; }
 .mine-empty-card .me-ico { background: #14291f; border: none; }
 .acc-avatar-lg { box-shadow: none; border-color: var(--text); }
 .acc-state-pill { background: #14291f; border: none; }
@@ -1015,9 +990,6 @@ button:focus-visible { outline: 3px solid #5ab8ff; outline-offset: -3px; }
 .vip-tag { background: #2f2814; color: #f5d27a; }
 .qual-btn { height: 52px; border: 2px solid var(--panel-2); border-radius: 16px; background: var(--panel-2); }
 .qual-btn.active { background: #14291f; border-color: var(--green); color: #8ff0c4; }
-.seg { background: var(--bg); border: none; }
-.uin-input { background: var(--bg); border: 1px solid var(--line); }
-.num-key { background: var(--panel-2); }
 .btn-logout { background: transparent; box-shadow: inset 0 0 0 2px #6a3036; color: #ffb3b3; }
 .btn-logout.armed { background: #3a1d20; color: #ffd2d2; }
 
@@ -1071,7 +1043,7 @@ html[data-theme="light"] body { background: linear-gradient(165deg, #dceff9 0%, 
 html[data-theme="light"] .lyrics-box, html[data-theme="light"] .np { background: var(--bg); }
 html[data-theme="light"] .chip.active { color: #f7f9fd; }
 html[data-theme="light"] .np-head, html[data-theme="light"] .home-btn, html[data-theme="light"] .hero, html[data-theme="light"] .mine-empty-card,
-html[data-theme="light"] .acc-hero-card, html[data-theme="light"] .acc-setting-card, html[data-theme="light"] .card, html[data-theme="light"] .qr-panel,
+html[data-theme="light"] .acc-hero-card, html[data-theme="light"] .acc-setting-card, html[data-theme="light"] .qr-panel,
 html[data-theme="light"] .touch-kbd, html[data-theme="light"] .load-more { box-shadow: 0 0 0 1px var(--line); }
 html[data-theme="light"] .tab-btn.active, html[data-theme="light"] .rail-acc-btn.active, html[data-theme="light"] .np-state-tag.playing,
 html[data-theme="light"] .btn-voice, html[data-theme="light"] .mine-empty-card .me-ico, html[data-theme="light"] .acc-state-pill, html[data-theme="light"] .pl-cover .usb { background: #d0eef2; color: #0b666e; }
@@ -1134,8 +1106,6 @@ html[data-theme="light"] .main-ctrls .ctrl-btn.small:active { background: #d7e2f
 /* singer discs: one calm tint instead of six gradients */
 .singer-ava { background: #14291f !important; color: #8ff0c4; box-shadow: inset 0 0 0 1.5px #2f6e55; }
 /* second pass: the chart names fade out at the right edge, so it is clear the row scrolls */
-#toplistChips { -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 56px), transparent); }
-#toplistChips::after { content: ""; flex: 0 0 48px; }
 /* third pass: a taller touch strip for the volume slider; two pale texts in the light theme */
 .vol-slider { height: 44px; }
 html[data-theme="light"] .sec-title[style*="96a4bc"] { color: var(--dim) !important; }
@@ -1329,7 +1299,6 @@ html[data-theme="light"] .chip.active, html[data-theme="light"] #radioChips .chi
 .rc-acts.has-ep .rc-fav { width: 36px; height: 36px; }
 .rc-fav svg.i { width: 21px; height: 21px; }
 .tab-badge { font-size: 13px; }
-#toplistDesc { font-size: 14px; }
 .vip-tag { font-size: 14px; }
 /* ===== 2026-11-18 Claude 第二轮：播放列表里的「直播」和电台卡片一样是小标签；歌单封面上的首数不小于 13px ===== */
 .row-dur.live-tag { width: auto; min-width: 46px; height: 24px; line-height: 24px; padding: 0 7px; border-radius: 7px; font-size: 13px; text-align: center;
@@ -1341,19 +1310,8 @@ html[data-theme="light"] .row-dur.live-tag { background: #f5d0d0; color: #a82424
 
 
 html.ts-rot, html.ts-rot * { touch-action: none !important; }
-.pl-cover .pl-src {
-  position: absolute; left: 6px; top: 6px; padding: 2px 6px; border-radius: 6px;
-  font-size: 10.5px; font-weight: 700; line-height: 1.2; color: #fff;
-  background: rgba(15, 22, 34, 0.78); backdrop-filter: blur(4px);
-}
-.pl-cover .pl-src.ncm { background: rgba(214, 52, 46, 0.9); }
-.pl-cover .pl-src.qq { background: rgba(21, 168, 107, 0.88); }
 .vip-tag.ncm { background: #3b1919; color: #ff9c97; }
 html[data-theme="light"] .vip-tag.ncm { background: #f6d3d1; color: #a32620; }
-.search-src-row { display: flex; align-items: center; gap: 10px; margin-bottom: 8px; flex-shrink: 0; }
-.search-src-lbl { font-size: 13px; font-weight: 700; color: var(--muted); }
-.search-src-seg { width: auto; min-width: 184px; }
-.search-src-seg .chip { height: 28px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
 .ncm-api-row { display: flex; gap: 10px; align-items: center; margin-top: 2px; }
 .ncm-api-input {
   flex: 1; height: 44px; border-radius: 12px; border: 1px solid var(--line);
@@ -1361,12 +1319,11 @@ html[data-theme="light"] .vip-tag.ncm { background: #f6d3d1; color: #a32620; }
 }
 .ncm-api-input:focus { outline: none; border-color: var(--green); }
 .ncm-api-row .btn-green { height: 44px; padding: 0 18px; flex-shrink: 0; }
-.acc-prompt-card {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px;
-  padding: 14px 18px; border-radius: 18px; background: var(--panel); border: 1px solid var(--line);
-}
-.acc-prompt-card .apc-title { font-size: 16px; font-weight: 700; color: var(--text); }
-.acc-prompt-card .apc-sub { font-size: 13px; color: var(--muted); margin-top: 2px; }
+#ncmApiCard, #accountInfoBox, #loginPanelContainer { flex: none; }
+#ncmApiStatus { margin: 0; font-size: 14px; color: var(--muted); overflow-wrap: anywhere; }
+#ncmApiStatus:empty { display: none; }
+#ncmApiStatus.error { color: var(--gold); }
+.ncm-api-row .btn-green, .ncm-api-input { height: 48px; }
 
 /* Music surfaces. Keep the legacy --green/--rose names for the older controls. */
 :root {
@@ -1582,7 +1539,6 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 }
 .pl-card.active .pl-cover { border-color: var(--green); }
 .pl-card.active .pl-name { color: var(--rose-ink); }
-.pl-cover .pl-src { display: none; }
 .pl-cover .usb { background: var(--panel); color: var(--green); }
 .pl-cover .cnt { background: rgba(8, 9, 13, 0.72); font-size: 12px; }
 .song-list {
@@ -1611,7 +1567,6 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .load-more { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; }
 
 /* Search & Keyboard */
-.search-src-row { display: none !important; }
 .search-input {
   height: 48px;
   border-radius: 999px;
@@ -1640,7 +1595,7 @@ button:focus-visible { outline: 3px solid var(--green); outline-offset: -3px; }
 .sug-badge { background: var(--rose-soft); color: var(--rose-ink); }
 
 /* Account & Centered NetEase Login */
-.mine-empty-card, .acc-hero-card, .acc-setting-card, .qr-panel, .card {
+.mine-empty-card, .acc-hero-card, .acc-setting-card, .qr-panel {
   background: var(--panel);
   border: 1px solid var(--line);
   border-radius: 22px;
@@ -2176,7 +2131,7 @@ html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-
   .bb-left .mode-btn { padding: 0 8px; font-size: 15px; font-weight: 400; gap: 5px; }
   .vol-row { grid-column: 2; grid-row: 3; min-width: 0; gap: 8px; }
   .vol-slider { width: 100%; min-width: 80px; flex: 1; }
-  .touch-kbd, .numpad { touch-action: manipulation; }
+  .touch-kbd { touch-action: manipulation; }
 }
 
 /* 搜索时把歌词收起来，给键盘和搜索结果多留地方 */
@@ -2365,13 +2320,6 @@ html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-
     <div class="song-list" id="queueList"></div>
   </section>
 
-  <!-- Tab 3: Toplists (hidden) -->
-  <section class="tab-view" id="viewToplist" style="display:none !important;">
-    <div class="chip-scroll" id="toplistChips"></div>
-    <div class="hero"><div><div class="hero-t" id="toplistTitle"></div><div class="hero-s" id="toplistDesc"></div></div></div>
-    <div class="song-list" id="toplistSongs"></div>
-  </section>
-
   <!-- Tab 4: Search -->
   <section class="tab-view" id="viewSearch">
     <div class="search-bar">
@@ -2407,7 +2355,7 @@ html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-
       </div>
 
       <div id="accountInfoBox" style="display:none; flex-direction:column; gap:14px;">
-        <div class="acc-hero-card" id="ncmAccountCard" style="display:none;">
+        <div class="acc-hero-card" id="ncmAccountCard">
           <div class="acc-hero-top">
             <img class="acc-avatar-lg" id="ncmAccAvatar" alt="" onerror="if(typeof DEFAULT_COVER!=='undefined'&&this.src!==DEFAULT_COVER)this.src=DEFAULT_COVER">
             <div class="acc-hero-meta">
@@ -2418,8 +2366,8 @@ html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-
           </div>
           <div class="acc-btn-row">
             <button class="btn-green" onclick="syncAccountPlaylists()"><svg class="i"><use href="#i-refresh"/></svg><span class="sync-btn-txt">同步刷新歌单</span></button>
-            <button class="btn-ghost" onclick="showLoginPanel('netease')"><svg class="i"><use href="#i-switch"/></svg>切换账号</button>
-            <button class="btn-ghost btn-logout" id="btnNcmLogout" onclick="logoutAccount('netease')">退出登录</button>
+            <button class="btn-ghost" onclick="showLoginPanel()"><svg class="i"><use href="#i-switch"/></svg>切换账号</button>
+            <button class="btn-ghost btn-logout" id="btnNcmLogout" onclick="logoutAccount()">退出登录</button>
           </div>
         </div>
 
@@ -2432,16 +2380,6 @@ html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-
             <button class="qual-btn" data-q="standard" onclick="setQualityLevel('standard')">标准流畅</button>
           </div>
         </div>
-
-        <div class="acc-setting-card" id="ncmApiCard">
-          <h3>网易云 API 服务地址</h3>
-          <p>默认连接软路由接口（如 http://192.168.100.1:3000）；修改保存后立即生效</p>
-          <div class="ncm-api-row">
-            <input id="ncmApiInput" class="ncm-api-input" maxlength="256" placeholder="http://192.168.100.1:3000">
-            <button class="btn-green" id="btnSaveNcmApi" onclick="saveNeteaseApiUrl()">保存</button>
-          </div>
-          <div class="acc-hero-sub" id="ncmApiStatus"></div>
-        </div>
       </div>
 
       <div id="loginPanelContainer" class="login-grid">
@@ -2453,6 +2391,15 @@ html[data-theme="light"] .mode-btn.like-nav.liked, html[data-theme="light"] .th-
             <button class="btn-ghost" id="cancelLoginBtn" style="display:none;" onclick="cancelSwitchAccount()">返回账号信息</button>
           </div>
         </div>
+      </div>
+      <div class="acc-setting-card" id="ncmApiCard">
+        <h3>网易云 API 服务地址</h3>
+        <p>更改软路由地址后，需要重新扫码登录。</p>
+        <div class="ncm-api-row">
+          <input id="ncmApiInput" class="ncm-api-input" type="url" aria-label="网易云 API 地址" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="256" placeholder="http://192.168.100.1:3000">
+          <button class="btn-green" id="btnSaveNcmApi" onclick="saveNeteaseApiUrl()">保存</button>
+        </div>
+        <div id="ncmApiStatus" role="status" aria-live="polite"></div>
       </div>
     </div>
   </section>
@@ -2586,7 +2533,6 @@ const monoNow = () => performance.now();
 const AMB_PRESETS = ['rain', 'waves', 'forest', 'stream', 'night', 'sleep_piano', 'fireplace', 'library', 'singing_bowl', 'white_noise', 'pink_noise', 'brown_noise'];
 let stateMutSeq = 0;
 let state = { playing: false, paused: false, elapsed: 0, duration: 0, index: 0, play_mode: 'loop', queue: [], lyrics: [] };
-let toplistTracks = [];
 let searchTracks = [];
 let myPlaylists = [];
 let myUsbTracks = [];
@@ -2598,14 +2544,12 @@ let selectedPlId = '';
 let forceShowLogin = false;
 let qrTimer = null;
 let currentQrsig = '';
-let currentQrMode = 'netease';
 let mineLoadedForAcc = '';
 let qrCreating = false;
 let qrRetryAfter = 0;
 let qrReqSeq = 0;
 let lastVol = null;
 let volHudTimer = null;
-let toplistMeta = {};
 
 function icon(name) { return `<svg class="i"><use href="#${name}"/></svg>`; }
 // restart a one-shot CSS animation class
@@ -2623,7 +2567,7 @@ function initSingers() {
   }).join('');
 }
 
-// ===== Chinese Pinyin IME + QQ Music Live Smartbox Engine =====
+// ===== Chinese Pinyin IME + NetEase search suggestions =====
 const PY_IME_DATA = {"syl":{"a":"啊阿吖呵腌","ai":"爱哀埃矮哎唉艾碍癌暧捱挨皑蔼隘","an":"安按暗岸案俺鞍氨庵黯胺","ang":"昂肮盎","ao":"傲奥熬澳袄懊翱凹敖遨骜","ba":"把吧八爸罢拔巴霸坝扒疤芭靶捌叭笆跋耙","bai":"白百败摆柏拜伯佰稗掰","ban":"半办班般板伴搬扮斑版绊瓣颁扳拌","bang":"帮棒傍榜膀绑邦磅蚌谤梆镑","bao":"包抱报保宝暴薄饱爆堡剥豹褒雹苞胞鲍","bei":"被北杯背悲倍备贝碑卑辈狈蓓悖钡惫焙","ben":"本奔笨苯夯","beng":"崩蹦绷甭泵迸","bi":"比必笔闭碧彼逼鼻币避壁臂毕秘鄙庇璧蓖蔽毙毖痹敝弊辟陛","bian":"边变便遍编辩扁辨辫鞭贬匾汴卞","biao":"表标彪婊裱飙镖膘","bie":"别憋瘪鳖","bin":"滨宾彬斌濒鬓缤摈","bing":"并病冰兵饼柄丙秉屏禀炳","bo":"波播伯博薄玻璃拨脖搏泊柏驳魄渤擘菠钵勃铂箔帛舶膊","bu":"不步布部补捕卜怖哺簿埠","ca":"擦拆嚓","cai":"才猜彩采菜财裁材踩蔡睬","can":"参残餐灿惨蚕惭璨骖","cang":"藏苍沧舱仓","cao":"草操曹槽糙嘈","ce":"侧测策册厕恻","ceng":"曾层蹭噌","cha":"查差茶插叉察刹茬诧岔嚓碴搽","chai":"拆柴差钗豺侪","chan":"缠产颤蝉馋搀阐掺禅婵蟾潺谗铲","chang":"长唱常场厂尝肠畅昌敞倡偿猖裳嫦怅","chao":"超朝潮吵抄钞嘲巢炒绰","che":"车彻扯撤池掣澈","chen":"陈辰尘晨沉臣趁衬称忱琛宸谶郴","cheng":"成城程乘称盛承诚撑呈橙惩澄逞骋丞晟秤","chi":"吃迟持尺池痴翅驰耻齿赤斥匙炽魑弛侈","chong":"重冲充虫宠崇种涌憧茺","chou":"愁抽仇丑臭绸酬筹踌瞅惆俦畴稠","chu":"出初处除楚触厨础储畜矗雏橱躇亍怵锄滁搐","chuai":"揣踹搋啜","chuan":"传船穿川串喘椽钏","chuang":"窗床闯创疮幢怆","chui":"吹垂锤炊捶椎槌","chun":"春纯唇蠢醇椿淳鹑","chuo":"绰戳啜辍龊","ci":"次此词刺赐辞慈磁瓷雌疵祠糍茨","cong":"从聪匆丛葱囱淙琮","cou":"凑楱辏","cu":"粗促醋簇卒蹙蹴","cuan":"窜蹿篡汆撺","cui":"脆催翠粹摧崔悴瘁璀萃淬","cun":"村存寸忖皴","cuo":"错措搓挫撮磋蹉痤","da":"大打达答搭塔瘩沓哒","dai":"带代待戴袋呆歹贷逮殆黛玳傣怠","dan":"但单担淡蛋胆旦弹诞氮耽丹郸眈啖掸惮","dang":"当党荡挡档铛宕凼","dao":"到道刀岛倒导盗稻悼捣蹈祷纛","de":"的得地德底锝","deng":"等灯邓登瞪凳蹬澄噔","di":"地第底低滴敌帝弟递提的确迪笛蒂缔堤涤翟邸睇狄嫡抵","dian":"点电店殿典垫颠滇碘惦奠淀巅玷掂靛佃甸","diao":"掉调钓雕叼刁凋貂碉铞吊","die":"蝶爹跌叠碟谍喋牒耋迭","ding":"定顶丁盯钉订鼎锭叮町仃啶","diu":"丢铥","dong":"东冬懂动冻洞栋董咚侗恫胴","dou":"都斗豆逗抖兜陡窦痘蚪","du":"都读独度毒渡堵肚赌杜督睹妒犊镀渎椟","duan":"断段短端锻缎椴煅","dui":"对队堆兑敦怼憝","dun":"顿盾蹲吨敦钝囤遁炖盹砘墩","duo":"多朵躲夺度堕舵剁跺惰哆掇咄铎垛","e":"饿恶鹅额俄哦阿蛾峨讹厄扼遏鄂噩锷萼娥","en":"恩摁蒽","er":"而儿耳二尔饵洱贰迩珥","fa":"发法罚乏伐筏阀珐砝","fan":"反翻烦凡饭范繁泛帆番犯贩樊藩梵幡矾钒返","fang":"放方房防访芳仿纺妨坊肪舫彷","fei":"飞非菲肥废肺费匪吠沸啡妃绯扉霏诽","fen":"分份粉奋纷愤坟焚芬吩氛酚忿棼汾粪","feng":"风枫封峰逢凤疯丰缝锋蜂讽奉冯俸酆烽","fo":"佛","fou":"否缶","fu":"浮付负富服福夫父肤扶幅伏符附腐妇复覆抚赋傅腹辅拂缚咐芙甫茯绂敷孵辐氟俘涪袱弗俯釜斧脯腑府赴副阜讣","ga":"嘎噶咖尬伽旮","gai":"该改盖概钙溉丐陔","gan":"敢感干赶甘肝杆竿尴尬赣柑橄擀秆","gang":"刚港钢岗纲缸扛冈肛罡戆杠","gao":"高告搞稿膏糕皋篙镐诰杲锆羔","ge":"歌个各哥格割阁隔革搁胳鸽蛤戈葛铬舸硌疙","gei":"给","gen":"根跟亘艮哏","geng":"更耕颈耿梗羹庚哽赓绠埂","gong":"工公功共供宫攻弓恭拱贡巩汞躬龚觥","gou":"够沟狗勾钩购构苟垢佝媾篝","gu":"古故孤姑骨谷股鼓顾固雇辜菇咕箍估沽贾汩梏鸪蛊","gua":"挂刮瓜寡卦褂剐呱鸹","guai":"怪乖拐掴","guan":"关管观馆惯冠贯罐棺灌莞倌纶官","guang":"光广逛咣犷胱","gui":"归鬼贵桂跪轨规瑰硅龟柜闺诡癸刽晷皈妫圭","gun":"滚棍辊衮磙鲧","guo":"过国果裹锅郭涡聒馘帼埚","ha":"哈蛤虾呵铪","hai":"海还孩害亥骸氦骇嗨胲","han":"喊寒汗汉含涵韩憨晗罕旱憾悍焊酣邯瀚菡函翰撼捍","hang":"行航巷杭夯吭肮沆绗","hao":"好号毫豪浩耗嚎壕郝蒿皓昊灏嗥","he":"和喝合河何荷盒贺核禾呵涸赫褐鹤壑阖诃菏貉阂","hei":"黑嘿嗨","hen":"很恨狠痕哏","heng":"横恒哼衡亨桁珩蘅","hong":"红轰哄虹洪宏鸿烘弘泓荭黉讧","hou":"后候厚喉猴吼侯逅堠糇骺","hu":"湖呼忽狐胡壶虎护互户乎糊蝴蝶弧核琥斛鹱冱瑚葫唬沪","hua":"花话画华化滑哗划桦骅铧猾","huai":"怀坏淮槐徊踝","huan":"换还欢环幻唤缓患焕涣宦桓寰擐郇奂痪豢","huang":"黄慌皇荒晃谎煌凰恍惶磺簧蝗璜隍潢肓幌","hui":"回会灰挥辉惠悔汇毁慧绘恢徽讳诲晦秽卉徊荟晖蕙珲恚蛔贿烩","hun":"混昏婚魂浑荤馄诨阍","huo":"活火或货获祸惑霍伙豁嚯夥钬藿","ji":"几己给记机吉极急集及季济寄寂计既忌际继纪击基奇积肌饥迹激讥鸡姬绩缉籍棘辑级挤脊伎祭剂悸妓疾嫉蓟冀髻麂骥嵇芰圾畸稽箕汲即技","jia":"家加假价架驾佳夹嘉颊甲钾稼枷荚戛迦珈跏镓贾嫁","jian":"见间件剑渐健肩尖坚兼煎浅建检简剪减荐槛鉴键箭舰践贱溅涧奸缄茧捡柬俭拣戋犍戬僭谏裥锏蒹歼监笺艰碱硷饯","jiang":"将讲江降奖蒋疆僵姜浆匠酱强绛缰洚茳糨桨","jiao":"叫觉教交角脚较骄娇焦蕉椒礁郊浇嚼搅铰矫侥狡饺缴绞剿轿酵窖鲛佼僬艽茭挢胶","jie":"杰节街界姐接解借结洁皆截劫竭捷睫桔阶介戒届诫揭秸疥藉颉婕羯鲒芥","jin":"进近今金尽紧仅劲禁津斤筋襟谨锦靳晋烬浸瑾衿矜槿缙觐巾","jing":"静景京惊精经井警睛晶净境敬镜径竟竞劲荆兢茎鲸颈痉靖婧憬泾菁旌肼獍粳","jiong":"窘炯迥扃","jiu":"就九酒久旧救究纠揪玖韭灸厩臼舅咎疚啾鬏鹫赳","ju":"居局句举剧聚菊橘距据巨具俱惧炬鞠拘狙疽驹咀沮拒踞锯矩琚榉锔裾踽雎","juan":"卷倦鹃娟捐眷绢圈隽涓狷桊蠲","jue":"觉绝决掘倔爵诀撅攫抉嚼角脚厥谲珏崛蕨噘噱橛","jun":"俊君军均骏峻浚竣菌钧郡隽筠麇捃","ka":"卡咖喀咯咔佧胩","kai":"开凯慨楷揩铠锎垲恺蒈","kan":"看刊堪勘坎砍侃龛瞰槛嵌","kang":"康抗扛慷糠亢炕伉闶钪","kao":"靠考烤拷尻栲犒铐","ke":"可客刻课棵颗渴壳咳克坷苛柯科磕吭恪岢蝌氪髁","ken":"肯啃垦恳龈裉","keng":"坑吭铿胫","kong":"空恐孔控倥崆箜","kou":"口扣抠寇叩芤筘蔻眍","ku":"哭苦酷库枯窟裤骷刳堀喾","kua":"跨夸垮挎胯侉","kuai":"快块筷会侩脍蒯浍郐","kuan":"宽款髋","kuang":"狂框况旷矿眶匡筐诳邝圹纩贶","kui":"亏愧魁窥葵奎盔岿傀馈溃馗匮逵暌睽聩蝰篑跬","kun":"困昆坤捆锟鲲醌髡悃阃括","kuo":"阔扩括廓蛞","la":"拉啦辣腊蜡落垃喇剌邋旯砬瘌","lai":"来赖莱徕籁崃铼癞睐赉","lan":"兰蓝栏拦篮澜览懒缆烂滥婪阑谰岚榄斓罱镧揽","lang":"郎浪狼廊朗琅榔螂阆锒莨蒗","lao":"老劳牢捞姥涝烙酪佬唠崂栳铑铹痨耢","le":"了乐勒肋叻泐鳓","lei":"泪累雷类蕾磊垒擂儡肋羸诔嘞嫘缧檑镭","leng":"冷棱愣楞塄","li":"里理力离李立丽利历礼梨莉黎篱狸漓鲤粒沥隶璃哩例俐痢栗砾傈厉励鹂骊嫠蓠苈澧逦娌锂黧厘犁荔吏","lia":"俩","lian":"连脸恋练怜莲联帘镰廉涟敛链炼奁潋濂臁裢蠊鲢","liang":"亮两量凉梁良辆粮晾谅粱踉靓魉椋墚","liao":"了聊疗辽僚寥撩嘹潦撂镣廖料蓼尥钌鹩燎","lie":"烈列裂劣猎冽咧埒捩鬣趔躐","lin":"林临淋琳麟邻霖鳞凛赁吝拎嶙遴檩辚膦瞵懔磷","ling":"零灵领岭令铃玲凌陵菱聆伶羚翎拎凛冽苓囹泠绫柃棂瓴蛉鲮龄另","liu":"流留六刘柳溜琉榴硫馏瘤浏遛骝鎏旒镏鹨","long":"龙隆泷笼拢聋垄窿珑咙胧砻癃陇","lou":"楼漏搂篓陋娄喽偻蒌髅嵝瘘镂耧蝼","lu":"路露鹿陆录卢芦炉庐鲁虏掳禄戮璐颅卤麓鲈栌渌泸琭轳辂辘鹭鹚碌赂潞","lv":"绿旅律率虑屡缕侣履驴吕铝氯滤偻榈闾膂稆","luan":"乱峦挛孪滦卵鸾銮娈栾","lue":"略掠锊","lun":"伦论轮仑沦纶抡囵","luo":"落罗洛络骆萝螺逻锣箩骡裸荦摞漯珞椤镙雒","ma":"吗妈马嘛麻骂码玛蚂摩抹唛犸嬷杩蟆","mai":"买卖麦迈脉埋霾荬劢","man":"满慢漫瞒曼蔓馒蛮谩缦熳镘螨鳗鞔","mang":"忙茫盲芒氓莽蟒邙漭硭","mao":"毛猫冒貌茅矛茂卯锚铆莽贸袤茆峁泖瑁昴牦耄旄懋瞀蟊帽","me":"么麽","mei":"没美每梅眉枚媒煤霉昧寐妹媚玫酶镁莓嵋猸楣湄鹛镅浼","men":"们门闷懑扪焖鞔","meng":"梦猛蒙盟萌孟檬锰朦懵蟒勐甍瞢蠓艋艨","mi":"迷密秘蜜米谜觅泌眯靡糜弥幂醚蘼咪祢猕谧敉糸汨麋","mian":"面眠绵免勉棉冕娩缅腼湎眄黾宀","miao":"秒渺苗描瞄妙庙藐喵缈淼杪邈缪鹋","mie":"灭蔑咩篾蠛乜","min":"民敏悯闽皿抿珉岷泯苠缗愍黾鳘","ming":"明名命鸣铭螟冥茗溟暝瞑酩","miu":"谬缪","mo":"默莫末陌漠摸磨模膜摩抹魔墨沫寞脉没谟嫫馍摹蘑镆秣瘼耱貊貘","mou":"某谋牟眸哞缪鍪蛑侔","mu":"目木母幕慕墓暮牧穆姆亩牡拇模睦仫坶苜沐毪钼募","na":"那拿哪纳娜呐钠衲捺镎肭","nai":"乃奶耐奈氖鼐佴艿萘柰","nan":"难南男楠喃囡赧腩蝻鞔","nang":"囊囔馕攮曩","nao":"脑闹恼挠淖瑙呶猱孬硇铙蛲","ne":"呢呐讷","nei":"内馁那","nen":"嫩恁","neng":"能","ni":"你泥逆妮拟匿腻溺霓倪尼呢怩忸猊祢旎睨鲵","nian":"年念捻撵碾拈蔫廿黏辇鲇鲶埝","niang":"娘酿","niao":"鸟尿袅茑脲嬲","nie":"捏聂孽啮镊镍涅颞乜陧蘖嗫臬蹑","nin":"您恁","ning":"宁凝拧柠狞泞佞苎咛甯聍","niu":"牛扭纽钮拗妞狃忸蚴脓","nong":"浓农弄脓侬哝","nu":"怒奴努弩胬孥驽","nv":"女恧钕衄","nuan":"暖燠","nue":"虐疟谑","nuo":"诺挪懦糯娜傩搦锘","o":"哦噢喔","ou":"欧偶鸥殴藕呕沤讴怄瓯耦","pa":"怕爬趴啪帕琶葩杷筢","pai":"排牌拍派徘湃迫哌俳蒎","pan":"盘盼判畔攀潘磐番胖拚爿泮袢襻蟠蹒叛","pang":"旁胖庞乓耪彷滂逄螃","pao":"跑泡抛炮袍咆刨疱庖狍匏脬","pei":"陪配佩培赔胚裴呸沛帔旆锫醅霈辔","pen":"喷盆湓","peng":"朋捧碰彭鹏澎烹抨棚硼篷膨砰怦堋嘭蟛蓬","pi":"皮批披劈琵啤脾疲匹痞僻屁譬坯砒霹毗枇纰铍陂陴埤芘蚍蜱貔鼙","pian":"片篇偏骗便扁蹁犏谝胼翩","piao":"漂飘票瓢朴剽嫖缥莩螵瞟飙","pie":"撇瞥氕苤丿","pin":"品拼频贫聘嫔榀姘颦匕","ping":"平凭瓶评屏苹萍乒坪俜娉枰鲆","po":"破坡泼颇婆迫魄粕剖朴泊陂鄱珀钋钷皤笸","pu":"铺扑朴普浦谱曝瀑仆莆圃葡蒲菩脯堡暴埔噗匍溥濮璞氆镤镨蹼","qi":"起七期气奇齐棋琪泣旗骑企妻戚凄漆柒沏栖欺乞迄弃汽契砌器祈祺祁崎歧岐麒琦杞桤憩蹊鳍骐绮蕲其畦脐岂启讫","qia":"恰掐洽卡袷葜髂","qian":"千前浅牵欠迁签谦潜钱钳乾黔遣谴堑嵌歉铅扦钎倩虔阡芊芡荨钤骞搴愆缱椠犍仟","qiang":"强枪墙蔷腔羌呛抢襁蜣戗樯嫱戕锵镪锖羟","qiao":"桥悄瞧巧敲乔侨峭俏窍翘鞘撬锹橇雀壳谯荞峤憔樵跷缲鞒诮","qie":"切且怯窃茄惬锲伽趄妾挈箧","qin":"亲琴秦勤钦侵擒禽寝沁芹蓁溱噙檎揿嗪螓衾","qing":"情青晴请清轻倾庆卿氢擎氰顷亲磬箐檠圊蜻罄鲭黥","qiong":"穷琼穹跫茕邛蛩筇銎","qiu":"秋求球丘囚酋泅邱龟蚯俅逑巯犰楸赇虬蝤鳅鼽糗","qu":"去曲取区娶趋渠躯屈驱蛆龋趣觑瞿岖诎劬蕖蘧氍朐祛磲鸲癯蛐麴黢","quan":"全圈劝泉权拳犬券痊颧醛诠荃悛绻辁畎铨蜷筌鬈","que":"却缺确雀鹊榷炔瘸阙悫","qun":"群裙逡麇","ran":"然染燃冉苒髯蚺","rang":"让嚷壤攘瓤禳穰","rao":"绕饶扰娆荛桡","re":"热惹喏","ren":"人认任忍刃仁壬纫妊韧稔荏饪轫衽","reng":"仍扔礽","ri":"日","rong":"容融荣溶蓉绒戎熔冗茸榕嵘蝾镕狨","rou":"柔肉揉蹂糅鞣","ru":"如入辱乳汝茹蠕儒孺褥濡洳溽蓐薷嚅缛铷襦颥","ruan":"软阮朊","rui":"瑞蕊锐睿芮蕤枘蚋","run":"润闰挼","ruo":"若弱偌箬","sa":"撒洒萨飒仨卅脎靸","sai":"赛塞腮鳃思噻","san":"三散伞叁馓毵糁霰","sang":"桑丧嗓搡磉颡","sao":"扫嫂搔骚臊埽缫鳋梢瑟","se":"色涩瑟塞啬铯穑","sen":"森掺","seng":"僧","sha":"沙杀傻纱刹砂莎啥煞厦杉鲨霎痧裟铩挲歃","shai":"晒筛色酾","shan":"山闪单善扇衫珊删煽陕擅赡膳汕缮苫杉潸姗跚嬗禅钐疝蟮鳝","shang":"上伤商赏晌尚裳墒熵绱觞垧","shao":"少烧稍梢哨勺韶邵绍捎芍鞘苕劭潲杓蛸筲艄","she":"舍社射涉设蛇舌奢赊慑赦摄折拾佘厍畲猞麝滠歙","shen":"深身神甚审伸沈慎申呻娠绅砷婶肾渗参莘蜃哂谂渖珅胂椹瘆","sheng":"生声升胜盛剩省绳圣牲甥晟笙眚嵊乘","shi":"是时事十世实识师诗失石室市示式势视试始史驶士氏柿拭誓逝嗜噬仕侍饰恃狮施湿尸虱拾食蚀矢屎豕莳蓍弑轼贳炻铈螫舐筮鲺什使适释","shou":"手受收首守授售瘦寿兽狩绶艏","shu":"书树数熟输叔舒殊抒梳枢蔬淑赎孰暑黍署鼠蜀薯曙术戍束竖墅庶漱恕塾姝菽摅沭澍纾毹腧殳秫疏属述","shua":"刷耍唰","shuai":"帅摔衰甩蟀","shuan":"拴栓涮闩","shuang":"双霜爽孀泷","shui":"水睡谁税说氵","shun":"顺瞬吮舜","shuo":"说烁朔硕数妁蒴槊铄","si":"思死四私司丝撕嘶斯似伺祀巳嗣饲肆食俟兕姒驷缌锶鸶耜蛳笥寺","song":"送松宋颂耸怂讼诵嵩淞菘悚凇崧竦","sou":"搜艘擞嗽叟嗖馊溲飕瞍锼螋","su":"苏素俗宿诉速酥粟僳塑溯肃夙愫涑簌稣谡觫鹔","suan":"算酸蒜狻","sui":"岁随碎虽绥髓遂隧祟穗隋睢邃燧眭濉谇","sun":"孙损笋荪狲飧榫隼","suo":"所索锁缩梭蓑唆琐娑挲睃羧唢嗦嗍莎","ta":"他她它踏塔塌榻獭挞蹋溻趿鳎闼铊遢","tai":"太台态抬胎苔泰酞汰跆邰薹骀肽炱钛鲐","tan":"谈弹叹滩贪摊坦毯檀痰潭谭坛坍瘫袒碳探炭忐郯澹昙钽锬","tang":"唐堂躺汤糖趟烫倘淌塘搪棠膛螳瑭樘醣镗傥帑溏耥螗铴","tao":"陶桃逃涛淘讨套掏滔绦萄啕洮韬焘饕鼗","te":"特忑慝铽忒","teng":"疼腾藤誊滕螣阗","ti":"提题体替踢梯剔锑啼涕剃屉嚏惕醍荑悌逖绨缇鹈裼蹄","tian":"天田甜添填恬舔腆掭忝阗殄畋钿锘","tiao":"条跳挑调迢眺佻苕祧窕蜩笤粜龆鲦髫","tie":"铁贴帖餮萜锇","ting":"听停庭挺厅汀廷亭艇烃莛葶婷霆梃铤蜓","tong":"同通痛童统筒桶捅桐酮瞳侗恫彤佟僮茼恸潼砼铜","tou":"头偷投透骰钭亠","tu":"图土途突涂徒屠吐兔凸秃荼菟堍钍酴","tuan":"团湍疃抟彖","tui":"推退腿颓蜕褪忒煺","tun":"吞屯臀囤豚饨暾氽","tuo":"托脱拖妥驼陀鸵驮椭拓唾魄乇佗坨沱柝柁橐砣箨酡跎鼍","wa":"哇娃挖洼蛙瓦袜娲佤腽","wai":"外歪崴","wan":"晚完万弯湾玩顽碗挽婉惋宛皖腕豌丸纨芄莞脘畹蜿鞔烷","wang":"忘望往王网汪亡枉旺妄罔惘辋魍","wei":"为位未味微围唯惟维威巍危韦违桅尾纬蔚畏胃喂魏渭谓尉慰卫伪伟苇萎偎逶闱沩涠洧娓玮韪軎炜煨痿艉鲔潍委","wen":"问文闻温吻稳纹蚊瘟紊汶璺雯阌","weng":"翁嗡瓮蓊蕹","wo":"我握窝卧蜗涡挝斡沃莴幄渥硪龌","wu":"无五屋舞雾伍乌污诬巫呜钨勿务悟误物晤戊武侮捂午鹉坞恶吴吾芜梧毋妩浯寤迕庑怃忤骛牾焐蜈鋈鼯","xi":"喜西息希习细戏洗系昔熙析硒矽晰嘻吸锡牺稀悉膝夕惜熄烯溪汐犀檄袭席媳玺嬉羲茜樨熹皙禧禊欷歙阋蟋谿醯鼷铣隙","xia":"下夏霞侠峡厦吓瞎虾匣辖暇狭唬呷狎遐瑕硖瘕罅黠","xian":"先仙线现显娴献弦闲咸鲜纤掀锨贤嫌衔舷限宪陷羡馅腺岘猃暹鹇痫蚬筅籼酰跣跹霰涎险县","xiang":"想向香相象像响享项巷翔祥详厢镶乡橡降饷缃葙芗湘骧鲞飨箱襄","xiao":"小笑消宵晓孝校肖啸效萧硝霄削哮嚣销淆潇逍骁绡枭枵蛸筱箫魈","xie":"写些谢鞋斜血歇携胁谐邪协挟燮卸械蟹懈泄泻屑楔蝎解叶契颉偕亵勰瀣撷獬廨薤邂鞵","xin":"心新信欣辛薪馨芯锌忻衅鑫昕莘歆镡","xing":"星行兴幸醒姓形型刑邢腥猩惺衅省陉荇荥擤悻硎杏性","xiong":"兄胸雄凶匈汹熊芎","xiu":"休修羞秀绣袖朽嗅锈宿臭咻庥岫馐髹鸺貅","xu":"许续须需虚嘘墟戌徐叙恤絮婿绪蓄吁酗煦旭序畜蓿勖圩洫浒溆诩栩砉盱胥糈醑","xuan":"选宣悬旋玄轩喧萱绚眩癣炫渲染璇暄煊碹铉镟","xue":"学雪薛血靴穴削噱踅鳕泶","xun":"寻讯训迅熏旬勋循询驯巡殉汛逊巽郇埙荀蕈薰峋徇獯恂洵浔曛醺鲟","ya":"呀压牙芽崖涯雅哑亚讶鸦鸭押丫蚜轧邪垭砑琊桠氩睚痖疋衙","yan":"眼烟演言颜燕沿掩厌严盐淹炎延阎岩蜒檐砚雁唁彦焰宴谚验焉咽阉奄俨衍艳堰嫣妍芫厣恹闫阏湮滟琰晏胭腌焱罨筵酽魇餍鼹研","yang":"样阳洋仰养央杨扬羊漾氧痒秧鸯殃鞅炀佯怏泱徉恙烊蛘疡","yao":"要摇遥咬药耀邀腰妖瑶尧肴窑谣姚舀杳曜爻吆崾徭幺珧窈繇鹞鳐","ye":"夜也叶野业页爷耶椰噎曳腋液咽哗谒邺揶晔烨铘冶掖","yi":"一以已意衣依忆易艺翼亦医揖仪夷姨怡移遗颐疑彝椅蚁倚矣乙抑邑屹亿役臆逸肄疫裔毅义益溢诣议谊译异绎茵荫伊壹漪旖佚佾诒圯咦峄怿迤饴猗弈奕挹弋呓咿噫嶷悒殪熠钇镒镱痍瘗癔翊蜴舣羿翳酏黟铱胰沂宜翌","yin":"因音引银印饮隐吟阴姻殷茵荫寅尹瘾垠龈吲喑堙洇氤铟蚓霪淫","ying":"应影英迎营赢盈映硬鹰樱婴缨莹萤颖蝇萦荧莺瑛璎楹媵鹦瘿颍罂","yo":"哟唷","yong":"用拥永勇涌泳庸雍踊蛹咏恿臃痈俑慵壅墉喁邕镛甬鳙饔佣","you":"有又友由游优忧幽右诱油邮铀犹酉佑釉幼迂攸呦囿宥柚猷牖铕疣蝣鱿黝鼬悠尤","yu":"雨鱼语遇予余玉欲宇羽郁于与誉育狱浴寓裕预豫驭迂淤盂榆虞愚舆俞逾愉渝渔隅娱欤俣谀谕萸蓣揄喁嵛狳饫馀庾阈鬻妪妤纡瑜昱觎腴於煜熨燠聿钰鹆鹬龉屿禹域芋吁喻峪御愈","yuan":"远原愿圆院缘源怨冤元垣袁援园员猿辕渊鸳苑媛塬芫掾圜沅瑗橼爰眢鸢螈缳鼋","yue":"月乐越约跃岳悦阅曰粤钥说樾刖瀹栎钺","yun":"云运韵晕允匀陨蕴酝孕耘郧昀狁恽愠纭韫殒氲熨","za":"杂砸匝咱咋咂拶","zai":"在再载灾宰栽哉崽甾","zan":"咱赞暂攒簪昝瓒錾趱拶","zang":"藏脏葬赃臧驵奘","zao":"早造遭糟枣澡藻躁噪皂灶燥唣凿蚤","ze":"则责择泽仄啧帻迮赜笮箦舴","zei":"贼","zen":"怎谮","zeng":"曾增憎赠缯甑罾锃","zha":"扎炸诈摘眨栅榨咋乍喳渣札轧铡闸楂吒咤哳揸砟痄蚱齄","zhai":"摘宅窄债斋寨择翟侧祭砦瘵","zhan":"站占战展沾粘毡詹盏斩辗崭蘸栈湛绽瞻谵搌旃","zhang":"张章长掌丈涨障樟彰漳杖帐账仗胀瘴仉璋蟑鄣幛嶂獐","zhao":"找着照招朝赵罩兆肇昭沼爪诏啁棹钊笊召","zhe":"这着者折哲谪喆遮浙辙锗蔗蛰鹧褶磔蜇赭","zhen":"真阵镇针震珍枕振贞侦诊疹斟甄臻帧箴蓁溱缜畛轸赈胗朕祯鸩砧","zheng":"正整争证政症郑挣睁征怔拯蒸狰帧铮峥钲诤徵鲭","zhi":"只之知直指至制治支枝汁织职植殖执值侄址滞止趾旨纸志挚掷致置帜峙智秩稚质炙痔窒脂吱蜘肢栀芷郅帙庢桎轵贽陟忮彘咫鸷瘛踯豸觯芝","zhong":"中重种钟终众忠衷盅肿仲冢忪锺螽舯踵","zhou":"周州洲舟昼骤轴肘帚咒皱宙粥诌胄纣绉荮啁妯碡籀酎","zhu":"住主注祝猪竹珠株蛛朱诸诛逐烛煮拄瞩嘱著柱助蛀贮铸筑驻伫苎茱洙渚潴杼槠橥炷铢疰瘃褚竺箸舳翥躅麈","zhua":"抓爪挝","zhuai":"拽转曳嘬爪","zhuan":"转专砖撰赚篆传啭馔沌颛","zhuang":"装撞庄壮状桩妆幢奘","zhui":"追坠缀椎锥赘惴骓缒萑","zhun":"准谆屯肫窀","zhuo":"着桌捉拙卓灼茁酌啄浊镯擢浞涿濯焯禚斫琢","zi":"子字自紫姿资滋兹咨淄孜仔籽滓渍姊秭耔笫梓訾赀恣眦锱缁鲻髭孳嵫","zong":"总纵宗踪棕鬃综粽偬枞腙","zou":"走奏揍邹诹陬鄹驺鲰","zu":"组足族祖租卒诅阻俎菹镞","zuan":"钻纂攥缵躜","zui":"最醉嘴罪堆咀蕞","zun":"尊遵樽鳟撙","zuo":"做作坐座左昨佐柞琢撮怍胙阼唑祚酢","cen":"岑涔参","dei":"得","den":"扽","dia":"嗲","ei":"诶欸","eng":"鞥","kei":"剋","lo":"咯","m":"呒","n":"嗯唔","ng":"嗯唔","nou":"耨","pou":"剖掊裒","shei":"谁","zhei":"这","tei":"忒","chua":"欻","rua":"挼"},"phr":[["zhou jie lun","周杰伦"],["chen yi xun","陈奕迅"],["lin jun jie","林俊杰"],["deng zi qi","邓紫棋"],["dao lang","刀郎"],["wang fei","王菲"],["zhang xue you","张学友"],["sun yan zi","孙燕姿"],["mao bu yi","毛不易"],["xue zhi qian","薛之谦"],["zhang jie","张杰"],["li rong hao","李荣浩"],["cai yi lin","蔡依林"],["wu yue tian","五月天"],["wu bai","伍佰"],["tao zhe","陶喆"],["feng huang chuan qi","凤凰传奇"],["zhou shen","周深"],["shan yi chun","单依纯"],["dan yi chun","单依纯"],["wang su long","汪苏泷"],["xu song","许嵩"],["zhang shao han","张韶涵"],["liang jing ru","梁静茹"],["liu de hua","刘德华"],["zhang guo rong","张国荣"],["huang jia ju","黄家驹"],["tan yong lin","谭咏麟"],["li ke qin","李克勤"],["chen hui xian","陈慧娴"],["mei yan fang","梅艳芳"],["chen bai qiang","陈百强"],["lin zi xiang","林子祥"],["ye qian wen","叶倩文"],["wang jie","王杰"],["zhou hua jian","周华健"],["li zong sheng","李宗盛"],["luo da you","罗大佑"],["zhang xin zhe","张信哲"],["zhang yu","张宇"],["ren xian qi","任贤齐"],["qi qin","齐秦"],["wang li hong","王力宏"],["pan wei bo","潘玮柏"],["xiao jing teng","萧敬腾"],["yang zong wei","杨宗纬"],["lin you jia","林宥嘉"],["tian fu zhen","田馥甄"],["mo wen wei","莫文蔚"],["na ying","那英"],["han hong","韩红"],["li jian","李健"],["pu shu","朴树"],["xu wei","许巍"],["zheng jun","郑钧"],["wang feng","汪峰"],["zhao lei","赵雷"],["chen li","陈粒"],["fang dong de mao","房东的猫"],["gao wu ren","告五人"],["su da lv","苏打绿"],["tong yang","痛仰"],["xin ku zi","新裤子"],["hai lai a mu","海来阿木"],["zhang bi chen","张碧晨"],["yu ke wei","郁可唯"],["yuan ya wei","袁娅维"],["lu han","鹿晗"],["hua chen yu","华晨宇"],["hu yan bin","胡彦斌"],["zhou chuan xiong","周传雄"],["xu jia ying","徐佳莹"],["dai pei ni","戴佩妮"],["cai jian ya","蔡健雅"],["liu ruo ying","刘若英"],["zhang hui mei","张惠妹"],["chen qi zhen","陈绮贞"],["guo fu cheng","郭富城"],["li ming","黎明"],["zheng xiu wen","郑秀文"],["yang qian hua","杨千嬅"],["rong zu er","容祖儿"],["gu ju ji","古巨基"],["zhang jing xuan","张敬轩"],["wei lan","卫兰"],["deng li jun","邓丽君"],["fei yu qing","费玉清"],["cai qin","蔡琴"],["jiang yu heng","姜育恒"],["tong an ge","童安格"],["zhang yu sheng","张雨生"],["xin yue tuan","信乐团"],["fei er yue tuan","飞儿乐团"],["shui mu nian hua","水木年华"],["yu quan","羽泉"],["kuai zi xiong di","筷子兄弟"],["qi li xiang","七里香"],["qing tian","晴天"],["qing hua ci","青花瓷"],["dao xiang","稻香"],["ye qu","夜曲"],["fa ru xue","发如雪"],["lan ting xu","兰亭序"],["gao bai qi qiu","告白气球"],["yi lu xiang bei","一路向北"],["ge qian","搁浅"],["ban dao tie he","半岛铁盒"],["jian dan ai","简单爱"],["dong feng po","东风破"],["qian li zhi wai","千里之外"],["ju hua tai","菊花台"],["hong chen ke zhan","红尘客栈"],["yan hua yi leng","烟花易冷"],["shan hu hai","珊瑚海"],["ting ma ma de hua","听妈妈的话"],["ye de di qi zhang","夜的第七章"],["gu yong zhe","孤勇者"],["shi nian","十年"],["fu kua","浮夸"],["fu shi shan xia","富士山下"],["ai qing zhuan yi","爱情转移"],["hao jiu bu jian","好久不见"],["hong mei gui","红玫瑰"],["bai mei gui","白玫瑰"],["ni de bei bao","你的背包"],["dan che","单车"],["sui yue ru ge","岁月如歌"],["jiang nan","江南"],["cao cao","曹操"],["yi qian nian yi hou","一千年以后"],["xiu lian ai qing","修炼爱情"],["ke xi mei ru guo","可惜没如果"],["jiao huan yu sheng","交换余生"],["pao mo","泡沫"],["guang nian zhi wai","光年之外"],["xi huan ni","喜欢你"],["ju hao","句号"],["luo sha hai shi","罗刹海市"],["xi hai qing ge","西海情歌"],["hua yao","花妖"],["hong dou","红豆"],["cong cong na nian","匆匆那年"],["chuan qi","传奇"],["ren jian","人间"],["ru yuan","如愿"],["yin wei ai qing","因为爱情"],["wo yuan yi","我愿意"],["wen bie","吻别"],["yi lu shang you ni","一路上有你"],["yao yuan de ta","遥远的她"],["lv guang","绿光"],["tian hei hei","天黑黑"],["yu jian","遇见"],["wo huai nian de","我怀念的"],["ni guang","逆光"],["kai shi dong le","开始懂了"],["xiao chou","消愁"],["xiang wo zhe yang de ren","像我这样的人"],["ping fan de yi tian","平凡的一天"],["wu ming de ren","无名的人"],["bu ran","不染"],["yan yuan","演员"],["chou ba guai","丑八怪"],["ren zhen de xue","认真的雪"],["ai mei","暧昧"],["gang gang hao","刚刚好"],["tian wai lai wu","天外来物"],["shen shi","绅士"],["fang yuan ji li","方圆几里"],["hai kuo tian kong","海阔天空"],["guang hui sui yue","光辉岁月"],["zhen de ai ni","真的爱你"],["bu zai you yu","不再犹豫"],["da di","大地"],["hui se gui ji","灰色轨迹"],["leng yu ye","冷雨夜"],["nuo wei de sen lin","挪威的森林"],["tu ran de zi wo","突然的自我"],["lang ren qing ge","浪人情歌"],["zai du chong xiang feng","再度重相逢"],["shi jie di yi deng","世界第一等"],["jue jiang","倔强"],["tu ran hao xiang ni","突然好想你"],["zhi zu","知足"],["wen rou","温柔"],["gan bei","干杯"],["si ben dao yue qiu","私奔到月球"],["li bai","李白"],["mo te","模特"],["nian shao you wei","年少有为"],["wu mei zi jiang","乌梅子酱"],["ma que","麻雀"],["jie yan","戒烟"],["xi ju zhi wang","喜剧之王"],["ri bu luo","日不落"],["dao dai","倒带"],["shuo ai ni","说爱你"],["wu niang","舞娘"],["bu la ge guang chang","布拉格广场"],["jiu shi ai ni","就是爱你"],["ai hen jian dan","爱很简单"],["pu tong peng you","普通朋友"],["xiao zhen gu niang","小镇姑娘"],["liu sha","流沙"],["yue liang zhi shang","月亮之上"],["zui xuan min zu feng","最炫民族风"],["zi you fei xiang","自由飞翔"],["she xiang fu ren","奢香夫人"],["he tang yue se","荷塘月色"],["da yu","大鱼"],["xiao mei man","小美满"],["hua kai wang you","花开忘忧"],["qi feng le","起风了"],["ping fan zhi lu","平凡之路"],["na xie hua er","那些花儿"],["bai hua lin","白桦林"],["lan lian hua","蓝莲花"],["ceng jing de ni","曾经的你"],["gu xiang","故乡"],["cheng du","成都"],["nan fang gu niang","南方姑娘"],["gu lou","鼓楼"],["a diao","阿刁"],["man tian xing chen bu ji ni","满天星辰不及你"],["man tian xing chen","满天星辰"],["zhe ju","谪居"],["mo he wu ting","漠河舞厅"],["xiang yun duan","向云端"],["xuan ni","悬溺"],["ruo yue liang mei lai","若月亮没来"],["wu lan ba tuo de ye","乌兰巴托的夜"],["hou lai","后来"],["cheng quan","成全"],["wei ai chi kuang","为爱痴狂"],["yong qi","勇气"],["fen shou kuai le","分手快乐"],["ke xi bu shi ni","可惜不是你"],["ning xia","宁夏"],["nuan nuan","暖暖"],["hui hu xi de tong","会呼吸的痛"],["yin xing de chi bang","隐形的翅膀"],["ou ruo la","欧若拉"],["lin yu yi zhi zou","淋雨一直走"],["qian qian que ge","千千阙歌"],["hong ri","红日"],["yue ban xiao ye qu","月半小夜曲"],["jiang bu chu zai jian","讲不出再见"],["yi sheng zhong zui ai","一生中最爱"],["pian pian xi huan ni","偏偏喜欢你"],["yi sheng he qiu","一生何求"],["feng ji xu chui","风继续吹"],["chen mo shi jin","沉默是金"],["qian nv you hun","倩女幽魂"],["dang ai yi cheng wang shi","当爱已成往事"],["shang hai tan","上海滩"],["cang hai yi sheng xiao","沧海一声笑"],["tie xue dan xin","铁血丹心"],["nan nian de jing","难念的经"],["tian mi mi","甜蜜蜜"],["yue liang dai biao wo de xin","月亮代表我的心"],["wo zhi zai hu ni","我只在乎你"],["xiao cheng gu shi","小城故事"],["man bu ren sheng lu","漫步人生路"],["yi jian mei","一剪梅"],["da hai","大海"],["shui shou","水手"],["xing xing dian deng","星星点灯"],["peng you","朋友"],["zhen xin ying xiong","真心英雄"],["hua xin","花心"],["fan ren ge","凡人歌"],["shan qiu","山丘"],["guang yin de gu shi","光阴的故事"],["tong nian","童年"],["ming tian hui geng hao","明天会更好"],["guo huo","过火"],["ai ru chao shui","爱如潮水"],["xin yang","信仰"],["bai yue guang","白月光"],["yu yi zhi xia","雨一直下"],["yue liang re de huo","月亮惹的祸"],["yong xin liang ku","用心良苦"],["xin tai ruan","心太软"],["shang xin tai ping yang","伤心太平洋"],["tian ya","天涯"],["da yue zai dong ji","大约在冬季"],["wai mian de shi jie","外面的世界"],["ye ye ye ye","夜夜夜夜"],["wang shi sui feng","往事随风"],["li ge","离歌"],["wo men de ai","我们的爱"],["yue ya wan","月牙湾"],["qian nian zhi lian","千年之恋"],["xiao xing yun","小幸运"],["mo gui zhong de tian shi","魔鬼中的天使"],["yue yu jing dian","粤语经典"],["yue yu","粤语"],["dou yin re ge","抖音热歌"],["dou yin","抖音"],["huai jiu lao ge","怀旧老歌"],["jing dian lao ge","经典老歌"],["shang gan qing ge","伤感情歌"],["qing yin yue","轻音乐"],["chun yin yue","纯音乐"],["gang qin qu","钢琴曲"],["cui mian qu","催眠曲"],["shui qian yin yue","睡前音乐"],["er ge","儿歌"],["min yao","民谣"],["yao gun","摇滚"],["gu feng","古风"],["guo feng","国风"],["shuo chang","说唱"],["wo men","我们"],["ni men","你们"],["ta men","他们"],["wo de","我的"],["ni de","你的"],["zi ji","自己"],["xi huan","喜欢"],["wo xi huan","我喜欢"],["ai qing","爱情"],["si nian","思念"],["xiang ni","想你"],["ai ni","爱你"],["qing chun","青春"],["sui yue","岁月"],["shi jian","时间"],["shi jie","世界"],["yi sheng","一生"],["yi shi","一世"],["ming tian","明天"],["zuo tian","昨天"],["jin tian","今天"],["jin nian","今年"],["na nian","那年"],["dang nian","当年"],["yong yuan","永远"],["ru guo","如果"],["zhi shi","只是"],["yin wei","因为"],["suo yi","所以"],["mei you","没有"],["bu shi","不是"],["ke yi","可以"],["shen me","什么"],["zen me","怎么"],["na li","哪里"],["zhe li","这里"],["yi ge","一个"],["yi qi","一起"],["yi zhi","一直"],["yi qie","一切"],["yi dian","一点"],["yi ye","一夜"],["chun tian","春天"],["xia tian","夏天"],["qiu tian","秋天"],["dong tian","冬天"],["yue liang","月亮"],["yue guang","月光"],["tai yang","太阳"],["yang guang","阳光"],["xing guang","星光"],["xing kong","星空"],["xing chen","星辰"],["man tian","满天"],["tian kong","天空"],["wei feng","微风"],["chun feng","春风"],["qiu feng","秋风"],["wan feng","晚风"],["feng yu","风雨"],["xia yu","下雨"],["luo ye","落叶"],["xue hua","雪花"],["ying hua","樱花"],["mei gui","玫瑰"],["tao hua","桃花"],["he hua","荷花"],["bei jing","北京"],["shang hai","上海"],["guang zhou","广州"],["shen zhen","深圳"],["xiang gang","香港"],["tai bei","台北"],["chong qing","重庆"],["xi an","西安"],["hang zhou","杭州"],["nan jing","南京"],["wu han","武汉"],["chang sha","长沙"],["shao nian","少年"],["gu niang","姑娘"],["nv ren","女人"],["nan ren","男人"],["nv hai","女孩"],["nan hai","男孩"],["xiong di","兄弟"],["ma ma","妈妈"],["ba ba","爸爸"],["hai zi","孩子"],["bao bei","宝贝"],["yuan fang","远方"],["liu lang","流浪"],["gu dan","孤单"],["gu du","孤独"],["ji mo","寂寞"],["shang xin","伤心"],["nan guo","难过"],["kuai le","快乐"],["xing fu","幸福"],["kai xin","开心"],["wei xiao","微笑"],["yan lei","眼泪"],["hui yi","回忆"],["ji yi","记忆"],["wang ji","忘记"],["zai jian","再见"],["gao bie","告别"],["chong feng","重逢"],["xiang yu","相遇"],["xiang si","相思"],["xiang ai","相爱"],["deng dai","等待"],["shou hou","守候"],["yong bao","拥抱"],["xin tiao","心跳"],["xin dong","心动"],["meng li","梦里"],["meng xiang","梦想"],["gu shi","故事"],["jie ju","结局"],["kai shi","开始"],["zui hou","最后"],["zou guo","走过"],["lu guo","路过"],["cuo guo","错过"],["gui lai","归来"],["hui lai","回来"],["li kai","离开"],["zhuan shen","转身"],["hui shou","回首"],["jiang hu","江湖"],["hong chen","红尘"],["yan huo","烟火"],["qing feng","清风"],["ming yue","明月"],["shan he","山河"],["wan li","万里"],["qian li","千里"],["bai nian","百年"],["qian nian","千年"],["yin yue","音乐"],["ge qu","歌曲"],["ge shou","歌手"],["zhuan ji","专辑"],["jia bin","嘉宾"],["ting hai","听海"],["ke ke tuo hai de mu yang ren","可可托海的牧羊人"],["ke ke tuo hai","可可托海"],["mu yang ren","牧羊人"],["ru guo yun zhi dao","如果云知道"],["zao an","早安"],["wan an","晚安"],["sheng ri kuai le","生日快乐"],["xin nian kuai le","新年快乐"],["gong xi fa cai","恭喜发财"],["wo ai ni","我爱你"],["dui bu qi","对不起"],["mei guan xi","没关系"],["yi lu shun feng","一路顺风"],["zhu ni ping an","祝你平安"],["chang xiang si","长相思"],["san sheng san shi","三生三世"],["shi li tao hua","十里桃花"],["liang zhu","梁祝"],["mo li hua","茉莉花"],["qing zang gao yuan","青藏高原"],["tian lu","天路"],["ye kong zhong zui liang de xing","夜空中最亮的星"],["zhui meng chi zi xin","追梦赤子心"],["sui yue shen tou","岁月神偷"],["ti mian","体面"],["shuo san jiu san","说散就散"],["hou lai wo men","后来我们"],["zhe shi jie na me duo ren","这世界那么多人"],["ren shi jian","人世间"],["gu shen","孤身"],["hai di","海底"],["da feng chui","大风吹"],["miao zhen","秒针"],["shan bian","善变"],["ta shan he","踏山河"],["qiao bian gu niang","桥边姑娘"],["jiu zui de hu die","酒醉的蝴蝶"],["xiao na","笑纳"],["bai yue guang yu zhu sha zhi","白月光与朱砂痣"],["xing chen da hai","星辰大海"],["cuo wei shi kong","错位时空"],["fei niao he chan","飞鸟和蝉"],["si ji yu ni","四季予你"],["qing kong","清空"],["lun xian","沦陷"],["yu xi tan","虞兮叹"],["chi ling","赤伶"],["mang zhong","芒种"],["dao jiang xing","盗将行"],["sheng pi zi","生僻字"],["ka lu li","卡路里"],["xue mao jiao","学猫叫"],["guang liang","光亮"],["you sheng zhi nian","有生之年"],["long","笼"]]};
 const PY_SYL = PY_IME_DATA.syl;
 let PY_SYL_KEYS = null, PY_FULL = null, PY_SPACED = null, PY_INIT = null, PY_ASSOC = null;
@@ -3416,7 +3360,7 @@ function safeImg(u) {
   if (typeof u !== 'string') return '';
   const s = u.trim();
   if (/[\x00-\x20\x7f\\]/.test(s)) return '';
-  return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:gtimg\.cn|qq\.com|qlogo\.cn|qpic\.cn|126\.net|163\.com)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$)/i.test(s) ? s : '';
+  return /^(?:https?:\/\/(?:[a-z0-9-]+\.)*(?:126\.net|163\.com)\/|data:image\/(?:png|jpeg|jpg|gif|webp|svg\+xml);base64,[A-Za-z0-9+/=]+$|\/api\/music\/radio\/emblem\/[A-Za-z0-9_-]+\.svg$)/i.test(s) ? s : '';
 }
 
 // Playlist names from the backend carry a leading emoji (e.g. "❤️ 我喜欢"); strip it for the cleaner card UI.
@@ -3471,7 +3415,7 @@ function switchTab(tab) {
     }
   } else {
     lastUiBoxMode = '';
-    updateAccountUi(state.user_profile, state.netease_profile);
+    updateAccountUi();
   }
   if (tab === 'liked') {
     loadLikedTab(!likedSongs.length);
@@ -3483,7 +3427,8 @@ function switchTab(tab) {
     loadFmTab(!fmSongs.length);
   }
   if (tab === 'mine') {
-    loadMine(!myPlaylists.length);
+    if (mineLoadedForAcc && !loadingMine) void showMineShelf();
+    else void loadMine();
   }
   if (tab === 'queue') {
     const cur = document.querySelector('#queueList .song-row.playing');
@@ -3506,7 +3451,7 @@ function songRowHtml(t, i, listVarName) {
   const tFile = t.is_local ? (t.url || '') : '';
   const curFile = (state.track && state.track.file) || '';
   const isCur = !!(state.track && (listVarName === null ? state.index === i : ((t.mid && state.track.mid === t.mid) || (!t.mid && !state.track.mid && (curFile || tFile ? (curFile && curFile === tFile) : (state.track.title && state.track.title === t.title))))));
-  const thumbUrl = safeImg(t.thumb || (t.cover ? t.cover.replace('R500x500', 'R150x150') : ''));
+  const thumbUrl = safeImg(t.thumb || t.cover || '');
   const sub = `${esc(t.artist)}${t.album ? ' · ' + esc(t.album) : ''}`;
   return `
       <div class="song-row ${isCur ? 'playing' : ''}" data-mid="${esc(t.mid || '')}" data-file="${esc(tFile)}" data-title="${esc(t.title || '')}" data-idx="${i}" onclick="${listVarName ? `playCurrentList(${listVarName}, ${i})` : `jumpQueue(${i})`}">
@@ -3674,13 +3619,14 @@ function applyPlayingUi(playing) {
   if (typeof theaterOpen !== 'undefined' && theaterOpen) {
     if (!playing || !state.track || state.ambient) wakeTheaterControls();
   }
-  if (typeof armTheaterAuto === 'function' && !theaterOpen) armTheaterAuto();
+  // A status refresh is not user activity. Keep the existing idle deadline.
+  armTheaterAuto(false);
 }
 
 let ackedOpenCmdTab = '';
-async function pollStatus(force = false, allowHidden = false) {
+async function pollStatus(force = false) {
   // 2026-11-06: a hung request must not stop polling forever; treat >6 s as stale
-  if (!allowHidden && !isPageActive()) return;
+  if (!isPageActive()) return;
   if (pollBusy && monoNow() - pollBusyAt < 6000) {
     if (force) {
       pollPending = true;
@@ -3696,7 +3642,7 @@ async function pollStatus(force = false, allowHidden = false) {
   const myMutSeq = stateMutSeq;
   try {
     const st = await api(`/api/music/status?qseq=${clientQSeq}&lseq=${clientLSeq}`, null, 5500);
-    if (pollBusyAt !== myBusyAt) return;
+    if (pollBusyAt !== myBusyAt || !isPageActive()) return;
     if (!st || typeof st !== 'object') return;
     document.body.classList.remove('disconnected');
     if (myMutSeq !== stateMutSeq) {
@@ -3774,7 +3720,7 @@ async function pollStatus(force = false, allowHidden = false) {
         const npBg = document.getElementById('npBg');
         if (npBg) npBg.style.backgroundImage = '';
       }
-      if (typeof syncTheaterTrack === 'function') syncTheaterTrack();
+      if (theaterOpen) syncTheaterTrack();
     } else if (st.track) {
       // 2026-11-24 Claude：U 盘拔了（文件不在了）就直说，免得按播放没反应；专辑名和歌手一样（U 盘根目录）时不重复写
       const artistText = st.track.missing ? 'U盘已拔出 · 插回 U 盘或换一首' : st.track.artist + (st.track.album && st.track.album !== st.track.artist ? ` · ${st.track.album}` : '');
@@ -3797,7 +3743,7 @@ async function pollStatus(force = false, allowHidden = false) {
         if (npBg) npBg.style.backgroundImage = cover ? `url('${cover.replace(/'/g, "%27")}')` : '';
         if (hadCover) replayAnim(document.getElementById('coverImg'), 'swap');
       }
-      if (typeof syncTheaterTrack === 'function') syncTheaterTrack();
+      if (theaterOpen) syncTheaterTrack();
     } else if (lastTrackSig) {
       lastTrackSig = '';
       lastCoverUrl = '';
@@ -3807,7 +3753,7 @@ async function pollStatus(force = false, allowHidden = false) {
       document.getElementById('coverImg').src = DEFAULT_COVER;
       const npBg = document.getElementById('npBg');
       if (npBg) npBg.style.backgroundImage = '';
-      if (typeof syncTheaterTrack === 'function') syncTheaterTrack();
+      if (theaterOpen) syncTheaterTrack();
     }
 
     applyPlayingUi(!!st.playing);
@@ -3856,7 +3802,7 @@ async function pollStatus(force = false, allowHidden = false) {
       updateRowHighlights(curMid, curTitle, curIdx, curFile);
     }
 
-    updateAccountUi(st.user_profile, st.netease_profile);
+    updateAccountUi();
     if (reloadTab && currentTab === 'daily') loadDailyTab(true);
     if (reloadTab && currentTab === 'fm') loadFmTab(true);
     if (typeof st.usb_sig === 'string') {
@@ -3906,13 +3852,14 @@ async function pollStatus(force = false, allowHidden = false) {
       }
     }
   } catch (e) {
-    if (pollBusyAt !== myBusyAt) return;
+    if (pollBusyAt !== myBusyAt || !isPageActive()) return;
     document.body.classList.add('disconnected');
     window.__lastNpStateKey = null;
     const stTxtEl = document.getElementById('npStateTxt');
     if (stTxtEl) stTxtEl.textContent = '连接中断';
     progBase.playing = false;
     syncMusicTimers();
+    armTheaterAuto(false);
   }
   finally {
     if (pollBusyAt === myBusyAt) {
@@ -3928,17 +3875,12 @@ async function pollStatus(force = false, allowHidden = false) {
   await run;
 }
 
-// 2026-11-06 Claude: one signature for both updateAccountUi and loadMine (round 19 stored a bare userId
-// in loadMine, which never matched and reloaded the playlists every poll)
-function _oneAccSig(profile) {
-  return profile && profile.userId ? `${profile.userId}:${profile.nickname}:${!!profile.isVip}:${profile.avatarUrl || ''}:${profile.loginType || ''}` : 'none';
-}
-function accSigOf(qqProfile, ncmProfile) {
-  return `${_oneAccSig(qqProfile)}|${_oneAccSig(ncmProfile)}`;
+function accSigOf(profile) {
+  return profile?.userId ? JSON.stringify([profile.userId, profile.nickname, !!profile.isVip, profile.avatarUrl]) : 'none';
 }
 
 let lastQualSig = '';
-let logoutArmed = { qq: 0, netease: 0 }, logoutTimer = { qq: null, netease: null };
+let logoutArmed = 0, logoutTimer = null;
 let accountEpoch = 0, accountKey = null, awaitingAccount = false;
 let syncLabelTimer = 0, qrController = null;
 
@@ -3962,11 +3904,9 @@ function invalidateAccountData() {
   document.getElementById('favHud')?.classList.remove('show');
   clearTimeout(syncLabelTimer);
   document.querySelectorAll('.sync-btn-txt').forEach(el => { el.textContent = '同步刷新歌单'; });
-  for (const platform of ['qq', 'netease']) {
-    logoutArmed[platform] = 0;
-    clearTimeout(logoutTimer[platform]);
-    resetLogoutBtn(platform);
-  }
+  logoutArmed = 0;
+  clearTimeout(logoutTimer);
+  resetLogoutBtn();
   for (const id of ['myPlaylistChips', 'myPlaylistSongsBox', 'likedSongsBox', 'dailySongsBox', 'fmSongsBox']) {
     const box = document.getElementById(id);
     if (box) { box.textContent = ''; box.scrollTop = 0; }
@@ -3978,6 +3918,7 @@ function invalidateAccountData() {
     if (el) el.textContent = title;
   }
   cancelSuggestWork();
+  smartboxCache.clear();
   resetSearchState();
   const grid = document.getElementById('singerGrid');
   if (grid) grid.style.display = '';
@@ -3986,7 +3927,7 @@ function invalidateAccountData() {
 }
 
 function observeAccount(st) {
-  const key = JSON.stringify([st.user_profile?.userId || '', st.netease_profile?.userId || '', st.netease_api_url || '']);
+  const key = JSON.stringify([st.netease_profile?.userId || '', st.netease_api_url || '']);
   const changed = accountKey !== null && key !== accountKey;
   if (changed) invalidateAccountData();
   const reloadTab = changed || awaitingAccount;
@@ -4005,45 +3946,29 @@ async function refreshAccountSession() {
   await pollStatus(true);
 }
 
-function updateAccountUi(profile, ncmProfile) {
+function updateAccountUi() {
   if (awaitingAccount) return;
-  const qqProf = profile !== undefined ? profile : state.user_profile;
-  const ncmProf = ncmProfile !== undefined ? ncmProfile : state.netease_profile;
-  const accSig = accSigOf(qqProf, ncmProf);
-  const qqLogged = !!(qqProf && qqProf.userId);
-  const ncmLogged = !!(ncmProf && ncmProf.userId);
-  const logged = qqLogged || ncmLogged;
+  const ncmProf = state.netease_profile;
+  const accSig = accSigOf(ncmProf);
+  const logged = !!ncmProf?.userId;
   const qLvl = state.quality_level || 'lossless';
   if (qLvl !== lastQualSig) {
     lastQualSig = qLvl;
     document.querySelectorAll('#qualSeg .qual-btn').forEach(b => b.classList.toggle('active', b.dataset.q === qLvl));
   }
 
-  if (typeof searchSourceUserSet !== 'undefined' && !searchSourceUserSet) {
-    const autoSrc = (ncmLogged || !qqLogged) ? 'netease' : 'qq';
-    if (typeof searchSource !== 'undefined' && searchSource !== autoSrc) setSearchSource(autoSrc, true);
-  }
-
-  const ncmCnt = myPlaylists.filter(x => x && x.source === '网易云').length;
-  const qqCnt = myPlaylists.filter(x => x && x.source !== '网易云').length;
+  const ncmCnt = myPlaylists.length;
   const syncSuffix = myUsbTracks.length ? ` · 本机 / U盘 ${myUsbTracks.length} 首` : '';
   const ncmSyncEl = document.getElementById('ncmAccSyncInfo');
-  if (ncmSyncEl && ncmLogged) {
+  if (ncmSyncEl && logged) {
     const txt = (ncmCnt ? `已同步 ${ncmCnt} 个网易云歌单` : (loadingMine ? '正在同步歌单…' : '暂未读取到网易云歌单')) + syncSuffix;
     if (ncmSyncEl.textContent !== txt) ncmSyncEl.textContent = txt;
   }
-  const syncEl = document.getElementById('accSyncInfo');
-  if (syncEl && qqLogged) {
-    const txt = (qqCnt ? `已同步 ${qqCnt} 个 QQ 歌单` : (loadingMine ? '正在同步歌单…' : '暂未读取到公开歌单')) + syncSuffix;
-    if (syncEl.textContent !== txt) syncEl.textContent = txt;
-  }
-
   const ncmInput = document.getElementById('ncmApiInput');
-  if (ncmInput && document.activeElement !== ncmInput && state.netease_api_url && ncmInput.value !== state.netease_api_url) {
+  if (!apiDirty && !apiSaving && document.activeElement !== ncmInput && state.netease_api_url && ncmInput.value !== state.netease_api_url) {
     ncmInput.value = state.netease_api_url;
   }
 
-  const pill = document.getElementById('userPill');
   const loggedInBox = document.getElementById('loggedInContainer');
   const mineEmptyBox = document.getElementById('mineEmptyBox');
   const btnMineGoLogin = document.getElementById('btnMineGoLogin');
@@ -4057,66 +3982,29 @@ function updateAccountUi(profile, ncmProfile) {
   const accViewTitle = document.getElementById('accViewTitle');
   const accStatePill = document.getElementById('accStatePill');
 
-  const ncmCard = document.getElementById('ncmAccountCard');
-  const ncmPrompt = document.getElementById('ncmLoginPromptCard');
-  const qqCard = document.getElementById('qqAccountCard');
-  const qqPrompt = document.getElementById('qqLoginPromptCard');
-  if (ncmCard) ncmCard.style.display = ncmLogged ? 'flex' : 'none';
-  if (ncmPrompt) ncmPrompt.style.display = (!ncmLogged && logged) ? 'flex' : 'none';
-  if (qqCard) qqCard.style.display = qqLogged ? 'flex' : 'none';
-  if (qqPrompt) qqPrompt.style.display = (!qqLogged && logged) ? 'flex' : 'none';
-
   if (accSig !== lastAccSig) {
     lastAccSig = accSig;
-    if (railBtn) railBtn.classList.toggle('logged', logged);
-    const primary = ncmLogged ? ncmProf : (qqLogged ? qqProf : null);
-    if (primary) {
-      const avaUrl = safeImg(primary.avatarUrl || '');
-      if (avaUrl && railAva) {
-        railAva.style.display = '';
-        railAva.src = avaUrl;
-        if (railBtn) railBtn.classList.add('has-ava');
-      } else if (railBtn) {
-        railBtn.classList.remove('has-ava');
-      }
-      if (pill) pill.innerHTML = `${avaUrl ? `<img src="${esc(avaUrl)}" alt="" onerror="this.style.display='none'">` : `<span class="ph">${icon('i-user')}</span>`}<span>${esc(primary.nickname)}</span>`;
-    } else {
-      if (railBtn) railBtn.classList.remove('has-ava');
-      if (pill) pill.innerHTML = `<span class="ph">${icon('i-qr')}</span><span>扫码登录</span>`;
-    }
-    if (ncmLogged) {
-      const nAva = safeImg(ncmProf.avatarUrl || '');
-      const nAvaEl = document.getElementById('ncmAccAvatar');
-      const nNameEl = document.getElementById('ncmAccName');
-      const nVipEl = document.getElementById('ncmVipTag');
-      const nSubEl = document.getElementById('ncmAccSub');
-      if (nAvaEl) nAvaEl.src = nAva || DEFAULT_COVER;
-      if (nNameEl) nNameEl.textContent = ncmProf.nickname || '网易云用户';
-      if (nVipEl) nVipEl.style.display = ncmProf.isVip ? '' : 'none';
-      if (nSubEl) nSubEl.textContent = `账号 ID：${ncmProf.userId} · 网易云音乐扫码登录`;
-    }
-    if (qqLogged) {
-      const qAva = safeImg(qqProf.avatarUrl || '');
-      const qAvaEl = document.getElementById('accAvatar');
-      const qNameEl = document.getElementById('accName');
-      const qVipEl = document.getElementById('vipTag');
-      const qSubEl = document.getElementById('accSub');
-      if (qAvaEl) qAvaEl.src = qAva || DEFAULT_COVER;
-      if (qNameEl) qNameEl.textContent = qqProf.nickname || 'QQ音乐用户';
-      if (qVipEl) qVipEl.style.display = qqProf.isVip === false ? 'none' : '';
-      const lt = qqProf.loginType === 'wx' ? '微信扫码登录' : (qqProf.isVip === false ? 'QQ 号歌单绑定' : '手机 QQ 扫码登录');
-      if (qSubEl) qSubEl.textContent = `账号 ID：${qqProf.userId} · ${lt}`;
-    }
+    const ava = logged ? safeImg(ncmProf.avatarUrl || '') : '';
+    railBtn.classList.toggle('logged', logged);
+    railBtn.classList.toggle('has-ava', !!ava);
+    if (ava) {
+      railAva.style.display = '';
+      railAva.src = ava;
+    } else railAva.removeAttribute('src');
+    document.getElementById('ncmAccAvatar').src = ava || DEFAULT_COVER;
+    document.getElementById('ncmAccName').textContent = logged ? (ncmProf.nickname || '网易云用户') : '';
+    document.getElementById('ncmVipTag').style.display = logged && ncmProf.isVip ? '' : 'none';
+    document.getElementById('ncmAccSub').textContent = logged ? '账号 ID：' + ncmProf.userId + ' · 网易云音乐扫码登录' : '';
   }
 
-  // Mine & Liked tabs: show songs/playlists if logged in or local/USB tracks exist; otherwise show clean login prompt
-  const showMineSongs = logged || myPlaylists.length > 0 || myUsbTracks.length > 0;
+  // Local files are always available under 我的歌单, never in an online favorites list.
+  const showMineSongs = logged || myUsbTracks.length > 0;
   const wantLoggedDisp = showMineSongs ? 'flex' : 'none';
   const wantEmptyDisp = showMineSongs ? 'none' : 'flex';
   if (loggedInBox && loggedInBox.style.display !== wantLoggedDisp) loggedInBox.style.display = wantLoggedDisp;
   if (mineEmptyBox && mineEmptyBox.style.display !== wantEmptyDisp) mineEmptyBox.style.display = wantEmptyDisp;
-  if (likedLoggedInBox && likedLoggedInBox.style.display !== wantLoggedDisp) likedLoggedInBox.style.display = wantLoggedDisp;
-  if (likedEmptyBox && likedEmptyBox.style.display !== wantEmptyDisp) likedEmptyBox.style.display = wantEmptyDisp;
+  if (likedLoggedInBox) likedLoggedInBox.style.display = logged ? 'flex' : 'none';
+  if (likedEmptyBox) likedEmptyBox.style.display = logged ? 'none' : 'flex';
   if (btnMineGoLogin) {
     const wantBtnDisp = (!logged && (myPlaylists.length > 0 || myUsbTracks.length > 0)) ? 'inline-flex' : 'none';
     if (btnMineGoLogin.style.display !== wantBtnDisp) btnMineGoLogin.style.display = wantBtnDisp;
@@ -4124,7 +4012,7 @@ function updateAccountUi(profile, ncmProfile) {
 
   // Account tab: show Account Info if logged in (unless switching account); otherwise show QR login
   const showLogin = !logged || forceShowLogin;
-  const uiMode = `${logged ? 'in' : 'out'}:${ncmLogged ? 'n' : '-'}${qqLogged ? 'q' : '-'}:${showLogin ? 'qr' : 'info'}:${currentTab === 'account' ? 'vis' : 'hid'}`;
+  const uiMode = logged ? (showLogin ? 'switch' : 'info') : 'login';
   if (uiMode !== lastUiBoxMode) {
     lastUiBoxMode = uiMode;
     if (accInfoBox) accInfoBox.style.display = showLogin ? 'none' : 'flex';
@@ -4137,7 +4025,7 @@ function updateAccountUi(profile, ncmProfile) {
     if (cancelBtn) cancelBtn.style.display = (showLogin && logged) ? 'inline-flex' : 'none';
   }
 
-  if (showLogin && currentTab === 'account') {
+  if (showLogin && currentTab === 'account' && isPageActive() && !apiSaving) {
     if (!currentQrsig && !qrTimer && !qrCreating && monoNow() >= qrRetryAfter) {
       startQr();
     }
@@ -4145,29 +4033,20 @@ function updateAccountUi(profile, ncmProfile) {
     stopQr();
   }
 
-  if (mineLoadedForAcc !== accSig && !loadingMine && monoNow() >= mineRetryAfter) {
-    mineLoadedForAcc = accSig;
-    loadMine(true);
+  if (isPageActive() && !loadingMine && mineLoadedForAcc !== accSig && monoNow() >= mineRetryAfter &&
+      (currentTab === 'mine' || (logged && (currentTab === 'liked' || currentTab === 'account')))) {
+    void loadMine(true);
   }
 }
 
-function showLoginPanel(mode) {
+function showLoginPanel() {
   stopQr();
   forceShowLogin = true;
-  if (mode) {
-    currentQrMode = mode;
-    const bN = document.getElementById('modeBtnNetease');
-    const bQ = document.getElementById('modeBtnQq');
-    const bW = document.getElementById('modeBtnWx');
-    if (bN) bN.classList.toggle('active', mode === 'netease');
-    if (bQ) bQ.classList.toggle('active', mode === 'qq');
-    if (bW) bW.classList.toggle('active', mode === 'wx');
-  }
   if (currentTab !== 'account') {
     switchTab('account');
     return;
   }
-  updateAccountUi(state.user_profile, state.netease_profile);
+  updateAccountUi();
 }
 
 function stopQr() {
@@ -4188,7 +4067,7 @@ function stopQr() {
 function cancelSwitchAccount() {
   forceShowLogin = false;
   stopQr();
-  updateAccountUi(state.user_profile, state.netease_profile);
+  updateAccountUi();
 }
 
 async function syncAccountPlaylists() {
@@ -4206,29 +4085,27 @@ async function syncAccountPlaylists() {
   syncLabelTimer = setTimeout(() => label('同步刷新歌单'), 1800);
 }
 
-function resetLogoutBtn(platform = 'qq') {
-  const isNcm = platform === 'netease';
-  const b = document.getElementById(isNcm ? 'btnNcmLogout' : 'btnLogout');
-  if (!b) return;
-  const armed = logoutArmed[platform] > 0 && monoNow() - logoutArmed[platform] < 5000;
-  b.textContent = armed ? '确认退出' : (isNcm ? '退出网易云' : '退出登录');
+function resetLogoutBtn() {
+  const b = document.getElementById('btnNcmLogout');
+  const armed = logoutArmed > 0 && monoNow() - logoutArmed < 5000;
+  b.textContent = armed ? '确认退出' : '退出登录';
   b.classList.toggle('armed', armed);
 }
 
-async function logoutAccount(platform = 'qq') {
-  if (!logoutArmed[platform] || monoNow() - logoutArmed[platform] > 5000) {
-    logoutArmed[platform] = monoNow();
-    resetLogoutBtn(platform);
-    clearTimeout(logoutTimer[platform]);
-    logoutTimer[platform] = setTimeout(() => resetLogoutBtn(platform), 5100);
+async function logoutAccount() {
+  if (!logoutArmed || monoNow() - logoutArmed > 5000) {
+    logoutArmed = monoNow();
+    resetLogoutBtn();
+    clearTimeout(logoutTimer);
+    logoutTimer = setTimeout(resetLogoutBtn, 5100);
     return;
   }
-  logoutArmed[platform] = 0;
-  clearTimeout(logoutTimer[platform]);
-  resetLogoutBtn(platform);
+  logoutArmed = 0;
+  clearTimeout(logoutTimer);
+  resetLogoutBtn();
   const epoch = accountEpoch;
   try {
-    const reply = await api('/api/music/logout', { platform });
+    const reply = await api('/api/music/logout', { platform: 'netease' });
     if (epoch !== accountEpoch) return;
     if (!reply || reply.ok === false) throw new Error('logout failed');
     await refreshAccountSession();
@@ -4237,24 +4114,47 @@ async function logoutAccount(platform = 'qq') {
   }
 }
 
+let apiDirty = false, apiSaving = false;
+document.getElementById('ncmApiInput').addEventListener('input', () => {
+  apiDirty = true;
+  document.getElementById('ncmApiStatus').textContent = '';
+});
 async function saveNeteaseApiUrl() {
+  if (apiSaving) return;
   const inp = document.getElementById('ncmApiInput');
-  const stEl = document.getElementById('ncmApiStatus');
-  if (!inp || awaitingAccount) return;
-  const epoch = accountEpoch;
+  const btn = document.getElementById('btnSaveNcmApi');
+  const status = document.getElementById('ncmApiStatus');
   const val = inp.value.trim();
-  if (stEl) stEl.textContent = '正在保存…';
+  const note = (text, error = false) => {
+    status.textContent = text;
+    status.classList.toggle('error', error);
+  };
+  try {
+    const url = new URL(val);
+    if (!/^https?:\/\//i.test(val) || /[\s\\?#]/.test(val) || url.username || url.password) throw new Error();
+  } catch {
+    note('请填写 http:// 或 https:// 开头的服务地址，不含账号、密码或查询参数。', true);
+    return;
+  }
+  apiSaving = btn.disabled = inp.disabled = true;
+  stopQr();
+  note('正在保存…');
   try {
     const r = await api('/api/music/netease/config', { api_url: val }, 6000);
-    if (epoch !== accountEpoch) return;
-    if (r && r.ok) {
-      if (stEl) stEl.textContent = `已保存：${r.netease_api_url}`;
-      await refreshAccountSession();
-    } else if (stEl) {
-      stEl.textContent = (r && r.error) || '保存失败，请检查地址格式';
+    if (!r?.ok) {
+      note(r?.error || '未能保存，请检查软路由地址。', true);
+      return;
     }
-  } catch (e) {
-    if (epoch === accountEpoch && stEl) stEl.textContent = '地址格式无效或服务不可达';
+    apiDirty = false;
+    inp.value = r.netease_api_url || val;
+    note('已保存，正在重新连接网易云。');
+    await refreshAccountSession();
+    note(awaitingAccount ? '已保存，音乐服务暂时无法连接。' : (r.login_reset ? '地址已更新，请重新扫码登录。' : '服务地址已保存。'), awaitingAccount);
+  } catch {
+    note('未能确认保存结果，请检查音乐服务后重试。', true);
+  } finally {
+    apiSaving = btn.disabled = inp.disabled = false;
+    if (isPageActive()) updateAccountUi();
   }
 }
 
@@ -4299,6 +4199,7 @@ function smoothScrollLyrics(box, targetTop, instant) {
   lrcScrollRaf = requestAnimationFrame(step);
 }
 function centerActiveLyric(instant) {
+  if (!isPageActive() || theaterOpen) return;
   const box = document.getElementById('lyricsBox');
   const cur = lastActiveLrcIdx >= 0 ? lrcEls[lastActiveLrcIdx] : box.querySelector('.lrc-line.active:not(.placeholder)');
   if (!cur || !box.clientHeight) return;
@@ -4343,7 +4244,7 @@ async function resumeSavedTrack() {
   }
 }
 const CREDIT_ROLE_PAT = '(?:(?:音乐|词曲|联合|首席|执行|企划|宣传|发行|制作|艺人|项目|商务|总|主)?(?:作词|词|作曲|曲|词曲|编曲|制作人?|出品(?:人|方)?|监制|统筹|策划|企划|宣传|推广|营销|发行|顾问|总监|设计|录音(?:师|室|棚|工程师?)?|混音(?:师|室|工程师?)?|母带(?:后期)?(?:处理)?(?:工程师?|师|室)?|版权(?:方|提供|所有)?)|配唱(?:制作人)?|和声(?:编写)?|合声|(?:主)?人声(?:录音|编辑|制作|处理)?|音频(?:编辑|处理)|吉他|木吉他|电吉他|贝斯|鼓|打击乐|弦乐(?:编写|监制)?|钢琴|键盘|合成器|笛子|箫|古筝|二胡|琵琶|唢呐|大提琴|小提琴|管弦乐|编舞|封面|视觉|平面|文案|鸣谢|特别鸣谢|监棚|导唱|原唱|翻唱|演唱|歌手|OP|SP|Arrangement|Arranged by|Composer|Composed by|Lyricist|Lyrics by|Producer|Produced by|Mixed by|Mastered by|Recorded by|Vocal)';
-const CREDIT_LRC_RE = new RegExp('^(?:' + CREDIT_ROLE_PAT + '(?:\\s*[/／、&＆+＋]\\s*' + CREDIT_ROLE_PAT + ')*(?:\\s+[A-Za-z][A-Za-z0-9\\s/&.-]{1,48})?\\s*[:：]|未经著作权人书面许可|未经授权|腾讯音乐人|QQ音乐享有本翻译作品|网易云音乐)', 'i');
+const CREDIT_LRC_RE = new RegExp('^(?:' + CREDIT_ROLE_PAT + '(?:\\s*[/／、&＆+＋]\\s*' + CREDIT_ROLE_PAT + ')*(?:\\s+[A-Za-z][A-Za-z0-9\\s/&.-]{1,48})?\\s*[:：]|未经著作权人书面许可|未经授权|网易云音乐)', 'i');
 function isCreditLyric(txt, sec, title) {
   const s = String(txt || '').trim();
   if (!s) return false;
@@ -4366,6 +4267,11 @@ function updatePastLyrics(rows, previous, next) {
 
 let cachedRawLrcMid = '', cachedRawLrcLen = -1, cachedCleanLrc = [];
 function renderLyrics(lines, elapsed, mid) {
+  if (theaterOpen && (!state.track || state.ambient)) exitTheater(false);
+  if (theaterOpen && (state.track.is_live || !lines?.length)) {
+    renderTheaterLyrics([], elapsed, mid);
+    return;
+  }
   if (state && state.ambient) {
     const curPreset = state.ambient.preset || '';
     const curLayer = state.ambient.layer || '';
@@ -4420,6 +4326,8 @@ function renderLyrics(lines, elapsed, mid) {
     cachedCleanLrc = flt.length ? flt : lines;
   }
   lines = cachedCleanLrc;
+  // Only one lyric pane owns layout and scrolling. Repaint the normal pane on exit.
+  if (theaterOpen) return renderTheaterLyrics(lines, elapsed, mid);
   let box = null;
   let firstRender = false;
   if (renderedLrcCount !== lines.length || renderedMid !== mid) {
@@ -4458,9 +4366,6 @@ function renderLyrics(lines, elapsed, mid) {
       }
     }
   }
-  if (typeof renderTheaterLyrics === 'function' && theaterOpen) {
-    renderTheaterLyrics(lines, elapsed, mid);
-  }
 }
 
 function playlistCardHtml(p, idx) {
@@ -4468,23 +4373,20 @@ function playlistCardHtml(p, idx) {
   const name = cleanName(p.name);
   const pCover = safeImg(p.cover || '') || DEFAULT_COVER;
   const pCnt = Number.isFinite(Number(p.count)) ? Math.max(0, Math.trunc(Number(p.count))) : 0;
-  const srcTxt = p.source === '网易云' ? '网易云' : 'QQ';
-  const srcCls = p.source === '网易云' ? 'ncm' : 'qq';
   return `<button class="pl-card ${active ? 'active' : ''}" data-plid="${esc(p.id)}" onclick="selectMyPlaylist(this.dataset.plid, '', this)">
-    <div class="pl-cover"><img src="${esc(pCover)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER"><span class="pl-src ${srcCls}">${srcTxt}</span><span class="cnt">${pCnt}</span></div>
+    <div class="pl-cover"><img src="${esc(pCover)}" loading="lazy" decoding="async" onerror="this.onerror=null;this.src=DEFAULT_COVER"><span class="cnt">${pCnt}</span></div>
     <div class="pl-name">${esc(name)}</div>
   </button>`;
 }
 
 let loadingMine = false, mineReqSeq = 0, plReqSeq = 0, mineRetryAfter = 0;
 let likedReqSeq = 0, dailyReqSeq = 0, fmReqSeq = 0;
-const plTracksCache = new Map(), topTracksCache = new Map();
+const plTracksCache = new Map();
 const tracksSig = ts => (ts || []).map(t => t.mid || t.url || t.title || '').join('\x1f');
 
+const likedPlaylist = () => myPlaylists.find(p => /^ncm:\d+$/.test(String(p.id)));
 function getMineShelfPlaylists() {
-  // 喜欢 / 每日推荐 / 私人 FM 已各自拥有独立侧边栏 Tab，歌单页只保留雷达、推荐与自建/收藏歌单
-  const ncmLiked = myPlaylists.find(x => /^ncm:\d+$/.test(String(x.id)));
-  const likedId = ncmLiked ? String(ncmLiked.id) : '';
+  const likedId = String(likedPlaylist()?.id || '');
   return myPlaylists.filter(p => {
     const pid = String(p && p.id || '');
     if (!pid || pid === 'ncm:daily' || pid === 'ncm:fm') return false;
@@ -4499,17 +4401,15 @@ async function loadLikedTab(forceRefresh = false) {
   const box = document.getElementById('likedSongsBox');
   const titleEl = document.getElementById('likedTitle');
   if (!box) return;
-  if (!myPlaylists.length && !loadingMine) {
-    await loadMine(forceRefresh);
-    if (reqSeq !== likedReqSeq) return;
+  if (!myPlaylists.length && !mineLoadedForAcc) {
+    if (!loadingMine) await loadMine(forceRefresh);
+    return;
   }
-  const ncmFav = myPlaylists.find(x => /^ncm:\d+$/.test(String(x.id)));
-  const qqFav = myPlaylists.find(x => String(x.id) === 'dir_201');
-  const target = ncmFav || qqFav;
+  const target = likedPlaylist();
   if (!target) {
     likedSongs = [];
     if (titleEl) titleEl.textContent = '我喜欢的音乐';
-    box.innerHTML = '<div class="list-empty">请先扫码登录网易云音乐</div>';
+    box.textContent = state.netease_profile?.userId ? '未能读取喜欢的歌单，请在账号页同步重试。' : '请先扫码登录网易云音乐';
     return;
   }
   const key = String(target.id);
@@ -4642,7 +4542,7 @@ async function loadFmTab(forceRefresh = false) {
 async function loadMine(forceRefresh = false, refreshServer = false) {
   if (awaitingAccount) return;
   const epoch = accountEpoch;
-  if (!forceRefresh && (loadingMine || mineLoadedForAcc || myPlaylists.length > 0 || myUsbTracks.length > 0)) return;
+  if ((!forceRefresh && mineLoadedForAcc) || (loadingMine && !forceRefresh)) return;
   if (forceRefresh) plTracksCache.clear();
   const reqSeq = ++mineReqSeq;
   loadingMine = true;
@@ -4650,50 +4550,58 @@ async function loadMine(forceRefresh = false, refreshServer = false) {
     const res = await api(refreshServer ? '/api/music/playlists?refresh=1' : '/api/music/playlists');
     if (epoch !== accountEpoch || reqSeq !== mineReqSeq) return;
     mineRetryAfter = 0;
-    myPlaylists = res.playlists || [];
+    if (!res || res.ok === false) throw new Error('Playlists unavailable');
+    myPlaylists = (res.playlists || []).filter(p => p && String(p.id).startsWith('ncm:'));
     myUsbTracks = res.usb_tracks || [];
-    mineLoadedForAcc = accSigOf(state.user_profile, state.netease_profile);
+    mineLoadedForAcc = accSigOf(state.netease_profile);
 
-    const shelfPlaylists = getMineShelfPlaylists();
-    const box = document.getElementById('myPlaylistChips');
-    let html = shelfPlaylists.map(playlistCardHtml).join('');
-    if (myUsbTracks.length > 0) {
-      html += `<button class="pl-card ${selectedPlId === 'usb' ? 'active' : ''}" onclick="selectUsbPlaylist(this)">
-        <div class="pl-cover"><div class="usb">${icon('i-usb')}</div><span class="cnt">${myUsbTracks.length}</span></div>
-        <div class="pl-name">U盘 / 本地</div>
-      </button>`;
-    }
-    box.innerHTML = html;
-
-    if (selectedPlId === 'usb' && myUsbTracks.length > 0) {
-      const cards = box.querySelectorAll('.pl-card');
-      selectUsbPlaylist(cards[cards.length - 1]);
-    } else if (shelfPlaylists.length > 0) {
-      const target = (selectedPlId && shelfPlaylists.find(x => String(x.id) === String(selectedPlId))) || shelfPlaylists[0];
-      const idx = shelfPlaylists.indexOf(target);
-      const cards = box.querySelectorAll('.pl-card');
-      await selectMyPlaylist(target.id, cleanName(target.name), cards[idx >= 0 ? idx : 0]);
-    } else if (myUsbTracks.length > 0) {
-      selectUsbPlaylist(box.querySelector('.pl-card'));
-    } else {
-      selectedPlId = '';
-      myPlaylistSongs = [];
-      document.getElementById('curPlTitle').textContent = '歌单歌曲';
-      document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到其他歌单</div>';
-    }
+    // Avoid loading a hidden recommended playlist before the default favorites.
+    if (currentTab === 'mine') await showMineShelf();
     if (epoch !== accountEpoch || reqSeq !== mineReqSeq) return;
-    if (currentTab === 'liked') loadLikedTab(false);
-    updateAccountUi(state.user_profile, state.netease_profile);
-  } catch (e) {
-    if (reqSeq === mineReqSeq) {
-      mineLoadedForAcc = '';
-      mineRetryAfter = monoNow() + 10000;
-      if (!myPlaylists.length && !myUsbTracks.length) {
-        document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">歌单加载失败，正在重试…</div>';
-      }
+    if (currentTab === 'liked' && state.netease_profile?.userId) void loadLikedTab();
+    updateAccountUi();
+  } catch {
+    if (reqSeq !== mineReqSeq) return;
+    mineLoadedForAcc = '';
+    mineRetryAfter = monoNow() + 10000;
+    if (!myPlaylists.length && !myUsbTracks.length) {
+      document.getElementById('myPlaylistSongsBox').textContent = '歌单加载失败，正在重试…';
+    }
+    if (currentTab === 'liked' && !likedSongs.length) {
+      document.getElementById('likedSongsBox').textContent = '歌单加载失败，请检查网易云服务。';
     }
   } finally {
     if (reqSeq === mineReqSeq) loadingMine = false;
+  }
+}
+
+async function showMineShelf() {
+  const shelfPlaylists = getMineShelfPlaylists();
+  const box = document.getElementById('myPlaylistChips');
+  let html = shelfPlaylists.map(playlistCardHtml).join('');
+  if (myUsbTracks.length > 0) {
+    html += `<button class="pl-card ${selectedPlId === 'usb' ? 'active' : ''}" onclick="selectUsbPlaylist(this)">
+      <div class="pl-cover"><div class="usb">${icon('i-usb')}</div><span class="cnt">${myUsbTracks.length}</span></div>
+      <div class="pl-name">U盘 / 本地</div>
+    </button>`;
+  }
+  box.innerHTML = html;
+
+  if (selectedPlId === 'usb' && myUsbTracks.length > 0) {
+    const cards = box.querySelectorAll('.pl-card');
+    selectUsbPlaylist(cards[cards.length - 1]);
+  } else if (shelfPlaylists.length > 0) {
+    const target = (selectedPlId && shelfPlaylists.find(x => String(x.id) === String(selectedPlId))) || shelfPlaylists[0];
+    const idx = shelfPlaylists.indexOf(target);
+    const cards = box.querySelectorAll('.pl-card');
+    await selectMyPlaylist(target.id, cleanName(target.name), cards[idx >= 0 ? idx : 0]);
+  } else if (myUsbTracks.length > 0) {
+    selectUsbPlaylist(box.querySelector('.pl-card'));
+  } else {
+    selectedPlId = '';
+    myPlaylistSongs = [];
+    document.getElementById('curPlTitle').textContent = '歌单歌曲';
+    document.getElementById('myPlaylistSongsBox').innerHTML = '<div class="list-empty">没有找到其他歌单</div>';
   }
 }
 
@@ -4745,50 +4653,6 @@ function selectUsbPlaylist(btnEl) {
   renderSongRows(myPlaylistSongs, 'myPlaylistSongsBox', 'myPlaylistSongs', false);
 }
 
-let selectedTopId = 26, topReqSeq = 0, topLoading = false;
-async function loadToplist(topId, btnEl) {
-  selectedTopId = topId;
-  const reqSeq = ++topReqSeq;
-  topLoading = true;
-  if (btnEl) {
-    document.querySelectorAll('#toplistChips .chip').forEach(b => b.classList.remove('active'));
-    btnEl.classList.add('active');
-    document.getElementById('toplistTitle').textContent = btnEl.textContent.trim();
-  }
-  const cached = topTracksCache.get(topId);
-  if (cached) {
-    toplistTracks = cached.tracks;
-    const meta = toplistMeta[topId];
-    document.getElementById('toplistDesc').textContent =
-      `${meta && meta.desc ? meta.desc : 'QQ音乐官方实时榜单'} · ${toplistTracks.length} 首`;
-    renderSongRows(toplistTracks, 'toplistSongs', 'toplistTracks', false);
-    if (monoNow() - cached.at <= 180000) { topLoading = false; return; }
-  } else {
-    toplistTracks = [];
-    document.getElementById('toplistSongs').innerHTML = '<div class="list-empty">正在加载榜单…</div>';
-  }
-  try {
-    const res = await api(`/api/music/toplist?id=${topId}`);
-    const tracks = res.tracks || [];
-    const nextSig = tracksSig(tracks);
-    (res.toplists || []).forEach(t => { toplistMeta[t.id] = t; });
-    topTracksCache.set(topId, { tracks, sig: nextSig, at: monoNow() });
-    while (topTracksCache.size > 12) topTracksCache.delete(topTracksCache.keys().next().value);
-    if (selectedTopId !== topId || reqSeq !== topReqSeq) return;
-    toplistTracks = tracks;
-    const meta = toplistMeta[topId];
-    document.getElementById('toplistDesc').textContent =
-      `${meta && meta.desc ? meta.desc : 'QQ音乐官方实时榜单'} · ${toplistTracks.length} 首`;
-    if (!cached || nextSig !== cached.sig) renderSongRows(toplistTracks, 'toplistSongs', 'toplistTracks', false);
-  } catch (e) {
-    if (!cached && selectedTopId === topId && reqSeq === topReqSeq) {
-      document.getElementById('toplistSongs').innerHTML = '<div class="list-empty">榜单加载失败，请稍后再试</div>';
-    }
-  } finally {
-    if (reqSeq === topReqSeq) topLoading = false;
-  }
-}
-
 async function quickSinger(name) {
   pyBuf = '';
   document.getElementById('searchInput').value = cap60(name);
@@ -4799,22 +4663,7 @@ async function quickSinger(name) {
 // Search results come 30 at a time; the next page loads when the list is scrolled near its end
 // (or via the button at the bottom). Tapping a song / 播放全部 plays everything loaded so far.
 const SEARCH_PAGE_SIZE = 30;
-let searchSource = 'netease', searchSourceUserSet = false;
 let searchQuery = '', searchPage = 0, searchHasMore = false, searchLoading = false, searchReqSeq = 0, searchFailed = false, searchRetryAfter = 0;
-
-function setSearchSource(src, silent = false) {
-  const next = src === 'qq' ? 'qq' : 'netease';
-  if (!silent) searchSourceUserSet = true;
-  if (searchSource === next) return;
-  searchSource = next;
-  const input = document.getElementById('searchInput');
-  if (input) input.placeholder = next === 'qq' ? '搜索 QQ 音乐歌曲、歌手' : '搜索网易云歌曲、歌手';
-  const bN = document.getElementById('searchSrcNetease');
-  const bQ = document.getElementById('searchSrcQq');
-  if (bN) bN.classList.toggle('active', next === 'netease');
-  if (bQ) bQ.classList.toggle('active', next === 'qq');
-  if (!silent && searchQuery) doSearch();
-}
 
 async function doSearch() {
   if (pyBuf) {
@@ -4839,7 +4688,7 @@ async function loadMoreSearch() {
   searchFailed = false;
   searchLoading = true; updateSearchMore();
   try {
-    const res = await api('/api/music/search', { query: q, limit: SEARCH_PAGE_SIZE, page: searchPage + 1, source: searchSource });
+    const res = await api('/api/music/search', { query: q, limit: SEARCH_PAGE_SIZE, page: searchPage + 1, source: 'netease' });
     if (reqSeq !== searchReqSeq) return;                 // a newer search replaced this one
     const seen = new Set(searchTracks.map(t => t.mid || t.url).filter(Boolean));
     const fresh = (res.tracks || []).filter(t => {
@@ -5186,49 +5035,6 @@ function onVolSlide(val) {
   }, 120);
 }
 
-function addDigit(d) {
-  const el = document.getElementById('uinInput');
-  if (el && el.value.length < 12) el.value += d;
-}
-
-let bindBusy = false;
-async function bindUin() {
-  const inp = document.getElementById('uinInput');
-  const val = inp ? inp.value.trim() : '';
-  if (!val || bindBusy) return;
-  if (/^\d+$/.test(val) && !/^[1-9]\d{4,11}$/.test(val.replace(/^0+/, ''))) {
-    document.getElementById('qrStatus').textContent = '请输入 5～12 位有效 QQ 号';
-    return;
-  }
-  bindBusy = true;
-  const seq = qrReqSeq;
-  try {
-    const res = await api('/api/music/bind', { input: val });
-    if (seq !== qrReqSeq) return;
-    if (res && res.ok) {
-      await refreshAccountSession();
-    } else if (res && res.error) {
-      document.getElementById('qrStatus').textContent = res.error;
-    }
-  } catch (e) {
-    if (seq === qrReqSeq) document.getElementById('qrStatus').textContent = '绑定失败，请稍后重试';
-  } finally {
-    bindBusy = false;
-  }
-}
-
-function switchQrMode(m) {
-  if (m === currentQrMode && ((currentQrsig && qrTimer) || qrCreating)) return;
-  currentQrMode = m;
-  const bN = document.getElementById('modeBtnNetease');
-  const bQ = document.getElementById('modeBtnQq');
-  const bW = document.getElementById('modeBtnWx');
-  if (bN) bN.classList.toggle('active', m === 'netease');
-  if (bQ) bQ.classList.toggle('active', m === 'qq');
-  if (bW) bW.classList.toggle('active', m === 'wx');
-  startQr();
-}
-
 function holdSaverForQr() {
   if (window.parent === window) return;
   const tell = on => { try { window.parent.postMessage({ ts: 'sub', cmd: 'saverHold', on }, '*'); } catch (e) {} };
@@ -5242,9 +5048,9 @@ function holdSaverForQr() {
 }
 
 async function startQr() {
-  if (awaitingAccount) return;
+  if (awaitingAccount || !isPageActive() || apiSaving || currentTab !== 'account') return;
   stopQr();
-  const reqSeq = qrReqSeq, mode = currentQrMode;
+  const reqSeq = qrReqSeq, mode = 'netease';
   qrCreating = true;
   const box = document.getElementById('qrBox');
   const stEl = document.getElementById('qrStatus');
@@ -5256,7 +5062,8 @@ async function startQr() {
   } catch (e) {
     if (reqSeq === qrReqSeq) {
       qrRetryAfter = monoNow() + 10000;
-      box.innerHTML = '生成失败，请点击刷新';
+      box.textContent = '二维码生成失败';
+      stEl.textContent = '请检查下方软路由地址与网络，再刷新二维码。';
     }
     return;
   } finally {
@@ -5265,14 +5072,21 @@ async function startQr() {
   if (reqSeq !== qrReqSeq) return;
   if (!res || !res.ok) {
     qrRetryAfter = monoNow() + 10000;
-    box.innerHTML = esc((res && res.error) || '生成失败');
+    box.textContent = '二维码生成失败';
+    stEl.textContent = res?.error || '请检查下方软路由地址与网络，再刷新二维码。';
     return;
   }
   qrRetryAfter = 0;
-  currentQrsig = res.qrsig;
   const qrSrc = safeImg(res.qr_img || '');
-  box.innerHTML = qrSrc ? `<img src="${esc(qrSrc)}" alt="扫码">` : '二维码格式异常，请点击刷新';
-  stEl.textContent = currentQrMode === 'netease' ? '打开手机网易云音乐 App 扫一扫' : (currentQrMode === 'wx' ? '打开手机微信扫一扫' : '打开手机 QQ 扫一扫');
+  if (!res.qrsig || !qrSrc) {
+    qrRetryAfter = monoNow() + 10000;
+    box.textContent = '二维码无效';
+    stEl.textContent = '请检查网易云服务地址后刷新。';
+    return;
+  }
+  currentQrsig = res.qrsig;
+  box.innerHTML = '<img src="' + esc(qrSrc) + '" alt="网易云登录二维码">';
+  stEl.textContent = '打开手机网易云音乐 App 扫一扫';
 
   let qrBusy = false;
   const qrStartedAt = monoNow();
@@ -5298,7 +5112,7 @@ async function startQr() {
         stEl.textContent = '二维码过期了，点「刷新二维码」';
         clearInterval(qrTimer); qrTimer = null;
       } else if (chk.code === 66) {
-        stEl.textContent = mode === 'netease' ? '等待网易云音乐扫码…' : (mode === 'wx' ? '等待微信扫码…' : '等待手机 QQ 扫码…');
+        stEl.textContent = '等待网易云音乐扫码…';
       } else if (chk.code === 67) {
         stEl.textContent = '已扫码，请在手机上点确认';
       } else if (chk.code === 0) {
@@ -5309,7 +5123,7 @@ async function startQr() {
         clearInterval(qrTimer); qrTimer = null;
       }
     } catch (e) {
-      // Transient service error: retry the same QR on the next tick.
+      if (reqSeq === qrReqSeq) stEl.textContent = '网络暂时中断，正在重试…';
     } finally {
       if (reqSeq === qrReqSeq) qrController = null;
       qrBusy = false;
@@ -5737,6 +5551,7 @@ async function toggleRadioStationFav(sid) {
   }
 }
 
+const isOnlineSong = t => !!(t && !t.is_local && /^ncm:\d+$/.test(t.mid));
 function renderFav() {
   const b = document.getElementById('btnLikeList'), t = (state && !state.ambient) ? state.track : null;
   const isRadio = !!(t && t.radio_id);
@@ -5749,16 +5564,16 @@ function renderFav() {
     document.getElementById('favLbl').textContent = rLiked ? '已收藏' : '收藏';
     return;
   }
-  const qq = !!(t && t.mid && !t.is_local);
-  b.classList.toggle('liked', qq && favLiked === true);
-  b.classList.toggle('na', !qq);
+  const online = isOnlineSong(t);
+  b.classList.toggle('liked', online && favLiked === true);
+  b.classList.toggle('na', !online);
   b.classList.toggle('busy', favBusy);
-  document.getElementById('favIco').classList.toggle('f', qq && favLiked === true);
-  document.getElementById('favLbl').textContent = qq && favLiked === true ? '已喜欢' : '喜欢';
+  document.getElementById('favIco').classList.toggle('f', online && favLiked === true);
+  document.getElementById('favLbl').textContent = online && favLiked === true ? '已喜欢' : '喜欢';
   const thFav = document.getElementById('thFavBtn');
   const thFavIco = document.getElementById('thFavIco');
-  if (thFav) thFav.classList.toggle('liked', qq && favLiked === true);
-  if (thFavIco) thFavIco.classList.toggle('f', qq && favLiked === true);
+  if (thFav) thFav.classList.toggle('liked', online && favLiked === true);
+  if (thFavIco) thFavIco.classList.toggle('f', online && favLiked === true);
 }
 let favReqSeq = 0, favRetryAfter = 0, favRetryMid = '';
 async function syncFav() {   // after each status poll: the playing song's state, once per song
@@ -5768,7 +5583,7 @@ async function syncFav() {   // after each status poll: the playing song's state
     renderFav();
     return;
   }
-  const mid = t && t.mid && !t.is_local ? t.mid : '';
+  const mid = isOnlineSong(t) ? t.mid : '';
   if (mid && mid === favRetryMid && favLiked === null && monoNow() >= favRetryAfter) {
     favMid = '';
     favRetryMid = '';
@@ -5796,14 +5611,13 @@ async function toggleFav() {
     await toggleRadioStationFav(t.radio_id);
     return;
   }
-  if (!t || !t.mid || t.is_local) { favHud('先播放一首在线歌曲', false); return; }
+  if (!isOnlineSong(t)) { favHud('先播放一首网易云歌曲', false); return; }
   if (favBusy || awaitingAccount) return;
   const epoch = accountEpoch;
   const mid = t.mid, prevLiked = favLiked, want = favLiked !== true;
   ++favReqSeq;
-  const isNcm = String(mid).startsWith('ncm:');
-  const likedPl = isNcm ? myPlaylists.find(x => /^ncm:\d+$/.test(String(x.id))) : myPlaylists.find(x => String(x.id) === 'dir_201');
-  const likedPlId = likedPl ? String(likedPl.id) : (isNcm ? '' : 'dir_201');
+  const likedPl = likedPlaylist();
+  const likedPlId = likedPl && String(likedPl.id);
   favBusy = true; renderFav();
   try {
     const r = await api('/api/music/fav', { mid, on: want }, 12000);
@@ -5815,18 +5629,9 @@ async function toggleFav() {
         plTracksCache.delete(likedPlId);
         if (likedPl && typeof likedPl.count === 'number' && prevLiked !== null && prevLiked !== !!r.liked) {
           likedPl.count = Math.max(0, likedPl.count + (r.liked ? 1 : -1));
-          const cards = document.querySelectorAll('#myPlaylistChips .pl-card');
-          const idx = myPlaylists.findIndex(x => String(x.id) === likedPlId);
-          const cntEl = cards[idx] && cards[idx].querySelector('.cnt');
-          if (cntEl) cntEl.textContent = String(likedPl.count);
         }
         if (currentTab === 'liked') {
           loadLikedTab(true);
-        } else if (currentTab === 'mine' && String(selectedPlId) === likedPlId) {
-          const cards = document.querySelectorAll('#myPlaylistChips .pl-card');
-          const shelfPls = getMineShelfPlaylists();
-          const idx = shelfPls.findIndex(x => String(x.id) === likedPlId);
-          selectMyPlaylist(likedPlId, likedPl ? cleanName(likedPl.name) : '我喜欢', cards[idx >= 0 ? idx : 0]);
         }
       }
     } else {
@@ -5959,8 +5764,6 @@ document.addEventListener('keydown', e => {
   else if (document.getElementById('touchKbd').classList.contains('open')) { e.preventDefault(); closeTouchKbd(); }
 });
 
-const accAvatarInit = document.getElementById('accAvatar');
-if (accAvatarInit) accAvatarInit.src = DEFAULT_COVER;
 document.getElementById('coverImg').src = DEFAULT_COVER;
 initSingers();
 initTouchKbd();
@@ -6046,7 +5849,8 @@ let cancelActiveScrub = () => {};
   window.addEventListener('blur', endVolDrag);
 })();
 
-pollStatus(false, true);
+// A prewarmed iframe stays inert until its parent makes it visible.
+pollStatus();
 let musicStillTimer = 0, wakePollT = 0, musicPollTimer = 0, musicPollMs = 0, musicInterpTimer = 0;
 function tickMusicInterp() {
   if (!isPageActive() || !progBase.playing || seekDragging) return;
@@ -6092,11 +5896,16 @@ function syncMusicVisibility() {
     armMusicMotion();
     if (typeof armTheaterAuto === 'function') armTheaterAuto();
     wakePollT = setTimeout(() => { wakePollT = 0; if (isPageActive()) pollStatus(true); }, 16);
-    requestAnimationFrame(() => { paintProgress(progBase.el, progBase.dur); centerActiveLyric(true); });
+    requestAnimationFrame(() => {
+      paintProgress(progBase.el, progBase.dur);
+      if (theaterOpen) centerTheaterLyric(true);
+      else centerActiveLyric(true);
+    });
   } else {
     clearTimeout(musicStillTimer);
-    if (typeof thAutoTimer !== 'undefined') clearTimeout(thAutoTimer);
-    if (typeof thZenTimer !== 'undefined') clearTimeout(thZenTimer);
+    clearTimeout(thAutoTimer); thAutoTimer = 0;
+    clearTimeout(thZenTimer);
+    cancelTheaterScroll();
     volDragging = false;
     cancelSuggestWork();
     cancelLrcScroll();
@@ -6230,13 +6039,18 @@ function syncTheaterTrack() {
   }
 }
 
+function cancelTheaterScroll() {
+  if (thScrollRaf) cancelAnimationFrame(thScrollRaf);
+  thScrollRaf = 0;
+}
 function centerTheaterLyric(instant) {
+  if (!theaterOpen || !isPageActive()) return;
   const box = document.getElementById('thLyricsBox');
   if (!box) return;
   const cur = thLastActiveIdx >= 0 ? thLrcEls[thLastActiveIdx] : box.querySelector('.th-lrc-line.active');
   if (!cur || !box.clientHeight) return;
   const goal = Math.max(0, Math.min(Math.max(0, box.scrollHeight - box.clientHeight), cur.offsetTop - (box.clientHeight - cur.offsetHeight) * 0.42));
-  if (thScrollRaf) { cancelAnimationFrame(thScrollRaf); thScrollRaf = 0; }
+  cancelTheaterScroll();
   const start = box.scrollTop, delta = goal - start;
   if (Math.abs(delta) < 1) return;
   if (instant || !isPageActive() || Math.abs(delta) > 360) {
@@ -6258,12 +6072,13 @@ function renderTheaterLyrics(lines, elapsed, mid) {
   if (!box) return;
   if (!lines || !lines.length) {
     if (thRenderedCount !== 0 || thRenderedMid !== mid) {
+      cancelTheaterScroll();
       thRenderedCount = 0; thRenderedMid = mid; thLastActiveIdx = -1; thLrcEls = [];
-      box.innerHTML = `<div class="th-lrc-line active">${state && state.track ? '暂无歌词，请欣赏' : '选一首喜欢的歌开始吧'}</div>`;
+      const label = state.track?.is_live ? '实时广播' : (state.track ? '暂无歌词，请欣赏' : '选一首喜欢的歌开始吧');
+      box.innerHTML = '<div class="th-lrc-line active">' + label + '</div>';
     }
     return;
   }
-  if (mid === cachedRawLrcMid && cachedCleanLrc.length) lines = cachedCleanLrc;
   let first = false;
   if (thRenderedCount !== lines.length || thRenderedMid !== mid) {
     thRenderedCount = lines.length;
@@ -6307,19 +6122,26 @@ function onTheaterSeekTap(e) {
 function enterTheater() {
   const ov = document.getElementById('theaterOverlay');
   if (!ov || !state || !state.track || state.ambient) return;
+  cancelLrcScroll();
   theaterOpen = true;
-  clearTimeout(thAutoTimer);
+  clearTimeout(thAutoTimer); thAutoTimer = 0;
   syncTheaterTrack();
   ov.classList.add('open');
   ov.setAttribute('aria-hidden', 'false');
-  const curKey = state.track.mid || (state.track.file ? `f:${state.track.file}` : (state.track.title ? `t:${state.track.title}` : ''));
-  const lrcElapsed = progBase.playing ? Math.min(progBase.dur || Infinity, progBase.el + (monoNow() - progBase.at) / 1000) : progBase.el;
-  renderTheaterLyrics(state.lyrics || [], lrcElapsed, `${clientLSeq}:${curKey}`);
+  const lrcElapsed = repaintLyrics();
   paintProgress(lrcElapsed, progBase.dur);
   wakeTheaterControls();
 }
 
-function exitTheater() {
+function repaintLyrics() {
+  const tr = state.track;
+  const key = tr?.mid || (tr?.file ? 'f:' + tr.file : (tr?.title ? 't:' + tr.title : ''));
+  const elapsed = progBase.playing ? Math.min(progBase.dur || Infinity, progBase.el + (monoNow() - progBase.at) / 1000) : progBase.el;
+  renderLyrics(tr ? state.lyrics || [] : [], elapsed, clientLSeq + ':' + key);
+  return elapsed;
+}
+function exitTheater(repaint = true) {
+  cancelTheaterScroll();
   const ov = document.getElementById('theaterOverlay');
   theaterOpen = false;
   clearTimeout(thZenTimer);
@@ -6327,26 +6149,33 @@ function exitTheater() {
     ov.classList.remove('open', 'zen');
     ov.setAttribute('aria-hidden', 'true');
   }
+  if (repaint) {
+    repaintLyrics();
+    centerActiveLyric(true);
+  }
   armTheaterAuto();
 }
 
 function canAutoEnterTheater() {
-  if (!theaterAuto || theaterOpen || !isPageActive()) return false;
+  if (!theaterAuto || theaterOpen || !isPageActive() || document.body.classList.contains('disconnected')) return false;
   if (!state || !state.playing || !state.track || state.ambient) return false;
   if (currentTab === 'account') return false;
   const kbd = document.getElementById('touchKbd');
   const slp = document.getElementById('sleepMenu');
-  if (kbd && kbd.classList.contains('open')) return false;
+  if (currentTab === 'search' && kbd?.classList.contains('open')) return false;
   if (slp && slp.classList.contains('show')) return false;
   return true;
 }
 
-function armTheaterAuto() {
+function armTheaterAuto(reset = true) {
+  const eligible = canAutoEnterTheater();
+  if (eligible && thAutoTimer && !reset) return;
   clearTimeout(thAutoTimer);
-  if (!theaterAuto || theaterOpen) return;
+  thAutoTimer = 0;
+  if (!eligible) return;
   thAutoTimer = setTimeout(() => {
+    thAutoTimer = 0;
     if (canAutoEnterTheater()) enterTheater();
-    else if (theaterAuto && !theaterOpen && isPageActive()) armTheaterAuto();
   }, THEATER_IDLE_MS);
 }
 
@@ -6354,15 +6183,7 @@ function armTheaterAuto() {
   updateTheaterAutoBtn();
   const ov = document.getElementById('theaterOverlay');
   if (ov) {
-    ov.addEventListener('pointerdown', e => {
-      if (theaterOpen) {
-        if (!e.target.closest('button, .th-prog-track, .th-lrc-line') && ov.classList.contains('zen')) {
-          wakeTheaterControls();
-        } else {
-          wakeTheaterControls();
-        }
-      }
-    }, { passive: true });
+    ov.addEventListener('pointerdown', wakeTheaterControls, { passive: true });
   }
   for (const ev of ['pointerdown', 'touchstart', 'wheel', 'keydown']) {
     addEventListener(ev, () => { if (!theaterOpen) armTheaterAuto(); }, { capture: true, passive: true });

@@ -16,7 +16,7 @@ play_music_function_desc = {
     "function": {
         "name": "play_music",
         "description": (
-            "播放音乐、电台广播、少儿故事英语、相声评书，或控制播放（默认使用QQ音乐无损曲库，同时支持高音质网络电台、听书断点续播与U盘本地曲库），也负责睡前助眠和定时关闭。"
+            "播放音乐、电台广播、少儿故事英语、相声评书，或控制播放（在线曲库使用已配置的网易云音乐 API，同时支持高音质网络电台、听书断点续播与U盘本地曲库），也负责睡前助眠和定时关闭。"
             "当用户要求播放歌曲、歌手、'我喜欢的音乐'、'每日推荐'、'我的歌单'、U盘音乐，"
             "或要求播放广播电台/音乐电台（如中国之声、音乐之声、亚洲音乐台、怀旧金曲广播、爵士轻音乐台、天津相声广播、交通广播、香港电台等）、"
             "少儿故事与英语名著（米小圈上学记、牛津树英语、新概念英语、唐诗三百首、凯叔讲故事、成语故事、睡前故事等）、"
@@ -229,7 +229,7 @@ async def play_music(conn, song_name: str = "random", sleep_minutes=None, sleep_
                 return ActionResponse(action=Action.RESPONSE, result=msg, response=msg)
             title = res.get("title", q)
             artist = res.get("artist", "")
-            source = res.get("source", "QQ音乐")
+            source = res.get("source") or "网易云音乐"
             artist_str = f"{artist}的" if artist else ""
             return ActionResponse(
                 action=Action.RESPONSE,

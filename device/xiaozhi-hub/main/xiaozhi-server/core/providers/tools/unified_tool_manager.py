@@ -106,13 +106,13 @@ class ToolManager:
                 )
 
             # 执行工具
-            self.logger.info(f"执行工具: {resolved_name}，参数: {arguments}")
+            self.logger.info(f"执行工具: {resolved_name}")
             result = await executor.execute(self.conn, resolved_name, arguments)
-            self.logger.debug(f"工具执行结果: {result}")
+            self.logger.debug("工具执行完成")
             return result
 
         except Exception as e:
-            self.logger.error(f"执行工具 {tool_name} 时出错: {e}")
+            self.logger.error(f"执行工具 {tool_name} 时出错: {type(e).__name__}")
             return ActionResponse(action=Action.ERROR, response=str(e))
 
     def get_supported_tool_names(self) -> List[str]:

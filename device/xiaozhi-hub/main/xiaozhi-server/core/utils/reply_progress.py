@@ -168,7 +168,7 @@ def cut(conn, played_ms=None, sentence_id=None) -> None:
     heard = heard + CUT_MARK if heard else CUT_MARK
     if getattr(conn, "logger", None):
         conn.logger.bind(tag=__name__).info(
-            f"回复被打断：已播 {played / 1000:.1f}s，" + ("还没开口，这一轮不进上下文" if drop else f"上下文只记「{heard}」"))
+            f"回复被打断：已播 {played / 1000:.1f}s，" + ("还没开口，这一轮不进上下文" if drop else f"上下文保留 {len(heard)} 字"))
     with _lock:
         turn = _turns(conn).get(sid)
         if turn is None:

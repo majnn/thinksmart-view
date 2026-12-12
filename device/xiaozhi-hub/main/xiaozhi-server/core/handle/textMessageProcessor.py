@@ -25,18 +25,18 @@ class TextMessageProcessor:
                 message_type = msg_json.get("type")
 
                 # 记录日志
-                conn.logger.bind(tag=TAG).info(f"收到{message_type}消息：{message}")
+                conn.logger.bind(tag=TAG).info(f"收到设备消息：{len(message)} 字")
 
                 # 获取并执行处理器
                 handler = self.registry.get_handler(message_type)
                 if handler:
                     await handler.handle(conn, msg_json)
                 else:
-                    conn.logger.bind(tag=TAG).error(f"收到未知类型消息：{message}")
+                    conn.logger.bind(tag=TAG).error(f"收到未知类型消息：{len(message)} 字")
             # 处理纯数字消息（不回显原始负载）
             elif isinstance(msg_json, int):
-                conn.logger.bind(tag=TAG).info(f"收到数字消息：{msg_json}")
+                conn.logger.bind(tag=TAG).info("收到数字消息")
 
         except json.JSONDecodeError:
             # 非JSON消息截断记日志并忽略，避免回显任意负载
-            conn.logger.bind(tag=TAG).error(f"解析到错误的消息：{str(message)[:160]}")
+            conn.logger.bind(tag=TAG).error(f"解析到错误的消息：{len(message)} 字")

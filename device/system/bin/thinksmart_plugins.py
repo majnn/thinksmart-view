@@ -49,7 +49,7 @@ CORE_LOCKED = (
     {'id': 'display', 'name': '屏幕显示与触控守护', 'desc': 'Weston 合成器、WebKit 容器、光感调光与重力转屏'},
     {'id': 'admin', 'name': '统一管理后台与门控反代', 'desc': '局域网/隧道管理入口及密码与外网安全门控'},
     {'id': 'desktop_ui', 'name': '桌面天气与月历', 'desc': '主页实时天气预报与右侧月历卡片（常驻以保持桌面统一视觉）'},
-    {'id': 'qqmusic', 'name': 'QQ 音乐与广播电台', 'desc': '无损音乐、广播电台、U 盘曲库与助眠声景引擎（常驻保护）'},
+    {'id': 'qqmusic', 'name': '网易云音乐与广播电台', 'desc': '无损音乐、广播电台、U 盘曲库与助眠声景引擎（常驻保护）'},
     {'id': 'messages', 'name': '家庭留言与语音传话', 'desc': '手机与屏幕双向留言、日程提醒与到家播报（常驻保护）'},
 )
 
@@ -206,7 +206,7 @@ PLUGIN_SPECS = (
         'kind': 'feature',
         'group': 'focus_sleep',
         'name': '助眠睡眠',
-        'desc': '自然声、白噪音、QQ 助眠歌单、夜间画面与温柔叫醒',
+        'desc': '自然声、白噪音、夜间画面与温柔叫醒',
         'scope': 'feature',
         'units': (),
         'est_mb': 0,

@@ -470,7 +470,7 @@ class AdminHandler:
         try:
             text = await self._blocking_media(_run_kiosk_asr, pcm, in_rate)
         except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"/kiosk/asr 识别失败: {e}")
+            self.logger.bind(tag=TAG).warning(f"/kiosk/asr 识别失败: {type(e).__name__}")
             return self._error("语音识别服务暂时不可用", 502)
         if text is None:
             return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
@@ -492,7 +492,7 @@ class AdminHandler:
         except NotImplementedError:
             return self._error("当前语音合成不支持整句合成", 501)
         except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"/kiosk/tts 合成失败: {e}")
+            self.logger.bind(tag=TAG).warning(f"/kiosk/tts 合成失败: {type(e).__name__}")
             pcm = None
         if not pcm:
             return self._error("合成失败，请检查语音合成服务能否访问", 502)

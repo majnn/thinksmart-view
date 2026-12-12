@@ -227,7 +227,7 @@ def correct_and_record(conn, raw_text):
     try:
         fixed = apply_corrections(content, corrections_of(getattr(conn, "config", None)))
     except Exception as e:  # 纠错出错不能连累整句识别
-        logger.bind(tag=TAG).warning(f"识别后纠错失败，使用原文: {e}")
+        logger.bind(tag=TAG).warning(f"识别后纠错失败，使用原文: {type(e).__name__}")
         fixed = content
     record(getattr(conn, "device_id", ""), content, fixed)
     if isinstance(raw_text, dict):

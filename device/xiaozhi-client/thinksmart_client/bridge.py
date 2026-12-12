@@ -492,7 +492,7 @@ def _norm_ambient_arg(raw, default: str = '', allow_recipes: bool = True) -> str
 MUSIC_TOOLS = [
     {
         'name': 'self.music.play',
-        'description': '播放 QQ 音乐、广播电台（中国之声/音乐之声/天津相声广播/呼市交通广播/香港电台等）、少儿故事英语、相声评书、U 盘曲库，或开启/退出睡前睡眠模式(sleep / stop_sleep)及助眠音定时。',
+        'description': '播放网易云音乐、广播电台（中国之声/音乐之声/天津相声广播/呼市交通广播/香港电台等）、少儿故事英语、相声评书、U 盘曲库，或开启/退出睡前睡眠模式(sleep / stop_sleep)及助眠音定时。',
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -1421,8 +1421,8 @@ def _call_music_fav_or_status(act: str) -> str:
         state_lbl = '正在播放' if st.get('playing') else ('已暂停' if st.get('paused') else '当前曲目')
         who = f'{singer}的《{title}》' if singer else f'《{title}》'
         return json.dumps({'ok': True, 'playing': bool(st.get('playing')), 'paused': bool(st.get('paused')), 'track': trk, 'message': f'{state_lbl}：{who}'}, ensure_ascii=False)
-    if not mid or not re.fullmatch(r'[0-9A-Za-z]{6,24}', mid):
-        return json.dumps({'ok': False, 'error': '当前没有正在播放可收藏的 QQ 音乐歌曲'}, ensure_ascii=False)
+    if not re.fullmatch(r'ncm:[0-9]{1,20}', mid):
+        return json.dumps({'ok': False, 'error': '当前没有正在播放的网易云歌曲可供收藏'}, ensure_ascii=False)
     on_flag = (act != 'unfav')
     res_raw = _call_qqmusic_api('/api/music/fav', {'mid': mid, 'on': on_flag})
     try:

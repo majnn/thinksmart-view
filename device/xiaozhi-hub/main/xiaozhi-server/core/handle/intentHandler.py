@@ -68,7 +68,7 @@ async def check_direct_exit(conn: "ConnectionHandler", text):
         except Exception:
             pass
     if text in norm_set:
-        conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {text}")
+        conn.logger.bind(tag=TAG).info(f"识别到明确的退出命令: {len(text or '')} 字")
         conn.client_abort = False
         conn.sentence_id = str(uuid.uuid4().hex)
         await send_stt_message(conn, text)
@@ -90,7 +90,7 @@ async def analyze_intent_with_llm(conn: "ConnectionHandler", text):
         intent_result = await conn.intent.detect_intent(conn, dialogue.dialogue, text)
         return intent_result
     except Exception as e:
-        conn.logger.bind(tag=TAG).error(f"意图识别失败: {str(e)}")
+        conn.logger.bind(tag=TAG).error(f"意图识别失败: {type(e).__name__}")
 
     return None
 
@@ -157,7 +157,7 @@ async def process_intent_result(
                     except Exception as e:
                         if reply_future is not None:
                             reply_future.cancel()
-                        conn.logger.bind(tag=TAG).error(f"LLM生成回复失败: {e}")
+                        conn.logger.bind(tag=TAG).error(f"LLM生成回复失败: {type(e).__name__}")
                         response = None
                     if conn.client_abort or conn.sentence_id != sid or turn_gen.stale(conn, gen):
                         return
@@ -228,7 +228,7 @@ async def process_intent_result(
                 except Exception as e:
                     if call_future is not None:
                         call_future.cancel()
-                    conn.logger.bind(tag=TAG).error(f"工具调用失败: {e}")
+                    conn.logger.bind(tag=TAG).error(f"工具调用失败: {type(e).__name__}")
                     result = ActionResponse(
                         action=Action.ERROR, result="工具调用超时，请一会再试下哈", response="工具调用超时，请一会再试下哈"
                     )
@@ -258,7 +258,7 @@ async def process_intent_result(
                         except Exception as e:
                             if reply_future is not None:
                                 reply_future.cancel()
-                            conn.logger.bind(tag=TAG).error(f"LLM生成回复失败: {e}")
+                            conn.logger.bind(tag=TAG).error(f"LLM生成回复失败: {type(e).__name__}")
                             llm_result = text
                         if llm_result is None:
                             llm_result = text
@@ -299,7 +299,7 @@ async def process_intent_result(
             return True
         return False
     except (json.JSONDecodeError, TypeError, KeyError) as e:
-        conn.logger.bind(tag=TAG).error(f"处理意图结果时出错: {e}")
+        conn.logger.bind(tag=TAG).error(f"处理意图结果时出错: {type(e).__name__}")
         return False
 
 

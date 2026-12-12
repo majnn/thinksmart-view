@@ -195,7 +195,7 @@ flowchart LR
         Hub["xiaozhi-hub (:16688 / :16689)<br/>原生合入 64kbps Opus / 流式快切 TTS / 本地离线 ASR"]
         Overlay["home_overlay.js + kiosk_overlay.js<br/>顶部灵动胶囊 + 11 类富媒体卡片 + 子页常驻秒切"]
         Home["thinksmart-home (:8095)<br/>主页 / 多城天气预热 / 法定节假日日历 / 闹钟留言 / 倒数日"]
-        Music["thinksmart-qqmusic (:8091)<br/>QQ音乐 SQ 无损 + 76 电台/听书 + 双层助眠声景"]
+        Music["thinksmart-qqmusic (:8091)<br/>网易云音乐 API + 电台/听书 + 双层助眠声景"]
         Monitor["thinksmart-monitor (:8092)<br/>Nezha 实时探针看板 + 月流量账本"]
         Intercom["thinksmart-intercom (:8093 / :18091)<br/>S5KC505A 可视对讲 + /admin/ /tutor/ /study/ 门卫反代"]
         Tutor["thinksmart-tutor (:8096 常驻)<br/>AI 黑板微课 / 手机拍题 / 高拍仪静默伴写 / 中英听写"]
@@ -235,6 +235,10 @@ flowchart LR
 | [`mac-companion/`](mac-companion/) | Apple Silicon Mac 选配算力端 | `MLX` 本地 `Qwen3-ASR` + `Qwen3-TTS` 多风格流式语音克隆与 `Qwen3.5-9B` 端到端加密伴学视觉桥接 |
 
 ---
+
+## 网易云音乐连接
+
+在线曲库只使用网易云音乐。打开音乐页的账号设置，填写局域网内网易云音乐 API 的地址，再按需扫码。ThinkSmart View 调用这台 API 服务；播放器、U 盘播放、非 QQ 广播和助眠控制仍在设备本地。旧版服务名和本机音乐接口保留，便于升级时维持设备兼容。
 
 ## 日常开发同步与整机备份命令速查
 

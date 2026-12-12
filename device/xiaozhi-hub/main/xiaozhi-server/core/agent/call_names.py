@@ -339,7 +339,7 @@ async def _fill_cache(conn: "ConnectionHandler", text: str) -> None:
                 _put_mem_cache(key, packets)
                 await asyncio.to_thread(_save_cached, key, packets)
         except Exception as e:
-            conn.logger.bind(tag=TAG).warning(f"缓存呼名回复的音频失败: {e}")
+            conn.logger.bind(tag=TAG).warning(f"缓存呼名回复的音频失败: {type(e).__name__}")
         finally:
             if _filling.get(key) is task:
                 _filling.pop(key, None)
@@ -476,7 +476,7 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
             if n == 0:
                 await _speak(conn, plain_text, "请说出要录入的模型称呼", record_dialogue=False)
                 return None
-            conn.logger.bind(tag=TAG).info(f"呼名录入 第 {n}/{total} 遍：{plain_text}")
+            conn.logger.bind(tag=TAG).info(f"呼名录入 第 {n}/{total} 遍：{len(plain_text or '')} 字")
             await _speak(conn, plain_text, f"收到第 {n} 遍" if n < total else "录好了，请到管理后台确认", record_dialogue=False)
             return None
 
@@ -503,12 +503,12 @@ async def handle_call_name(conn: "ConnectionHandler", text: str):
             return json.dumps({"speaker": speaker_tag, "content": rest}, ensure_ascii=False) if speaker_tag else rest
         return text
     if rest:
-        conn.logger.bind(tag=TAG).info(f"呼名 {model}：去掉称呼后交给模型：{rest}")
+        conn.logger.bind(tag=TAG).info(f"呼名 {model}：去掉称呼后交给模型：{len(rest or '')} 字")
         return json.dumps({"speaker": speaker_tag, "content": rest}, ensure_ascii=False) if speaker_tag else rest
 
     reply = reply_text(cfg)
     if not await _speak(conn, plain_text, reply, cache=True):
         conn.logger.bind(tag=TAG).warning("呼名：TTS 尚未就绪，无法回复，按普通对话处理")
         return text
-    conn.logger.bind(tag=TAG).info(f"呼名 {model}：只有称呼，直接回复：{reply[:60]}")
+    conn.logger.bind(tag=TAG).info(f"呼名 {model}：只有称呼，直接回复：{len(reply)} 字")
     return None
