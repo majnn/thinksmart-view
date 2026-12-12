@@ -666,6 +666,37 @@ def stop_proc(proc: subprocess.Popen) -> None:
                 pass
 
 
+class RestartBackoff:
+    """Retry real short-lived failures, not normal yields or compositor changes."""
+    DELAYS = (1, 2, 4, 8, 15, 30, 60)
+    STABLE_SECONDS = 30.0
+
+    def __init__(self):
+        self.streak = 0
+        self.total_failures = 0
+
+    def wait(self, stop, launch_ino, reason, *, expected=False, uptime=0.0):
+        inode = wayland_inode()
+        if expected or (inode and inode != launch_ino) or uptime >= self.STABLE_SECONDS:
+            self.streak = 0
+            stop.wait(0.12)
+            return
+        self.streak += 1
+        self.total_failures += 1
+        delay = self.DELAYS[min(self.streak, len(self.DELAYS)) - 1]
+        log(f"uxplay early failure ({reason}, uptime={uptime:.1f}s, "
+            f"consecutive={self.streak}, total={self.total_failures}); retry in {delay}s")
+        # A replacement compositor can make a retry viable before the timer expires.
+        deadline = time.monotonic() + delay
+        while (left := deadline - time.monotonic()) > 0:
+            if stop.wait(min(2.0, left)):
+                return
+            inode = wayland_inode()
+            if inode and inode != launch_ino:
+                self.streak = 0
+                return
+
+
 def main() -> int:
     # Startup failsafe & multi-core IRQ/RPS/Weston tuning
     if MIRROR_FLAG_PATH.exists() or MIRROR_FLAG_PATH.is_symlink():
@@ -690,7 +721,7 @@ def main() -> int:
     launch_ino = 0
     turbo_active = False
     turbo_pid = 0
-    short_failures = 0
+    backoff = RestartBackoff()
 
     def enter_mirror_turbo(uxplay_pid: int = 0) -> None:
         nonlocal turbo_active, turbo_pid
@@ -763,16 +794,20 @@ def main() -> int:
             expected_restart = False
             _yield_flag_path().unlink(missing_ok=True)
             log(f"launching {UXPLAY_BIN} (Adreno 506 GPU viewport + ARM64 NEON + VSync 30fps)")
-            proc = subprocess.Popen(
-                cmd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                bufsize=1,
-                env=env,
-            )
+            try:
+                proc = subprocess.Popen(
+                    cmd,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT,
+                    text=True,
+                    encoding="utf-8",
+                    errors="replace",
+                    bufsize=1,
+                    env=env,
+                )
+            except OSError as exc:
+                backoff.wait(shutdown_event, launch_ino, f"spawn errno={exc.errno}")
+                continue
             current_proc = proc
             if shutting_down:
                 stop_proc(proc)
@@ -801,7 +836,8 @@ def main() -> int:
                     break
 
                 if "Error communicating with the wayland server" in line or "Error communicating with wayland" in line:
-                    expected_restart = True
+                    # A new Wayland socket resets the backoff; errors on the same
+                    # socket must not bypass it and respawn every 120 ms.
                     log("lost the Wayland connection -> restarting uxplay")
                     if audio_active:
                         audio_active = False
@@ -880,16 +916,11 @@ def main() -> int:
             set_audio_active(False)
             exit_mirror_turbo()
             if not shutting_down:
-                cur_ino = wayland_inode()
-                display_changed = bool(cur_ino and cur_ino != launch_ino)
-                if expected_restart or display_changed or INTERCOM_FLAG_PATH.exists() or time.monotonic() - started_at >= 30:
-                    short_failures = 0
-                    delay = 0.12
-                else:
-                    short_failures = min(short_failures + 1, 5)
-                    delay = min(2 ** (short_failures - 1), 15)
-                    log(f"uxplay exited early (rc={rc}); retrying in {delay}s (failure {short_failures})")
-                shutdown_event.wait(delay)
+                backoff.wait(
+                    shutdown_event, launch_ino, f"rc={rc}",
+                    expected=expected_restart or INTERCOM_FLAG_PATH.exists(),
+                    uptime=time.monotonic() - started_at,
+                )
     finally:
         if current_proc is not None:
             stop_proc(current_proc)

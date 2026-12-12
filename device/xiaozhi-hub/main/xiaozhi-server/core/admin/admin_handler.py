@@ -1090,8 +1090,13 @@ class AdminHandler:
             or "Origin" in request.headers
         ):
             return self._error("仅限本机内部服务调用", 403)
-        from core.agent import asr_text
         from core.agent.call_names import learner
+
+        # 试录每两秒轮询；只读内存里的进度，不扫配置、更新状态或诊断记录。
+        if request.query.get("scope") == "call-learning":
+            return self._json({"ok": True, "call_learning": learner.status()})
+
+        from core.agent import asr_text
 
         merged_d = await self._blocking(self._merged_ro)
         st_d = await self._blocking(collect_status, self.config, merged_d)

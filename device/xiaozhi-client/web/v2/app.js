@@ -761,10 +761,14 @@ function dayText(t) {
   const days = Math.round((new Date(d.getFullYear(), d.getMonth(), d.getDate()) - today) / 86400000);
   return { '-1': '昨天', 0: '今天', 1: '明天', 2: '后天' }[days] || `${d.getMonth() + 1}月${d.getDate()}日 星期${WEEK[d.getDay()]}`;
 }
+// A page-local identity, not an authentication token. Keep the kiosk usable on older WebKit.
+const pttPage = window.crypto?.getRandomValues
+  ? Array.from(window.crypto.getRandomValues(new Uint32Array(4)), n => n.toString(16).padStart(8, '0')).join('')
+  : Date.now().toString(36) + Math.random().toString(36).slice(2);
 let holdTimer = null, pttSeq = 0, pttCurSeq = 0;
 function cancelMicHold() {
   if (holdTimer) { clearTimeout(holdTimer); holdTimer = null; }
-  if (ui.ptt) { const s = pttCurSeq; pttEnd(); post('/api/ptt/stop', { seq: s }); }
+  if (ui.ptt) release();
 }
 function renderAlarms() {
   const a = ui.alarms;
@@ -1942,7 +1946,7 @@ const handlers = {
   snapshot(s) {
     if (ui.build && s.build && s.build !== ui.build) return location.reload();   // client restarted (deployed)
     ui.build = s.build;
-    pttEnd();
+    cancelMicHold();
     saveBotTools(ui.thread.messages);
     restoreBotTools(s.thread && s.thread.messages);
     ui.status = s.status; ui.models = server.models = s.models; ui.thread = server.thread = s.thread;
@@ -2165,7 +2169,7 @@ function connectEvents() {
 
 /* ---- buttons ---- */
 function post(path, body) {
-  const opts = { method: 'POST' };
+  const opts = { method: 'POST', keepalive: path === '/api/ptt/stop' };
   if (body) Object.assign(opts, { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
   return fetch(path, opts).catch(() => toast('客户端没有响应', 'error'));
 }
@@ -2182,6 +2186,7 @@ function pttEnd() {
   renderStatus();
 }
 addEventListener('blur', cancelMicHold);
+addEventListener('pagehide', cancelMicHold);
 document.addEventListener('visibilitychange', () => { if (document.hidden) cancelMicHold(); });
 $('btnMic').addEventListener('pointerdown', e => {
   if (e.isPrimary === false || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -2193,7 +2198,7 @@ $('btnMic').addEventListener('pointerdown', e => {
     holdTimer = null;
     pttCurSeq = ++pttSeq;
     pttStart();
-    post('/api/ptt/start', { seq: pttCurSeq });
+    post('/api/ptt/start', { page: pttPage, seq: pttCurSeq });
   }, 350);
 });
 function release() {
@@ -2204,7 +2209,7 @@ function release() {
   } else if (ui.ptt) {
     const s = pttCurSeq;
     pttEnd();
-    post('/api/ptt/stop', { seq: s });
+    post('/api/ptt/stop', { page: pttPage, seq: s });
   }
 }
 $('btnMic').addEventListener('pointerup', release);

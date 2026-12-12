@@ -27,6 +27,8 @@ from core.providers.tts.default import DefaultTTS
 from concurrent.futures import ThreadPoolExecutor
 from core.utils.dialogue import Message, Dialogue
 from core.providers.asr.dto.dto import InterfaceType
+from core.providers.asr.base import send_vad_event
+from core.utils.audio_inbox import AudioInbox
 from core.handle.textHandle import handleTextMessage
 from core.providers.tools.unified_tool_handler import UnifiedToolHandler
 from plugins_func.loadplugins import auto_import_modules
@@ -191,6 +193,7 @@ class ConnectionHandler:
         self.first_activity_time = 0.0  # 记录首次活动的时间（毫秒）
         self.last_activity_time = 0.0  # 统一的活动时间戳（毫秒）
         self.vad_last_voice_time = 0.0  # 记录用户最后一次说话的时间（毫秒）
+        self.vad_silent_samples = 0
         self.client_voice_stop = False
         self.last_is_voice = False
 
@@ -201,7 +204,7 @@ class ConnectionHandler:
         self._asr_audio_bytes = 0
         self._asr_audio_len = 0
         self._asr_voiced_bytes = 0
-        self.asr_audio_queue = queue.Queue()
+        self.asr_audio_queue = queue.Queue(maxsize=AudioInbox.LIVE_FRAMES + 1)
         self.current_speaker = None  # 存储当前说话人
         self.introduced_speakers = set()  # 已"首次引入"的说话人，控制只在首轮带名字
         self.system_introduced_speakers = set()  # 已在 system 注入过身份的说话人，控制 system 身份只首轮出现
@@ -398,9 +401,6 @@ class ConnectionHandler:
         # 不需要绑定，继续处理消息
 
         if isinstance(message, (bytes, bytearray)):
-            if self.vad is None or self.asr is None:
-                return
-
             # 处理来自MQTT网关的音频包
             if self.conn_from_mqtt_gateway and len(message) >= 16:
                 handled = await self._process_mqtt_audio_message(message)
@@ -413,7 +413,7 @@ class ConnectionHandler:
             else:
                 pcm_frame = self._decode_opus_packet(message)
             if pcm_frame:
-                self.asr_audio_queue.put(pcm_frame)
+                self.audio_inbox.put(self, pcm_frame)
         elif isinstance(message, str):
             await handleTextMessage(self, message)
 
@@ -444,7 +444,7 @@ class ConnectionHandler:
             if timestamp > 0 and self.client_aec:
                 pcm_frame = self._apply_aec(timestamp, pcm_frame)
 
-            self.asr_audio_queue.put(pcm_frame)
+            self.audio_inbox.put(self, pcm_frame)
             return True
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"解析WebSocket音频包失败: {e}")
@@ -924,6 +924,7 @@ class ConnectionHandler:
         """在后台初始化配置和组件（完全不阻塞主循环）"""
         self._components_ready = threading.Event()
         try:
+            self.audio_inbox = AudioInbox(send_vad_event)
             self.need_bind = False
             self.bind_completed_event.set()
             self.executor.submit(self._initialize_components)
@@ -1851,6 +1852,8 @@ class ConnectionHandler:
         if getattr(self, "_closed", False):
             return
         self._closed = True
+        if hasattr(self, "audio_inbox"):
+            self.audio_inbox.reset(self)
         try:
             if getattr(self, "mcp_client", None) and hasattr(self.mcp_client, "cancel_all_pending"):
                 self.mcp_client.cancel_all_pending(ConnectionError("连接已关闭"))
@@ -2019,6 +2022,8 @@ class ConnectionHandler:
         重置所有音频相关状态(VAD + ASR)
         """
         # Reset VAD states
+        if hasattr(self, "audio_inbox"):
+            self.audio_inbox.reset(self)
         self.client_audio_buffer.clear()
         self.client_have_voice = False
         self.client_voice_stop = False
@@ -2026,6 +2031,7 @@ class ConnectionHandler:
         self.client_voice_window.clear()
         self.last_is_voice = False
         self.vad_last_voice_time = 0.0
+        self.vad_silent_samples = 0
 
         # Clear ASR buffers
         self.asr_audio.clear()

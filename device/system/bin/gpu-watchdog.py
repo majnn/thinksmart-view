@@ -93,11 +93,11 @@ def main():
 
 def _watch(kmsg, sel):
     last_restart = None
-    fault_at = None
+    recover_at = None
     deferred_logged = False
     pending = b''
     while True:
-        timeout = None if fault_at is None else max(0, fault_at + SETTLE - time.monotonic())
+        timeout = None if recover_at is None else max(0, recover_at - time.monotonic())
         if sel.select(timeout):
             try:
                 chunk = os.read(kmsg.stdout.fileno(), 65536)
@@ -120,22 +120,22 @@ def _watch(kmsg, sel):
                 line = raw.decode('utf-8', errors='replace')
                 if FAULT.search(line):
                     log(f'GPU fault: {line.strip()[:160]}')
-                    if fault_at is None:
-                        fault_at = time.monotonic()
+                    if recover_at is None:
+                        # Coalesce a burst without losing a new hang during the cooldown.
+                        recover_at = time.monotonic() + SETTLE
+                        if last_restart is not None:
+                            recover_at = max(recover_at, last_restart + MIN_GAP)
         # Busy kernel output must not starve a pending recovery deadline.
-        if fault_at is None or time.monotonic() < fault_at + SETTLE:
+        if recover_at is None or time.monotonic() < recover_at:
             continue
         if any(os.path.exists(p) for p in OVERLAY_FLAGS):
             if not deferred_logged:
                 log('overlay active (call/mirroring), deferring kiosk browser restart')
                 deferred_logged = True
-            fault_at = time.monotonic()
+            recover_at = time.monotonic() + SETTLE
             continue
         deferred_logged = False
-        fault_at = None
-        if last_restart is not None and time.monotonic() - last_restart < MIN_GAP:
-            log('restarted less than a minute ago, leaving it')
-            continue
+        recover_at = None
         old_pids = _kiosk_pids()
         # Resume any SIGSTOP'd WebKit/kiosk processes first so SIGTERM takes effect immediately and leaves no orphans
         try:

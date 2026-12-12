@@ -383,12 +383,18 @@ def make_app(client: Client, display_ctl=None):
 
     def ptt_action(coro_fn):
         async def handler(request):
-            seq = None
+            seq, page = None, ''
             if request.body_exists:
-                body, _ = await _json_dict(request)
-                if isinstance(body, dict) and type(body.get('seq')) is int:
-                    seq = body['seq']
-            asyncio.create_task(coro_fn(seq))
+                body, error = await _json_dict(request)
+                if error is not None:
+                    return error
+                seq, page = body.get('seq'), body.get('page', '')
+                if (type(seq) is not int or not 0 < seq <= 2**53 - 1
+                        or not isinstance(page, str) or len(page) > 64):
+                    return web.json_response({'ok': False, 'error': '无效的按键序号'}, status=400)
+            if seq is None and getattr(client, '_ptt_active', None) not in (None, ('', None)):
+                return web.json_response({'ok': False, 'error': '按键会话已变更'}, status=409)
+            asyncio.create_task(coro_fn(seq, page))
             return web.json_response({'ok': True})
         return handler
 

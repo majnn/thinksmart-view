@@ -140,10 +140,13 @@ class VADProvider(VADProviderBase):
                     conn.client_voice_window.count(True) >= self.frame_window_threshold
                 )
 
-                # 如果之前有声音，但本次没有声音，且与上次有声音的时间差已经超过了静默阈值，则认为已经说完一句话
-                if conn.client_have_voice and not client_have_voice:
-                    stop_duration = time.time() * 1000 - conn.vad_last_voice_time
-                    if stop_duration >= self.silence_threshold_ms:
+                # 每次只累计 Silero 已处理的 512 个采样点。预卷突发、网络抖动和
+                # 推理卡顿都不算静音；保留墙钟时间供回复回声判断使用。
+                if is_voice:
+                    conn.vad_silent_samples = 0
+                elif conn.client_have_voice:
+                    conn.vad_silent_samples = getattr(conn, "vad_silent_samples", 0) + 512
+                    if not client_have_voice and conn.vad_silent_samples >= self.silence_threshold_ms * 16:
                         conn.client_voice_stop = True
                 if client_have_voice:
                     if is_voice or not conn.client_have_voice:

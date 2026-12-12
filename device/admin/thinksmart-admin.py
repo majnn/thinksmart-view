@@ -2240,6 +2240,26 @@ def _resolve_call_entry(raw_k: str) -> str:
     return ''
 
 
+def _voice_reload_sections(before: dict, after: dict) -> list[str]:
+    """只重建依赖发生变化的当前引擎；其余标量由 Hub 做字典同步。"""
+    def active(cfg, section):
+        name = (cfg.get('selected_module') or {}).get(section)
+        return name, (cfg.get(section) or {}).get(name)
+
+    sections = []
+    shared = before.get('delete_audio', True) != after.get('delete_audio', True)
+    if (shared or active(before, 'TTS') != active(after, 'TTS')
+            or before.get('tts_timeout', 15) != after.get('tts_timeout', 15)):
+        sections.append('TTS')
+    if (shared or active(before, 'ASR') != active(after, 'ASR')
+            or (before.get('asr_hotwords') or []) != (after.get('asr_hotwords') or [])):
+        sections.append('ASR')
+    for key in after:
+        if key not in ('TTS', 'ASR', 'selected_module') and before.get(key) != after[key]:
+            sections.append(key)
+    return sections
+
+
 def _normalize_call_learning(ln: dict) -> dict:
     if not isinstance(ln, dict):
         return {'active': False, 'target': None, 'left': 0, 'need': 3, 'got': [], 'samples': [], 'remaining': 0, 'seconds_left': 0}
@@ -2484,14 +2504,14 @@ def _sqlite_read_memory(db_path: Path, pref_dev: str = '') -> dict:
     try:
         con = sqlite3.connect(f'file:{db_path}?mode=ro', uri=True, timeout=2.0)
         try:
-            rows = con.execute('SELECT device, summary, version, source, updated FROM device_memory ORDER BY updated DESC').fetchall()
+            chosen = con.execute(
+                'SELECT device, summary, version, source, updated FROM device_memory '
+                "ORDER BY CASE WHEN ? != '' AND device = ? THEN 0 "
+                "WHEN instr(device, 'selftest') = 0 THEN 1 ELSE 2 END, updated DESC LIMIT 1",
+                (pref_dev, pref_dev),
+            ).fetchone()
         finally:
             con.close()
-        chosen = None
-        if pref_dev:
-            chosen = next((r for r in rows if r[0] == pref_dev), None)
-        if chosen is None:
-            chosen = next((r for r in rows if 'selftest' not in str(r[0])), None) or (rows[0] if rows else None)
         if chosen:
             return {'device': str(chosen[0]), 'summary': str(chosen[1] or ''), 'version': int(chosen[2] or 0),
                     'source': str(chosen[3] or ''), 'updated': chosen[4]}
@@ -2558,6 +2578,9 @@ class Admin:
         self.open_ws = set()
         self.open_clash_reqs = set()
         self.page_cache = {}
+        self._settings_read = None
+        self._aux_status = None
+        self._aux_expiry = None
         self.last_active_mono = time.monotonic()
         with contextlib.suppress(OSError):
             self._read_ui('index.html')
@@ -3431,7 +3454,8 @@ class Admin:
                     failed = [f"{k}: {v.get('error')}" for k, v in res.items() if isinstance(v, dict) and v.get('failed')]
                     if failed:
                         return '配置已保存，但热加载提示：' + '；'.join(failed)
-                    return '已保存并热生效'
+                    notes = [str(v['note']) for v in res.values() if isinstance(v, dict) and v.get('note')]
+                    return '；'.join(dict.fromkeys(notes)) or '已保存并热生效'
         except Exception:
             pass
         return '已保存（小智网关下次连接或启动时生效）'
@@ -3491,7 +3515,7 @@ class Admin:
         first = cands[0]
         return first, (Path(first) if os.path.isabs(first) else (HUB_DIR / first))
 
-    def _read_settings_sync(self) -> dict:
+    def _read_settings_sync(self, probe_info: dict) -> dict:
         with self.cfg_lock:
             merged, _custom = load_hub_configs()
             sel = merged.get('selected_module') if isinstance(merged.get('selected_module'), dict) else {}
@@ -3999,6 +4023,9 @@ class Admin:
             qq_disk_cfg = read_json(QQ_CFG_DIR / 'config.json', {})
             if not isinstance(qq_disk_cfg, dict):
                 qq_disk_cfg = {}
+            # 同一次读取给探针提供端口及播放模式，不再重复解析 YAML 和播放器配置。
+            probe_info.update(hub=self._hub_reload_url(merged),
+                              radio=qq_disk_cfg.get('radio_audio_mode'), mode=qq_disk_cfg.get('play_mode'))
             ncm_profile = qq_disk_cfg.get('netease_profile')
             if not isinstance(ncm_profile, dict):
                 ncm_profile = {}
@@ -4132,13 +4159,18 @@ class Admin:
                 'summary': summary,
             }
 
-    async def _full_settings(self) -> dict:
-        snap = await asyncio.get_running_loop().run_in_executor(None, self._read_settings_sync)
-        qq_cfg_disk = await asyncio.get_running_loop().run_in_executor(None, read_json, QQ_CFG_DIR / 'config.json', {})
-        disk_rmode = str((qq_cfg_disk.get('radio_audio_mode') if isinstance(qq_cfg_disk, dict) else '') or 'hifi')
+    def _expire_aux_status(self):
+        self._aux_status = None
+        self._aux_expiry = None
+
+    async def _full_settings(self, *, quick_action=False) -> dict:
+        loop = asyncio.get_running_loop()
+        info = {}
+        snap = await loop.run_in_executor(None, self._read_settings_sync, info)
+        disk_rmode = str(info['radio'] or 'hifi')
         if disk_rmode not in ('hifi', 'voice', 'raw'):
             disk_rmode = 'hifi'
-        disk_pmode = str((qq_cfg_disk.get('play_mode') if isinstance(qq_cfg_disk, dict) else '') or 'loop')
+        disk_pmode = str(info['mode'] or 'loop')
         if disk_pmode not in ('loop', 'shuffle', 'single'):
             disk_pmode = 'loop'
         default_sleep_sounds = [
@@ -4228,8 +4260,7 @@ class Admin:
 
         async def _probe_memory():
             with contextlib.suppress(Exception):
-                merged_m, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
-                mem_u = self._hub_reload_url(merged_m).replace('/kiosk/internal/reload', '/kiosk/internal/memory')
+                mem_u = info['hub'].replace('/kiosk/internal/reload', '/kiosk/internal/memory')
                 async with self.sess.get(mem_u, headers={'X-TS-Internal-Reload': '1'}, timeout=aiohttp.ClientTimeout(total=1.5)) as r:
                     if r.status == 200:
                         mj = json.loads((await read_resp_bounded(r, 131072)).decode('utf-8'))
@@ -4372,8 +4403,7 @@ class Admin:
 
         async def _probe_diag():
             with contextlib.suppress(Exception):
-                merged_d, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
-                diag_u = self._hub_diag_url(merged_d)
+                diag_u = info['hub'].replace('/kiosk/internal/reload', '/kiosk/internal/diag')
                 async with self.sess.get(diag_u, headers={'X-TS-Internal-Reload': '1'}, timeout=aiohttp.ClientTimeout(total=1.5)) as rd:
                     if rd.status == 200:
                         dj = json.loads((await read_resp_bounded(rd, 131072)).decode('utf-8'))
@@ -4404,8 +4434,10 @@ class Admin:
 
         async def _probe_study():
             got_focus_inline = False
+            study_reachable = False
             with contextlib.suppress(Exception):
                 async with self.sess.get(STUDY_API + '/api/study', timeout=aiohttp.ClientTimeout(total=0.9)) as rs:
+                    study_reachable = True
                     if rs.status == 200:
                         sj = json.loads((await read_resp_bounded(rs, 32768)).decode('utf-8'))
                         if isinstance(sj, dict):
@@ -4470,7 +4502,7 @@ class Admin:
                                     'focus_sessions': _int_or(foc.get('sessions', td.get('focus_sessions')), 0, 0, 999),
                                     'focus_minutes': _int_or(foc.get('minutes', td.get('focus_minutes')), 0, 0, 9999),
                                 }
-            if not got_focus_inline:
+            if study_reachable and not got_focus_inline:
                 with contextlib.suppress(Exception):
                     async with self.sess.get(STUDY_API + '/api/study/focus', timeout=aiohttp.ClientTimeout(total=0.9)) as rf:
                         if rf.status == 200:
@@ -4524,10 +4556,28 @@ class Admin:
 
             await asyncio.gather(_p_ic(), _p_hm())
 
-        await asyncio.gather(
-            _probe_qq(), _probe_display(), _probe_client(),
-            _probe_memory(), _probe_diag(), _probe_study(), _probe_intercom_and_home(),
-        )
+        # 快捷操作仍返回完整设置；仅短时复用与操作无关的诊断/学习动态信息。
+        # 配置、实时记忆（SQLite 兜底）、屏幕、音乐、客户端和计时器均重新读取，普通刷新永远走实时探针。
+        aux = self._aux_status if quick_action else None
+        probes = [_probe_qq(), _probe_display(), _probe_client(), _probe_intercom_and_home(), _probe_memory()]
+        if aux is not None and aux['hub'] == info['hub']:
+            snap['device']['hub_version'] = aux['version']
+            snap['voice']['asr']['recent'] = aux['recent']
+            snap['llm']['call_names']['learning'] = aux['learning']
+            snap['study'].update(aux['study'])
+            await asyncio.gather(*probes)
+        else:
+            await asyncio.gather(*probes, _probe_diag(), _probe_study())
+            if self._aux_expiry is not None:
+                self._aux_expiry.cancel()
+            self._aux_status = {
+                'hub': info['hub'], 'version': snap['device']['hub_version'],
+                'recent': snap['voice']['asr']['recent'],
+                'learning': snap['llm']['call_names']['learning'],
+                'study': {k: snap['study'][k] for k in ('enabled', 'auto_off_at', 'last', 'today', 'focus')
+                          if k in snap['study']},
+            }
+            self._aux_expiry = loop.call_later(8, self._expire_aux_status)
         snap['extra']['qqmusic'] = qq_info
         return snap
 
@@ -4548,8 +4598,36 @@ class Admin:
                             break
         return False
 
+    def _settings_read_done(self, task):
+        if self._settings_read is task:
+            self._settings_read = None
+        if not task.cancelled():
+            task.exception()  # 所有等待者都断开时，也释放任务的异常引用。
+
     async def get_settings(self, _request):
-        return jok(**(await self._full_settings()))
+        # 多标签同时刷新只聚合一次；某一方断连不取消其他请求。
+        task = self._settings_read
+        if task is None or task.done():
+            task = self._settings_read = asyncio.create_task(self._full_settings())
+            task.add_done_callback(self._settings_read_done)
+        return jok(**(await asyncio.shield(task)))
+
+    async def get_call_learning(self, _request):
+        merged, _ = await asyncio.get_running_loop().run_in_executor(None, load_hub_configs)
+        try:
+            async with self.sess.get(
+                self._hub_diag_url(merged), params={'scope': 'call-learning'},
+                headers={'X-TS-Internal-Reload': '1'},
+                timeout=aiohttp.ClientTimeout(total=1.5), allow_redirects=False,
+            ) as resp:
+                if resp.status == 200:
+                    data = json.loads((await read_resp_bounded(resp, 131072)).decode('utf-8'))
+                    learning = data.get('call_learning') if isinstance(data, dict) and data.get('ok') else None
+                    if isinstance(learning, dict) and isinstance(learning.get('active'), bool):
+                        return jok(learning=_normalize_call_learning(learning))
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, OverflowError):
+            pass
+        raise ApiError('暂时无法读取试录进度，请稍后重试', 502)
 
     async def get_chat_history(self, request):
         req_dev = str(request.query.get('device') or '').strip()[:80]
@@ -4762,6 +4840,7 @@ class Admin:
                 if action == 'call_learn_start'
                 else '已停止呼名语音试录'
             )
+            self._aux_status = None
             return jok(note=l_note, call_learning=_normalize_call_learning(rj.get('call_learning')))
 
 
@@ -5093,18 +5172,18 @@ class Admin:
         asr_in = d.get('asr') if isinstance(d.get('asr'), dict) else {}
         vad_in = d.get('vad') if isinstance(d.get('vad'), dict) else None
         wk_in = d.get('wakeup') if isinstance(d.get('wakeup'), dict) else None
-        tts_sel = str(tts_in.get('selected') or 'EdgeTTS').strip()
-        if tts_sel not in ('IndexStreamTTS', 'EdgeTTS', 'HuoshanDoubleStreamTTSV2', 'CosyVoiceSiliconflow', 'OpenAITTS'):
+        tts_sel = str(tts_in.get('selected') or '').strip() if 'selected' in tts_in else None
+        if tts_sel is not None and tts_sel not in ('IndexStreamTTS', 'EdgeTTS', 'HuoshanDoubleStreamTTSV2', 'CosyVoiceSiliconflow', 'OpenAITTS'):
             raise ApiError('不支持这个语音合成方案')
-        asr_sel = str(asr_in.get('selected') or 'SherpaXASR').strip()
-        if asr_sel not in ('MacASR', 'SherpaXASR', 'DoubaoStreamASRV2'):
+        asr_sel = str(asr_in.get('selected') or '').strip() if 'selected' in asr_in else None
+        if asr_sel is not None and asr_sel not in ('MacASR', 'SherpaXASR', 'DoubaoStreamASRV2'):
             raise ApiError('不支持这个语音识别方案')
 
         ops = [
-            {'op': 'set', 'path': ['selected_module', 'TTS'], 'value': tts_sel},
-            {'op': 'set', 'path': ['selected_module', 'ASR'], 'value': asr_sel},
+            {'op': 'set', 'path': ['selected_module', section], 'value': selected}
+            for section, selected in (('TTS', tts_sel), ('ASR', asr_sel)) if selected is not None
         ]
-        reload_secs = ['TTS', 'ASR']
+        reload_secs = []
 
         if 'prebuffer_count' in tts_in:
             try:
@@ -5112,11 +5191,9 @@ class Admin:
             except (TypeError, ValueError):
                 prebuf = 30
             ops.append({'op': 'set', 'path': ['tts_audio_prebuffer_count'], 'value': prebuf})
-            reload_secs.append('tts_audio_prebuffer_count')
         if 'send_delay_ms' in tts_in and tts_in.get('send_delay_ms') is not None:
             s_dly = _int_or(tts_in.get('send_delay_ms'), 0, 0, 120)
             ops.append({'op': 'set', 'path': ['tts_audio_send_delay'], 'value': s_dly})
-            reload_secs.append('tts_audio_send_delay')
         if 'timeout' in tts_in:
             try:
                 t_tout = max(5, min(60, int(tts_in.get('timeout') or 15)))
@@ -5353,7 +5430,6 @@ class Admin:
         if 'hotwords' in asr_in:
             hw_list = _parse_hotwords_input(asr_in.get('hotwords'))
             ops.append({'op': 'set', 'path': ['asr_hotwords'], 'value': hw_list})
-            reload_secs.append('asr_hotwords')
 
         if 'corrections' in asr_in:
             corr_map = _parse_corrections_input(asr_in.get('corrections'))
@@ -5382,7 +5458,6 @@ class Admin:
                 except (TypeError, ValueError, OverflowError):
                     vlow = 0.30
                 ops.append({'op': 'set', 'path': ['VAD', 'SileroVAD', 'threshold_low'], 'value': vlow})
-            reload_secs.append('VAD')
 
         wk_patch = None
         if wk_in is not None:
@@ -5410,6 +5485,7 @@ class Admin:
             except (TypeError, ValueError, OverflowError):
                 raise ApiError('唤醒灵敏度或免唤醒续听时长格式不对')
             wk_patch = {'kws_threshold': k_thr, 'kws_gain_db': k_gain, 'follow_up_seconds': f_sec}
+            wk_patch = {k: v for k, v in wk_patch.items() if k in wk_in}
             if 'kws_score' in wk_in and wk_in.get('kws_score') not in (None, ''):
                 try:
                     wk_patch['kws_score'] = round(max(1.0, min(4.0, _finite_float(wk_in.get('kws_score')))), 1)
@@ -5447,8 +5523,6 @@ class Admin:
                 merged, _ = load_hub_configs()
                 ttss = merged.get('TTS') if isinstance(merged.get('TTS'), dict) else {}
                 asrs = merged.get('ASR') if isinstance(merged.get('ASR'), dict) else {}
-                prev_tts_sel = str((merged.get('selected_module') or {}).get('TTS') or '')
-                prev_tts_ent = json.dumps(ttss.get(prev_tts_sel) or {}, sort_keys=True, ensure_ascii=False)
                 if tts_sel == 'HuoshanDoubleStreamTTSV2':
                     cur_tok = (ttss.get('HuoshanDoubleStreamTTSV2') or {}).get('access_token')
                     if ((tts_in.get('huoshan') or {}).get('clear_access_token') or is_placeholder_secret(cur_tok)) and not (tts_in.get('huoshan') or {}).get('access_token'):
@@ -5475,11 +5549,19 @@ class Admin:
                     else:
                         if (dc.get('clear_access_token') or is_placeholder_secret(db_cur.get('access_token'))) and not dc.get('access_token'):
                             raise ApiError('请填写豆包语音识别的 Access Token')
-                mutate_hub_yaml(ops, self.cfg_lock)
-                merged_after, _ = load_hub_configs()
-                next_tts_ent = json.dumps(((merged_after.get('TTS') or {}).get(tts_sel)) or {}, sort_keys=True, ensure_ascii=False)
-                if tts_sel != prev_tts_sel or next_tts_ent != prev_tts_ent:
-                    tts_cache_stale = True
+                # 页面提交整个表单。仅写入变更值；备用服务商的修改不应中断当前会话。
+                changed = []
+                for op in ops:
+                    current = merged
+                    for key in op['path']:
+                        current = current.get(key) if isinstance(current, dict) else None
+                    if current != op['value']:
+                        changed.append(op)
+                if changed:
+                    mutate_hub_yaml(changed, self.cfg_lock)
+                    merged_after, _ = load_hub_configs()
+                    reload_secs.extend(_voice_reload_sections(merged, merged_after))
+                    tts_cache_stale = 'TTS' in reload_secs
                 if sync_study_tts is not None:
                     with state_file_lock(STUDY_STATE / 'config.json'):
                         scfg = read_json(STUDY_STATE / 'config.json', {})
@@ -5498,7 +5580,7 @@ class Admin:
                         'burst_frames': max(1, min(4, int(scfg.get('burst_frames') or 3))),
                         'burst_gap': _clamp_burst_gap(scfg.get('burst_gap'), 4),
                     }
-                if wk_patch is not None:
+                if wk_patch:
                     cur_cc = read_json(CLIENT_CFG, {})
                     if not isinstance(cur_cc, dict):
                         cur_cc = {}
@@ -5521,9 +5603,9 @@ class Admin:
                         or ('wake_sound' in wk_patch and wk_patch['wake_sound'] != cur_ws)
                         or ('kws_score' in wk_patch and wk_patch['kws_score'] != cur_sc)
                         or ('kws_paths' in wk_patch and wk_patch['kws_paths'] != cur_paths)
-                        or wk_patch['kws_threshold'] != cur_thr
-                        or wk_patch['kws_gain_db'] != cur_gain
-                        or wk_patch['follow_up_seconds'] != cur_fsec
+                        or ('kws_threshold' in wk_patch and wk_patch['kws_threshold'] != cur_thr)
+                        or ('kws_gain_db' in wk_patch and wk_patch['kws_gain_db'] != cur_gain)
+                        or ('follow_up_seconds' in wk_patch and wk_patch['follow_up_seconds'] != cur_fsec)
                     )
                     if not CLIENT_CFG.is_file() or diff_wk:
                         wk_changed = True if not CLIENT_CFG.is_file() else diff_wk
@@ -5538,7 +5620,10 @@ class Admin:
                     timeout=aiohttp.ClientTimeout(total=3),
                 ) as resp:
                     await resp.read()
-        note = await self._notify_hub_reload(reload_secs)
+        if reload_secs:
+            note = await self._notify_hub_reload(reload_secs)
+        else:
+            note = '已保存' if wk_changed or study_num_payload is not None or ops else '配置未变'
         if tts_cache_stale:
             await self._clear_hub_tts_cache()
         if wk_changed and wk_patch:
@@ -5553,7 +5638,7 @@ class Admin:
                     async with self.sess.post(
                         CLIENT_API + '/api/settings',
                         json={'part': 'assistant', 'values': hot_vals},
-                        headers={'Origin': CLIENT_API},
+                        headers={'Origin': CLIENT_API, 'X-TS-Skip-Hub-Sync': '1'},
                         timeout=aiohttp.ClientTimeout(total=12),
                     ) as resp:
                         rj = json.loads((await read_resp_bounded(resp, 32768)).decode('utf-8'))
@@ -5891,7 +5976,7 @@ class Admin:
                 raise
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '大屏助眠服务'), 502)
-            return jok(note=str(rj.get('message') or s_note)[:80], **(await self._full_settings()))
+            return jok(note=str(rj.get('message') or s_note)[:80], **(await self._full_settings(quick_action=True)))
 
         if act == 'qq_quality':
             q_lvl = str(d.get('quality_level') or 'lossless').strip()
@@ -5982,7 +6067,7 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '大屏音乐服务'), 502)
             log.info('settings/extra qq_quality: quality=%s cache_mb=%d radio=%s', q_lvl, q_mb, r_mode or '-')
-            return jok(note='音乐音质、电台音效与晨间叫醒设置已保存生效', **(await self._full_settings()))
+            return jok(note='音乐音质、电台音效与晨间叫醒设置已保存生效', **(await self._full_settings(quick_action=True)))
 
         if act == 'netease_api':
             raw_ncm = str(d.get('netease_api_url') or '').strip().rstrip('/')
@@ -6099,7 +6184,7 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '大屏显示服务'), 502)
             await asyncio.sleep(0.1)
-            return jok(note='已点亮家里大屏背光（不改变自动感光设置）', **(await self._full_settings()))
+            return jok(note='已点亮家里大屏背光（不改变自动感光设置）', **(await self._full_settings(quick_action=True)))
 
         if action == 'reset_device_llm':
             def _clr_ag():
@@ -6184,7 +6269,7 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '机身语音客户端'), 502)
             await asyncio.sleep(0.15)
-            return jok(note='已打断大屏当前语音播报与对话', **(await self._full_settings()))
+            return jok(note='已打断大屏当前语音播报与对话', **(await self._full_settings(quick_action=True)))
 
         if action == 'stop_desk_timer':
             try:
@@ -6201,7 +6286,7 @@ class Admin:
             except Exception as e:
                 raise ApiError(fmt_net_err(e, '大屏首页服务'), 502)
             await asyncio.sleep(0.1)
-            return jok(note='已关闭大屏桌面计时器', **(await self._full_settings()))
+            return jok(note='已关闭大屏桌面计时器', **(await self._full_settings(quick_action=True)))
 
         if action == 'reboot_device':
             if not await self._probe_client_idle():
@@ -8198,6 +8283,13 @@ def make_app(admin: Admin) -> web.Application:
                     if path.startswith('/admin/clash-ui'):
                         raise web.HTTPFound('/admin/#clash')
                     return web.json_response({'ok': False, 'error': '请先登录', 'login': True}, status=401, headers=NO_STORE)
+            if request.method == 'POST' and path.startswith('/admin/api/'):
+                # 写入前后的请求不与旧快照合并；写入期间获取的快照也不能被写入后的请求复用。
+                admin._settings_read = None
+                try:
+                    return await handler(request)
+                finally:
+                    admin._settings_read = None
             return await handler(request)
         except ApiError as e:
             return web.json_response({'ok': False, 'error': e.msg}, status=e.status, headers=NO_STORE)
@@ -8229,6 +8321,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_get('/admin/api/music/status', admin.music_status)
     r.add_post('/admin/api/music/control', admin.music_control)
     r.add_get('/admin/api/settings', admin.get_settings)
+    r.add_get('/admin/api/settings/call-learning', admin.get_call_learning)
     r.add_post('/admin/api/settings/llm', admin.save_settings_llm)
     r.add_post('/admin/api/settings/memory', admin.save_settings_memory)
     r.add_post('/admin/api/settings/voice', admin.save_settings_voice)

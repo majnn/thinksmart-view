@@ -8,8 +8,7 @@ if TYPE_CHECKING:
     from core.connection import ConnectionHandler
 
 from core.utils.dialogue import Message
-from core.providers.asr.base import send_vad_event
-from core.providers.asr.dto.dto import InterfaceType
+from core.providers.asr.base import finish_listen
 from core.handle.receiveAudioHandle import startToChat, mark_just_woken_up
 from core.handle.sendAudioHandle import send_stt_message, send_tts_message
 from core.handle.textMessageHandler import TextMessageHandler
@@ -41,6 +40,12 @@ class ListenTextMessageHandler(TextMessageHandler):
             conn.last_activity_time = time.time() * 1000
             # 设备从播放模式切回录音模式,清除刚唤醒丢帧窗口、队列旧帧及所有音频状态
             conn.just_woken_up = False
+            if hasattr(conn, "audio_inbox"):
+                conn.audio_inbox.cancel(conn, restart=True)
+                listen_id = msg_json.get("listen_id")
+                conn.audio_inbox.listen_id = listen_id if type(listen_id) is int and listen_id > 0 else None
+                conn._client_listening = True
+                return
             while True:
                 try:
                     conn.asr_audio_queue.get_nowait()
@@ -57,73 +62,41 @@ class ListenTextMessageHandler(TextMessageHandler):
         elif state == "stop":
             conn._client_listening = False
             conn.last_activity_time = time.time() * 1000
-            # 收到stop但asr未初始化，跳过处理
+            inbox = getattr(conn, "audio_inbox", None)
+            if inbox is not None:
+                inbox.put(conn, None)
+                return
+            # 未打开通道的嵌入式调用：没有并发消费者，直接收尾。
             if conn.asr is None:
                 return
-
-            if conn.asr.interface_type == InterfaceType.STREAM:
-                # 流式模式下：若ASR有序消费线程运行中，排入哨兵确保队列尾帧全部送达后再发结束包；否则直接触发
-                prio_t = getattr(conn, "asr_priority_thread", None)
-                if prio_t is not None and callable(getattr(prio_t, "is_alive", None)) and prio_t.is_alive():
-                    conn.asr_audio_queue.put(("_stream_stop",))
-                else:
-                    conn.client_voice_stop = True
-                    try:
-                        stop_coro = conn.asr._send_stop_request(conn)
-                    except TypeError:
-                        stop_coro = conn.asr._send_stop_request()
-                    asyncio.create_task(stop_coro)
-            else:
-                conn.client_voice_stop = True
-                # 非流式模式：排空仍在队列中的尾帧后触发ASR识别或返回空事件
-                while True:
-                    try:
-                        pkt = conn.asr_audio_queue.get_nowait()
-                    except queue.Empty:
-                        break
-                    if not isinstance(pkt, (bytes, bytearray)):
-                        continue
-                    if conn.client_listen_mode == "manual":
-                        conn.asr_audio.append(pkt)
-                    elif getattr(conn, "vad", None) is not None:
-                        have_v = bool(conn.vad.is_vad(conn, bytes(pkt)))
-                        conn.asr_audio.append(pkt)
-                        if have_v:
-                            conn.asr_voice_end = len(conn.asr_audio)
-                        elif not getattr(conn, "client_have_voice", False):
-                            from core.providers.asr.base import keep_last_bytes, ASR_PREROLL_BYTES
-                            trimmed = keep_last_bytes(conn.asr_audio, ASR_PREROLL_BYTES)
-                            if isinstance(trimmed, list):
-                                conn.asr_audio = trimmed
-                    elif len(conn.asr_audio) > 0:
-                        conn.asr_audio.append(pkt)
-                had_voice = bool(getattr(conn, "client_have_voice", False))
-                last_voice_ms = getattr(conn, "vad_last_voice_time", 0)
-                segments = list(getattr(conn, "asr_segments", None) or [])
-                seg_start = int(getattr(conn, "asr_segment_start", 0) or 0)
-                voice_end = int(getattr(conn, "asr_voice_end", 0) or 0)
-                asr_audio_task = conn.asr_audio.copy()
-                conn._last_utterance_voice_ms = last_voice_ms
-                conn.reset_audio_states()
-
-                if len(asr_audio_task) > 0 and (conn.client_listen_mode == "manual" or had_voice):
-                    if segments:
-                        total_bytes = sum(len(f) for f in asr_audio_task)
-                        done_bytes = (
-                            total_bytes
-                            if (voice_end and voice_end <= seg_start)
-                            else sum(len(f) for f in asr_audio_task[:seg_start])
-                        )
-                        await conn.asr.handle_voice_stop(
-                            conn, asr_audio_task, segments=segments, segmented_bytes=done_bytes
-                        )
-                    else:
-                        await conn.asr.handle_voice_stop(conn, asr_audio_task)
-                else:
-                    await send_vad_event(conn, "empty")
+            while True:
+                try:
+                    pkt = conn.asr_audio_queue.get_nowait()
+                except queue.Empty:
+                    break
+                if not isinstance(pkt, (bytes, bytearray)):
+                    continue
+                if conn.client_listen_mode == "manual":
+                    conn.asr_audio.append(pkt)
+                elif getattr(conn, "vad", None) is not None:
+                    have_v = bool(conn.vad.is_vad(conn, bytes(pkt)))
+                    conn.asr_audio.append(pkt)
+                    if have_v:
+                        conn.asr_voice_end = len(conn.asr_audio)
+                    elif not getattr(conn, "client_have_voice", False):
+                        from core.providers.asr.base import keep_last_bytes, ASR_PREROLL_BYTES
+                        trimmed = keep_last_bytes(conn.asr_audio, ASR_PREROLL_BYTES)
+                        if isinstance(trimmed, list):
+                            conn.asr_audio = trimmed
+                elif len(conn.asr_audio) > 0:
+                    conn.asr_audio.append(pkt)
+            await finish_listen(conn)
         elif state == "detect":
             conn.client_have_voice = False
-            conn.reset_audio_states()
+            if hasattr(conn, "audio_inbox"):
+                conn.audio_inbox.cancel(conn)
+            else:
+                conn.reset_audio_states()
             conn._client_listening = False
             original_text = msg_json.get("text")
             if isinstance(original_text, str) and original_text.strip():

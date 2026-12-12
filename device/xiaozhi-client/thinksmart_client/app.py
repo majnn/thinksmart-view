@@ -211,8 +211,10 @@ class Client:
         self.deadline = None          # monotonic: stop listening if nothing is said by then
         self.listen_since = 0.0       # monotonic: when this wake started listening
         self.listen_mode = None       # 'realtime' (the hub's VAD ends it) or 'manual' (push-to-talk)
+        self._listen_id = 0          # identify terminal VAD failures on a reused socket
         self.ptt_held = False         # the mic button is held down (push-to-talk)
-        self._ptt_cancelled_seq = 0   # highest PTT press seq already released/cancelled
+        self._ptt_latest = collections.OrderedDict()  # last start/stop per browser page
+        self._ptt_active = None
         self.powering_off = False     # 关机 was confirmed: the halt is on its way
         self.awaiting_text = False    # the user spoke, the mic is closed, the hub is still recognising
         self.recognising = False      # the hub heard the user stop (its VAD) and is recognising, mic still open
@@ -575,6 +577,7 @@ class Client:
         log.info('mic switch: %s', 'on' if on else 'off')
         if not on:
             self.ptt_held = False
+            self._ptt_active = None
             self._user_gen = getattr(self, '_user_gen', 0) + 1
             self._wake_test_until = 0.0
             self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
@@ -674,7 +677,8 @@ class Client:
                 kws, test_seq, user_gen, captured_cfg, was_testing, _ = capture
                 if (kws is not self.kws or test_seq != getattr(self, '_wake_test_seq', 0)
                         or user_gen != getattr(self, '_user_gen', 0)
-                        or captured_cfg != cfg_seq or was_testing != testing):
+                        or captured_cfg != cfg_seq or was_testing != testing
+                        or (not testing and my_backlog is not self.backlog)):
                     return
             if getattr(getattr(self, 'keys', None), 'mic_on', True) is False:
                 return
@@ -730,6 +734,9 @@ class Client:
                 finally:
                     self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
                 if not ok:
+                    # A failed verification must never forward its buffered speech on resume.
+                    if self.backlog is my_backlog:
+                        self.backlog = None
                     kws_obj = getattr(self, 'kws', None)
                     if hasattr(kws_obj, 'clear_refractory'):
                         kws_obj.clear_refractory()
@@ -863,7 +870,12 @@ class Client:
                 self.set_state('idle')
             return
         if self.in_turn():
-            await self.abort('wake_word_detected')
+            # The buffered frames belong to the *new* wake. Do not detach and restore
+            # the deque: mute/cancel/intercom must be able to discard it during send.
+            user_gen = self._user_gen
+            await self.abort('wake_word_detected', keep_wake_buffer=source == 'voice')
+            if self._user_gen != user_gen + 1 or not self.keys.mic_on or self._intercom_active():
+                return
         self._reply_gen += 1
         gen = self._reply_gen
         if not chimed:
@@ -907,7 +919,17 @@ class Client:
 
     async def start_listening(self, mode):
         self._blank_after_reply = False
-        if not await self.hub.send({'type': 'listen', 'state': 'start', 'mode': mode}) or not self.hub.connected:
+        gen = self._reply_gen
+        press = getattr(self, '_ptt_active', None)
+        self._listen_id += 1
+        start = {'type': 'listen', 'state': 'start', 'mode': mode, 'listen_id': self._listen_id}
+        if not await self.hub.send(start) or not self.hub.connected:
+            return False
+        if gen != self._reply_gen:
+            return False
+        if (self._intercom_active() or not self.keys.mic_on or self.ring
+                or (mode == 'manual' and (not self.ptt_held or self._ptt_active is not press))):
+            await self.hub.send({'type': 'listen', 'state': 'stop'})
             return False
         if self._send_q is not None:
             while not self._send_q.empty():
@@ -958,10 +980,11 @@ class Client:
         await self.stop_uploading(missed=False)
         return True
 
-    async def abort(self, reason=None):
+    async def abort(self, reason=None, *, keep_wake_buffer=False):
         self._reply_gen += 1
         self._user_gen = getattr(self, '_user_gen', 0) + 1
-        self.backlog = None
+        if not keep_wake_buffer:
+            self.backlog = None
         now = time.monotonic()
         phase = 'recognising' if self.vad_ended or self.awaiting_text else self.state
         # how much of this reply was actually heard: the hub keeps only that in the context
@@ -1002,6 +1025,7 @@ class Client:
         self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
         self.backlog = None
         self.ptt_held = False
+        self._ptt_active = None
         if self.in_turn():
             await self.abort()
         self.uploading = self.listen_after_reply = False
@@ -1081,19 +1105,34 @@ class Client:
             return
         self.set_state('thinking')
 
-    async def ptt_start(self, seq=None):
-        seq_i = seq if type(seq) is int and seq > 0 else None
-        if seq_i is not None and seq_i <= getattr(self, '_ptt_cancelled_seq', 0):
+    def _ptt_newer(self, page, seq):
+        # Stop can arrive before start; keep a small watermark per page, not
+        # a process-wide number that makes a reloaded page miss its first presses.
+        if seq is None:
+            return True
+        if seq <= self._ptt_latest.get(page, 0):
+            return False
+        self._ptt_latest[page] = seq
+        self._ptt_latest.move_to_end(page)
+        if len(self._ptt_latest) > 32:
+            self._ptt_latest.popitem(last=False)
+        return True
+
+    async def ptt_start(self, seq=None, page=''):
+        if not self._ptt_newer(page, seq):
             return
         if self._intercom_active():
             log.info('ptt_start suppressed: intercom call active')
             return
         if self.mic_off_toast():
             return
+        key = self._ptt_active = (page, seq)
         if getattr(self, 'ring', None):
             await self.stop_alarm()
         if getattr(self, 'preview', None):
             await self._stop_preview()
+        if self._ptt_active is not key or self._intercom_active() or not self.keys.mic_on:
+            return
         self._user_gen = getattr(self, '_user_gen', 0) + 1
         self._wake_test_until = 0.0
         self._wake_test_seq = getattr(self, '_wake_test_seq', 0) + 1
@@ -1107,73 +1146,56 @@ class Client:
             self._suppress_followup_once = False
             self._blank_after_reply = False
             self.vad_ended = self.recognising = self.awaiting_text = self.hub_pending = False
+        if self._ptt_active is not key:
+            return
         self.deadline = None
         gen = self._reply_gen
         reused = bool(self.hub.connected)
-        if not await self.ensure_connected():
-            self.ptt_held = False
+
+        def valid():
+            return (self._ptt_active is key and self.ptt_held and gen == self._reply_gen
+                    and not self.ring and not self._intercom_active() and self.keys.mic_on)
+
+        started = False
+        if await self.ensure_connected() and valid() and self.hub.connected:
+            started = await self.start_listening('manual')
+            if not started and reused and valid() and callable(getattr(self.hub, 'close', None)):
+                self._silent_close = True
+                await self.hub.close()
+                if valid() and await self.ensure_connected() and valid():
+                    started = await self.start_listening('manual')
+        if gen != self._reply_gen or self._ptt_active is not key:
+            if self._ptt_active is key:
+                self.ptt_held = False
+                self._ptt_active = None
+            # A release during connection is not a tap. Do not reopen the microphone.
+            if gen == self._reply_gen and self._ptt_active is None and self.state == 'connecting':
+                self.set_state('idle')
             return
-        if gen != self._reply_gen:
+        if not started:
             self.ptt_held = False
-            return
-        if (
-            getattr(self, 'ring', None)
-            or (hasattr(self, '_intercom_active') and self._intercom_active())
-            or not self.keys.mic_on
-        ):
-            self.ptt_held = False
+            self._ptt_active = None
             if self.state == 'connecting':
                 self.set_state('idle')
             return
-        if not self.ptt_held or (seq_i is not None and seq_i <= getattr(self, '_ptt_cancelled_seq', 0)):
-            # let go while we were connecting: nothing would ever end a manual listen, so take it
-            # as a tap (listen with the hub's VAD)
-            self.ptt_held = False
-            await self.wake('button')
-            return
-        started = await self.start_listening('manual') if self.hub.connected else False
-        if (
-            not started
-            and reused
-            and gen == self._reply_gen
-            and self.ptt_held
-            and not (seq_i is not None and seq_i <= getattr(self, '_ptt_cancelled_seq', 0))
-            and not getattr(self, 'ring', None)
-            and not (hasattr(self, '_intercom_active') and self._intercom_active())
-            and self.keys.mic_on
-            and callable(getattr(self.hub, 'close', None))
-        ):
-            self._silent_close = True
-            await self.hub.close()
-            if (
-                await self.ensure_connected()
-                and gen == self._reply_gen
-                and self.ptt_held
-                and not (seq_i is not None and seq_i <= getattr(self, '_ptt_cancelled_seq', 0))
-                and not getattr(self, 'ring', None)
-                and not (hasattr(self, '_intercom_active') and self._intercom_active())
-                and self.keys.mic_on
-            ):
-                started = await self.start_listening('manual')
-        if not started:
-            self.ptt_held = False
-            if gen == self._reply_gen and self.state == 'connecting':
-                self.set_state('idle')
-            return
-        if gen != self._reply_gen:
-            return
         self.heard = False
         self.deadline = None
-        if not self.ptt_held or (seq_i is not None and seq_i <= getattr(self, '_ptt_cancelled_seq', 0)):
-            await self.ptt_stop(seq_i)
+        if not valid():
+            await self.ptt_stop(seq, page)
 
-    async def ptt_stop(self, seq=None):
-        if type(seq) is int and seq > 0:
-            self._ptt_cancelled_seq = max(getattr(self, '_ptt_cancelled_seq', 0), seq)
+    async def ptt_stop(self, seq=None, page=''):
+        if seq is not None:
+            self._ptt_newer(page, seq)
+            if self._ptt_active != (page, seq):
+                return
+        self._ptt_active = None
         self.ptt_held = False
         if self.uploading and self.listen_mode == 'manual':
-            sent = await self.hub.send({'type': 'listen', 'state': 'stop'})
+            gen = self._reply_gen
             self.uploading = False
+            sent = await self.hub.send({'type': 'listen', 'state': 'stop'})
+            if gen != self._reply_gen or self._ptt_active is not None:
+                return
             if sent is False or not getattr(self.hub, 'connected', True):
                 if self.state == 'listening':
                     self.set_state('idle')
@@ -1259,6 +1281,31 @@ class Client:
                 if self.uploading and not self.recognising:
                     self.recognising = self.vad_ended = True
                     self.set_state(self.state)
+            elif state == 'empty' and msg.get('reason') in (
+                    'voice_not_ready', 'audio_backlog', 'audio_gap', 'audio_processing'):
+                # Unlike an ordinary empty result, the hub discarded this entire turn.
+                # A manual stop may still be in send(), before awaiting_text becomes true.
+                if not (self.state == 'listening' or (self.state == 'thinking' and self.awaiting_text)):
+                    return
+                session = getattr(self.hub, 'session_id', None)
+                if session and msg.get('session_id', session) != session:
+                    return
+                if 'listen_id' in msg:
+                    if type(msg['listen_id']) is not int or msg['listen_id'] != self._listen_id:
+                        return
+                elif self.abort_pending is not None:
+                    return  # untagged event before the old turn's abort acknowledgement
+                self._reply_gen += 1  # invalidate a suspended stop or auto-follow-up
+                self.listen_after_reply = False
+                self.ptt_held = False
+                self._ptt_active = None
+                # The next wake may already be under verification. Preserve its buffer.
+                pending_wake = (not self.uploading and self.backlog is not None)
+                if not pending_wake:
+                    self.backlog = None
+                notify = (not pending_wake and not self._verifying_wake and self.keys.mic_on
+                          and not self._intercom_active())
+                await self.stop_uploading(missed=notify)
             elif state == 'empty':
                 self.hub_pending = self.vad_ended = False
                 log.info('the hub recognised nothing')
@@ -1363,9 +1410,16 @@ class Client:
             payload = raw_payload if isinstance(raw_payload, dict) else {}
             if not payload:
                 return
+            transport = self.hub.ws
             reply = await mcp.handle(payload, client=self)
+            # A queued tool can finish after disconnect. Never deliver an old reply
+            # or its UI card into a new session, even if request IDs are reused.
+            if self.hub.ws is not transport or not self.hub.connected:
+                return
             if reply:
-                await self.hub.send({'type': 'mcp', 'payload': reply})
+                sent = await self.hub.send({'type': 'mcp', 'payload': reply})
+                if not sent or self.hub.ws is not transport or not self.hub.connected:
+                    return
                 if payload.get('method') == 'tools/call':
                     raw_params = payload.get('params')
                     params = raw_params if isinstance(raw_params, dict) else {}
@@ -1507,6 +1561,8 @@ class Client:
         self._reconnect_when_idle = False
         if not silent and not verifying:
             self.play('bye')
+        self.ptt_held = False
+        self._ptt_active = None
         self.uploading = False
         self.vad_ended = False
         self.abort_pending = self.question = None

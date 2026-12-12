@@ -37,14 +37,20 @@ SEGMENT_MIN_BYTES = 16000 * 2  # [xiaozhi-hub] 边说边识别：不到 1 秒的
 SEGMENT_CUT_BYTES = 16000 * 2 * 15 // 100
 
 
-async def send_vad_event(conn: "ConnectionHandler", state: str):
+async def send_vad_event(conn: "ConnectionHandler", state: str, *, reason=None):
     """[xiaozhi-hub] 给 hello 里声明了 features.vad_end 的客户端发 {"type": "vad", "state": ...}：
     end = 判定说完、开始识别（界面显示"正在识别"）；empty = 这句什么也没识别出来（咳嗽、太短、只有回声、
     识别出错），客户端不用再等文字，马上提示"没听清"。"""
     if not (conn.features or {}).get("vad_end"):
         return
     try:
-        await conn.websocket.send(json.dumps({"type": "vad", "state": state, "session_id": conn.session_id}))
+        event = {"type": "vad", "state": state, "session_id": conn.session_id}
+        if reason:
+            event["reason"] = reason
+            listen_id = getattr(getattr(conn, "audio_inbox", None), "listen_id", None)
+            if listen_id is not None:
+                event["listen_id"] = listen_id
+        await conn.websocket.send(json.dumps(event))
     except Exception:
         pass
 
@@ -75,67 +81,85 @@ def join_segments(texts: List[str]) -> str:
     return out
 
 
+async def finish_listen(conn):
+    """和 PCM 在同一个消费者里处理 stop，确保前一个批次的尾帧也已到齐。"""
+    conn.client_voice_stop = True
+    if conn.asr.interface_type == InterfaceType.STREAM:
+        if not getattr(conn.asr, "_is_stopping", False):
+            await conn.asr._send_stop_request(conn)
+        return
+
+    had_voice = bool(getattr(conn, "client_have_voice", False))
+    last_voice_ms = getattr(conn, "vad_last_voice_time", 0)
+    segments = list(getattr(conn, "asr_segments", None) or [])
+    seg_start = int(getattr(conn, "asr_segment_start", 0) or 0)
+    voice_end = int(getattr(conn, "asr_voice_end", 0) or 0)
+    asr_audio_task = conn.asr_audio.copy()
+    conn._last_utterance_voice_ms = last_voice_ms
+    conn.reset_audio_states()
+
+    if len(asr_audio_task) > 0 and (conn.client_listen_mode == "manual" or had_voice):
+        if segments:
+            total_bytes = sum(len(f) for f in asr_audio_task)
+            done_bytes = (
+                total_bytes
+                if (voice_end and voice_end <= seg_start)
+                else sum(len(f) for f in asr_audio_task[:seg_start])
+            )
+            await conn.asr.handle_voice_stop(
+                conn, asr_audio_task, segments=segments, segmented_bytes=done_bytes
+            )
+        else:
+            await conn.asr.handle_voice_stop(conn, asr_audio_task)
+    else:
+        await send_vad_event(conn, "empty")
+
+
 class ASRProviderBase(ABC):
     def __init__(self):
         pass
 
     # 打开音频通道
     async def open_audio_channels(self, conn: "ConnectionHandler"):
+        if conn.vad is None or getattr(conn, "_closed", False):
+            return
         conn.asr_priority_thread = threading.Thread(
             target=self.asr_text_priority_thread, args=(conn,), daemon=True
         )
         conn.asr_priority_thread.start()
+        conn.audio_inbox.opened(conn)
 
-    # 有序处理ASR音频
-    def asr_text_priority_thread(self, conn: "ConnectionHandler"):
-        async def _flush_stream_stop():
-            conn.client_voice_stop = True
-            if getattr(conn, "asr", None) is None:
-                return
+    async def _handle_batch(self, conn, batch):
+        inbox = conn.audio_inbox
+        for epoch, pcm in batch:
+            if epoch != inbox.epoch or getattr(conn, "_closed", False):
+                continue
             try:
-                stop_coro = conn.asr._send_stop_request(conn)
-            except TypeError:
-                stop_coro = conn.asr._send_stop_request()
-            await stop_coro
+                if pcm is None:
+                    await finish_listen(conn)
+                else:
+                    inbox.pending_bytes -= len(pcm)
+                    await handleAudioMessage(conn, pcm)
+            except Exception as exc:
+                logger.bind(tag=TAG).error(f"处理音频帧失败: {type(exc).__name__}")
+                if inbox.epoch == epoch:
+                    inbox.fail(conn, "audio_processing")
 
-        async def _handle_batch(batch_frames):
-            for frm in batch_frames:
-                await handleAudioMessage(conn, frm)
-
-        stashed = None
+    def asr_text_priority_thread(self, conn: "ConnectionHandler"):
         while not conn.stop_event.is_set():
             try:
-                if stashed is not None:
-                    message, stashed = stashed, None
-                else:
-                    message = conn.asr_audio_queue.get(timeout=1)
-                if message == ("_stream_stop",):
-                    coro = _flush_stream_stop()
-                elif isinstance(message, (bytes, bytearray)):
-                    batch = [message]
-                    while len(batch) < 8:
-                        try:
-                            nxt = conn.asr_audio_queue.get_nowait()
-                        except queue.Empty:
-                            break
-                        if isinstance(nxt, (bytes, bytearray)):
-                            batch.append(nxt)
-                        else:
-                            stashed = nxt
-                            break
-                    coro = handleAudioMessage(conn, batch[0]) if len(batch) == 1 else _handle_batch(batch)
-                else:
-                    coro = handleAudioMessage(conn, message)
-                future = asyncio.run_coroutine_threadsafe(
-                    coro,
-                    conn.loop,
-                )
+                batch = [conn.asr_audio_queue.get(timeout=1)]
+                while len(batch) < 8:
+                    try:
+                        batch.append(conn.asr_audio_queue.get_nowait())
+                    except queue.Empty:
+                        break
+                future = asyncio.run_coroutine_threadsafe(self._handle_batch(conn, batch), conn.loop)
                 future.result()
             except queue.Empty:
                 continue
             except Exception as e:
                 logger.bind(tag=TAG).error(f"处理ASR文本失败: {type(e).__name__}")
-                continue
 
     @staticmethod
     def _trim_audio_inplace(conn: "ConnectionHandler", frames: list, total_bytes: int, limit_bytes: int) -> int:
@@ -212,8 +236,15 @@ class ASRProviderBase(ABC):
                 start = getattr(conn, "asr_segment_start", 0)
                 done = len(pcm_bytes) if segments and voice_end <= start else sum(len(f) for f in conn.asr_audio[:start])
                 conn._last_utterance_voice_ms = last_voice_ms
+                logger.bind(tag=TAG).debug(
+                    f"VAD 断句: 尾静音 {getattr(conn, 'vad_silent_samples', 0) // 16} ms"
+                )
                 conn.reset_audio_states()
+                inbox = getattr(conn, "audio_inbox", None)
+                epoch = getattr(inbox, "epoch", None)
                 await send_vad_event(conn, "end")  # [xiaozhi-hub]
+                if inbox is not None and epoch != inbox.epoch:
+                    return
                 if has_enough:
                     await self.handle_voice_stop(
                         conn, [pcm_bytes], segments=segments, segmented_bytes=done
@@ -259,6 +290,8 @@ class ASRProviderBase(ABC):
         字节就是它们；这里只识别剩下的部分，再按顺序拼起来。"""
         conn._client_listening = False
         conn._turn_processing = True
+        inbox = getattr(conn, "audio_inbox", None)
+        epoch = getattr(inbox, "epoch", None)
         try:
             total_start_time = time.monotonic()
             # [xiaozhi-hub] 识别要 1～2 秒，期间设备可能打断了这一句（唤醒词、按钮）：识别完代次变了就丢掉
@@ -301,6 +334,8 @@ class ASRProviderBase(ABC):
                     f"边说边识别：{len(segments)} 段说话时已识别，说完只识别最后 "
                     f"{len(asr_audio_task[0]) / 32000:.1f} 秒，用时 {time.monotonic() - total_start_time:.2f} 秒")
             # [xiaozhi-hub] 识别后纠错替换（如 cloud code → Claude Code），并记一条最近识别记录供管理后台查看
+            if inbox is not None and epoch != inbox.epoch:
+                return
             raw_text = correct_and_record(conn, raw_text)
 
             speaker_name = ""
@@ -349,7 +384,8 @@ class ASRProviderBase(ABC):
                 await send_vad_event(conn, "empty")  # [xiaozhi-hub] 没识别出字，或只是回复的回声
         except Exception as e:
             logger.bind(tag=TAG).error(f"处理语音停止失败: {type(e).__name__}")
-            await send_vad_event(conn, "empty")  # [xiaozhi-hub]
+            if inbox is None or epoch == inbox.epoch:
+                await send_vad_event(conn, "empty")  # [xiaozhi-hub]
         finally:
             conn._turn_processing = False
 

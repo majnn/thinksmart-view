@@ -786,19 +786,18 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
             </div>
           </div>
 
-          <div class="card" id="cfgChatHistCard">
+          <details class="card trash" id="cfgChatHistCard">
+            <summary><h2>小智近期对话记录</h2><span class="sub muted small">展开查看</span><svg class="i s chev"><use href="#i-chev"/></svg></summary>
             <div class="card-hd">
-              <h2>小智近期对话记录</h2>
-              <span class="muted small" id="chatHistMeta">正在读取对话记录…</span>
+              <span class="muted small" role="status" id="chatHistMeta"></span>
               <div style="display:flex;gap:8px;flex-wrap:wrap;margin-left:auto">
                 <button class="btn sm" type="button" id="btnReloadChatHist"><svg class="i s"><use href="#i-refresh"/></svg>刷新记录</button>
                 <button class="btn sm bad" type="button" id="btnClearModelChat" hidden><svg class="i s"><use href="#i-trash"/></svg>清空当前模型记录</button>
               </div>
             </div>
-            <p class="muted small" style="margin:6px 0 0">按模型查看家里大屏与小智的真实语音问答记录（存于本机语音网关 SQLite，重启不丢失；可按当前选中的模型单独清理）。</p>
             <div class="chat-hist-tabs" id="chatHistTabs"></div>
             <div class="chat-hist-list" id="chatHistList"></div>
-          </div>
+          </details>
 
           <details class="card trash" id="promptDetails">
             <summary><h2>小智角色人设提示词（Prompt）</h2><span class="sub muted small">可选微调说话语气</span><svg class="i s chev"><use href="#i-chev"/></svg></summary>
@@ -1965,18 +1964,35 @@ async function api(path, opts = {}) {
   if (opts.body !== undefined) o.body = opts.body;
   if (opts.headers) Object.assign(o.headers, opts.headers);
   const ctl = new AbortController();
-  const tid = setTimeout(() => ctl.abort(), opts.timeout || 20000);
+  const cancel = () => ctl.abort();
+  const signal = opts.signal;
+  if (signal && signal.aborted) cancel();
+  else if (signal) signal.addEventListener('abort', cancel, { once: true });
+  const tid = setTimeout(cancel, opts.timeout || 20000);
   o.signal = ctl.signal;
-  let r;
-  try { r = await fetch(path, o); } catch (e) {
-    throw new Error(e && e.name === 'AbortError' ? '等太久了，请检查网络' : '连不上家里的设备，请检查网络');
-  } finally { clearTimeout(tid); }
-  if (r.status === 401 && path.startsWith('api/')) { passwordOn = true; showLogin(); throw new Error('请先登录'); }
-  if (r.status === 204) return {};
-  const ct = r.headers.get('Content-Type') || '';
-  const j = ct.includes('json') ? await r.json().catch(() => null) : null;
-  if (!r.ok) throw new Error((j && (j.error || j.message)) || `出错了（${r.status}）`);
-  return j || {};
+  try {
+    const r = await fetch(path, o);
+    if (ctl.signal.aborted) throw new Error();
+    if (r.status === 401 && path.startsWith('api/')) { passwordOn = true; showLogin(); throw new Error('请先登录'); }
+    if (r.status === 204) return {};
+    // Keep the deadline in effect while the body streams, not just until headers.
+    const raw = await r.text();
+    if (ctl.signal.aborted) throw new Error();
+    if (!raw && r.ok && path.startsWith('api/clash/') && o.method !== 'GET') return {};
+    let j;
+    try { j = JSON.parse(raw); } catch (_) {}
+    if (!r.ok) throw new Error((j && (j.error || j.message)) || `出错了（${r.status}）`);
+    if (!j || typeof j !== 'object') throw new Error('设备返回的数据不完整，请刷新核对');
+    if (j.ok === false) throw new Error(j.error || j.message || '操作未完成，请重试');
+    return j;
+  } catch (e) {
+    if (ctl.signal.aborted) throw new Error(signal && signal.aborted ? '已取消' : '等太久了，请刷新核对设备状态');
+    if (e instanceof TypeError) throw new Error('连不上家里的设备，请检查网络');
+    throw e;
+  } finally {
+    clearTimeout(tid);
+    if (signal) signal.removeEventListener('abort', cancel);
+  }
 }
 let toastT = 0;
 function toast(msg, act, fn, ms) {
@@ -2124,6 +2140,8 @@ function leaveView(id) {
   if (id === 'cfg') {
     clashLeave();
     stopCallLearnPoll();
+    cancelSettingsRead();
+    resetChatHistory();
   }
   if (id === 'songs' || id === 'cfg') stopPreview();
 }
@@ -2272,11 +2290,12 @@ function renderLibHead() {
     box.hidden = false;
   } else box.hidden = true;
 }
+const libraryCollator = new Intl.Collator('zh-Hans-CN', { numeric: true });
 function filteredFiles() {
   const q = lib.q.trim().toLowerCase();
   let fs = tabFiles(lib.tab);
   if (q) fs = fs.filter(f => f.name.toLowerCase().includes(q) || (f.folder || '').toLowerCase().includes(q));
-  const cmp = new Intl.Collator('zh-Hans-CN', { numeric: true }).compare;
+  const cmp = libraryCollator.compare;
   if (lib.sort === 'new') fs.sort((a, b) => b.mtime - a.mtime);
   else if (lib.sort === 'big') fs.sort((a, b) => b.size - a.size);
   else fs.sort((a, b) => cmp(a.name, b.name));
@@ -2418,9 +2437,13 @@ function togglePreview(f) {
 }
 function markPreview(k) {
   pv.key = k;
-  document.querySelectorAll('#libList .row').forEach(r => {
-    const f = lib.files[Number(r.dataset.i)];
-    const on = !!(f && keyOf(f) === k);
+  const rows = $('libList');
+  const previous = rows.querySelector('.row.is-pv');
+  const idx = k ? lib.files.findIndex(f => keyOf(f) === k) : -1;
+  const current = idx < 0 ? null : rows.querySelector('[data-i="' + idx + '"]');
+  new Set([previous, current]).forEach(r => {
+    if (!r) return;
+    const on = r === current;
     r.classList.toggle('is-pv', on);
     const bar = r.querySelector('.pv');
     if (bar) bar.hidden = !on;
@@ -2428,13 +2451,13 @@ function markPreview(k) {
     if (b) { b.classList.toggle('on', on); b.innerHTML = ico(on ? 'pause' : 'ear'); b.setAttribute('aria-label', on ? '停止试听' : '在这里试听'); b.title = on ? '停止试听' : '在这里试听'; }
   });
   cancelAnimationFrame(pv.raf);
+  const bar = current && current.querySelector('.pv i');
   const tick = () => {
     const a = $('pvAudio');
-    const bar = document.querySelector('#libList .pv:not([hidden]) i');
     if (bar && a.duration) bar.style.width = Math.min(100, a.currentTime / a.duration * 100) + '%';
     if (!a.paused) pv.raf = requestAnimationFrame(tick);
   };
-  if (k) pv.raf = requestAnimationFrame(tick);
+  if (bar) pv.raf = requestAnimationFrame(tick);
 }
 function syncTtsPvBtn(mode) {
   const b = $('btnPreviewTts');
@@ -2600,7 +2623,11 @@ $('purgeAll').addEventListener('click', e => armTap(e.currentTarget, '再点一�
   try { const j = await api('api/songs/purge', { method: 'POST', json: { all: true } }); toast(`已清空，永久删除了 ${j.removed} 首`); loadSongs(); }
   catch (err) { toast(err.message); }
 }));
-$('libQ').addEventListener('input', e => { lib.q = e.target.value; renderLib(); });
+let libraryFrame = 0;
+$('libQ').addEventListener('input', e => {
+  lib.q = e.target.value;
+  if (!libraryFrame) libraryFrame = requestAnimationFrame(() => { libraryFrame = 0; renderLib(); });
+});
 $('libSort').addEventListener('change', e => { lib.sort = e.target.value; renderLib(); });
 
 /* U 盘导入本机：设备自己复制，这里只看进度 */
@@ -2854,10 +2881,22 @@ $('queue').addEventListener('click', e => {
 window.addEventListener('beforeunload', e => { if (queue.some(q => q.state === 'up' || q.state === 'wait')) { e.preventDefault(); e.returnValue = ''; } });
 
 /* 大屏正在播放 */
-let npState = null;
+let npState = null, npRequest = null, npRefreshPending = false;
+function stopNowPlaying() {
+  clearTimeout(npT); npT = 0;
+  if (npRequest) npRequest.abort();
+  npRequest = null;
+  npRefreshPending = false;
+}
+function nowPlayingVisible() { return loggedIn && !document.hidden && cur === 'songs'; }
 async function loadNowPlaying() {
+  if (!nowPlayingVisible()) return;
+  if (npRequest) { npRefreshPending = true; return; }
+  clearTimeout(npT);
+  const request = npRequest = new AbortController();
   try {
-    const j = await api('api/music/status');
+    const j = await api('api/music/status', { signal: request.signal });
+    if (request !== npRequest || !nowPlayingVisible()) return;
     npState = j;
     const show = !!(j.title && (j.playing || j.paused));
     $('npCard').hidden = !show;
@@ -2867,7 +2906,14 @@ async function loadNowPlaying() {
     $('npToggle').innerHTML = ico(j.playing ? 'pause' : 'play');
     $('npToggle').setAttribute('aria-label', j.playing ? '暂停' : '继续播放');
     $('npPrev').disabled = $('npNext').disabled = !!j.live;
-  } catch (e) { $('npCard').hidden = true; }
+  } catch (e) { if (request === npRequest) $('npCard').hidden = true; }
+  finally {
+    if (request === npRequest) {
+      npRequest = null;
+      if (nowPlayingVisible()) npT = setTimeout(loadNowPlaying, npRefreshPending ? 0 : 6000);
+      npRefreshPending = false;
+    }
+  }
 }
 async function npCtl(action) {
   try { await api('api/music/control', { method: 'POST', json: { action } }); setTimeout(loadNowPlaying, 600); }
@@ -2896,7 +2942,16 @@ function routeChain(P, mode) {
   if (n && !P[n] && n !== chain[chain.length - 1]) chain.push(n);
   return chain;
 }
-function clashStopTimers() { clearInterval(clash.connT); clash.connT = 0; clearInterval(clash.pxT); clash.pxT = 0; clash.last = null; }
+function clashStopTimers() {
+  clearTimeout(clash.connT); clash.connT = 0;
+  clearTimeout(clash.pxT); clash.pxT = 0;
+  for (const key of ['connRequest', 'configRequest', 'rulesRequest', 'providersRequest']) {
+    if (clash[key]) clash[key].abort();
+    clash[key] = null;
+  }
+  clash.last = null;
+}
+function clashVisible() { return loggedIn && !document.hidden && isClashOn(); }
 function isClashOn() { return cur === 'cfg' && cfgUi.tab === 'clash' && $('clashFull').hidden; }
 function closeClashFull() {
   const f = $('fb-clash').querySelector('iframe');
@@ -2910,18 +2965,40 @@ function closeClashFull() {
 function clashEnter() { loadClash(true); }
 function clashLeave() { clashStopTimers(); closeClashFull(); }
 async function loadClash(first) {
+  if (!clashVisible()) return;
+  if (first) clashStopTimers();
+  clearTimeout(clash.pxT);
+  if (clash.configRequest) clash.configRequest.abort();
+  const request = clash.configRequest = new AbortController();
+  const opts = { signal: request.signal };
   try {
-    const [ver, cfg, px] = await Promise.all([api('api/clash/version').catch(() => ({})), api('api/clash/configs'), api('api/clash/proxies')]);
+    const [ver, cfg, px] = await Promise.all([api('api/clash/version', opts).catch(() => ({})), api('api/clash/configs', opts), api('api/clash/proxies', opts)]);
+    if (request !== clash.configRequest || !clashVisible()) return;
     clash.cfg = cfg; clash.P = px.proxies || {};
     $('clState').className = 'pill ok';
     $('clState').innerHTML = `<i></i>运行中${ver.version ? ' · ' + esc(ver.version) : ''}`;
     renderClash();
-    if (first && loggedIn && isClashOn()) { loadRules(); loadProxyProviders(); pollConns(); }
+    if (first || (!clash.connRequest && !clash.connT)) { loadRules(); loadProxyProviders(); pollConns(); }
   } catch (e) {
+    if (request !== clash.configRequest || !clashVisible()) return;
+    request.abort();
     $('clState').className = 'pill bad';
     $('clState').innerHTML = `<i></i>${esc(e.message)}`;
     $('groupCards').innerHTML = '';
+  } finally {
+    if (request === clash.configRequest) {
+      clash.configRequest = null;
+      if (clashVisible()) scheduleClashRefresh();
+    }
   }
+}
+function scheduleClashRefresh() {
+  clearTimeout(clash.pxT);
+  clash.pxT = setTimeout(() => {
+    if (!clashVisible()) return;
+    if (Object.keys(clash.testing).length) scheduleClashRefresh();
+    else loadClash(false);
+  }, 15000);
 }
 function renderClash() {
   const P = clash.P, mode = String(clash.cfg.mode || 'rule').toLowerCase();
@@ -2947,7 +3024,10 @@ function renderClash() {
   const more = names.filter(n => !main.includes(n));
   let h = main.map(n => groupCard(n, false)).join('');
   if (more.length) h += `<details class="card trash"><summary><h2>更多分组</h2><span class="sub muted small">${more.length} 个</span>${ico('chev', 's chev')}</summary>${more.map(n => groupCard(n, true)).join('')}</details>`;
+  const open = $('groupCards').querySelector('details[open]');
   $('groupCards').innerHTML = h;
+  const moreBox = $('groupCards').querySelector('details');
+  if (open && moreBox) moreBox.open = true;
 }
 function groupCard(name, inner) {
   const g = clash.P[name];
@@ -3013,41 +3093,49 @@ $('modeSeg').addEventListener('click', async e => {
   catch (err) { toast(err.message); }
 });
 async function pollConns() {
-  clearInterval(clash.connT);
-  const tick = async () => {
-    if (!isClashOn() || document.hidden) return;
-    try {
-      const j = await api('api/clash/connections', { timeout: 8000 });
-      const now = performance.now();
-      const c = Array.isArray(j.connections) ? j.connections.length : 0;
-      $('stConn').textContent = c + ' 个';
-      $('stTotal').textContent = fmtSize((j.downloadTotal || 0) + (j.uploadTotal || 0));
-      if (clash.last) {
-        const dt = (now - clash.last.t) / 1000;
-        $('stDown').textContent = fmtSpeed(Math.max(0, (j.downloadTotal - clash.last.d) / dt));
-        $('stUp').textContent = fmtSpeed(Math.max(0, (j.uploadTotal - clash.last.u) / dt));
-      }
-      clash.last = { t: now, d: j.downloadTotal || 0, u: j.uploadTotal || 0 };
-    } catch (e) {}
-  };
-  tick();
-  clash.connT = setInterval(tick, 2000);
-  clearInterval(clash.pxT);
-  clash.pxT = setInterval(() => { if (isClashOn() && !document.hidden && !Object.keys(clash.testing).length) loadClash(false); }, 15000);
+  if (!clashVisible() || clash.connRequest) return;
+  clearTimeout(clash.connT); clash.connT = 0;
+  const request = clash.connRequest = new AbortController();
+  try {
+    const j = await api('api/clash/connections', { timeout: 8000, signal: request.signal });
+    if (request !== clash.connRequest || !clashVisible()) return;
+    const now = performance.now();
+    const c = Array.isArray(j.connections) ? j.connections.length : 0;
+    $('stConn').textContent = c + ' 个';
+    $('stTotal').textContent = fmtSize((j.downloadTotal || 0) + (j.uploadTotal || 0));
+    if (clash.last && now > clash.last.t) {
+      const dt = (now - clash.last.t) / 1000;
+      $('stDown').textContent = fmtSpeed(Math.max(0, (j.downloadTotal - clash.last.d) / dt));
+      $('stUp').textContent = fmtSpeed(Math.max(0, (j.uploadTotal - clash.last.u) / dt));
+    }
+    clash.last = { t: now, d: j.downloadTotal || 0, u: j.uploadTotal || 0 };
+  } catch (e) {
+    if (request === clash.connRequest) clash.last = null;
+  } finally {
+    if (request === clash.connRequest) {
+      clash.connRequest = null;
+      if (clashVisible()) clash.connT = setTimeout(pollConns, 2000);
+    }
+  }
 }
 function parseIsoMs(s) {
   if (!s) return 0;
   return Date.parse(String(s).replace(/(\.\d{3})\d+/, '$1')) || 0;
 }
 async function loadRules() {
+  if (!clashVisible()) return;
+  if (clash.rulesRequest) clash.rulesRequest.abort();
+  const request = clash.rulesRequest = new AbortController();
   try {
-    const j = await api('api/clash/providers/rules');
+    const j = await api('api/clash/providers/rules', { signal: request.signal });
+    if (request !== clash.rulesRequest || !clashVisible()) return;
     const list = Object.values(j.providers || {});
     const newest = list.reduce((a, p) => Math.max(a, parseIsoMs(p.updatedAt)), 0);
     $('ruleSub').textContent = list.length ? `${list.length} 个${newest ? ' · 最近更新 ' + ago(newest / 1000) : ''}` : '没有规则集';
     $('updRules').disabled = !list.length;
     clash.rules = list.map(p => p.name);
-  } catch (e) { $('ruleSub').textContent = ''; }
+  } catch (e) { if (request === clash.rulesRequest) $('ruleSub').textContent = ''; }
+  finally { if (request === clash.rulesRequest) clash.rulesRequest = null; }
 }
 $('updRules').addEventListener('click', async e => {
   const b = e.currentTarget, all = (clash.rules || []).slice();
@@ -3074,7 +3162,7 @@ $('closeConns').addEventListener('click', e => armTap(e.currentTarget, '再点�
 $('flushClashCache').addEventListener('click', async e => {
   const b = e.currentTarget; b.disabled = true;
   try {
-    await Promise.allSettled([
+    await Promise.all([
       api('api/clash/cache/fakeip/flush', { method: 'POST', json: {} }),
       api('api/clash/cache/dns/flush', { method: 'POST', json: {} }),
     ]);
@@ -3157,15 +3245,20 @@ async function runClashDnsTest() {
 $('btnTestClashDns').addEventListener('click', runClashDnsTest);
 $('clashDnsHost').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); runClashDnsTest(); } });
 async function loadProxyProviders() {
+  if (!clashVisible()) return;
+  if (clash.providersRequest) clash.providersRequest.abort();
+  const request = clash.providersRequest = new AbortController();
   try {
-    const j = await api('api/clash/providers/proxies');
+    const j = await api('api/clash/providers/proxies', { signal: request.signal });
+    if (request !== clash.providersRequest || !clashVisible()) return;
     const list = Object.values(j.providers || {}).filter(p => p && p.vehicleType && p.vehicleType !== 'Compatible');
     $('proxyProvCard').hidden = !list.length;
     if (!list.length) { clash.proxyProvs = []; return; }
     const newest = list.reduce((a, p) => Math.max(a, parseIsoMs(p.updatedAt)), 0);
     $('proxyProvSub').textContent = `${list.length} 个订阅${newest ? ' · 最近更新 ' + ago(newest / 1000) : ''}`;
     clash.proxyProvs = list.map(p => p.name);
-  } catch (e) { $('proxyProvCard').hidden = true; }
+  } catch (e) { if (request === clash.providersRequest) $('proxyProvCard').hidden = true; }
+  finally { if (request === clash.providersRequest) clash.providersRequest = null; }
 }
 $('updProxyProvs').addEventListener('click', async e => {
   const b = e.currentTarget, all = (clash.proxyProvs || []).slice();
@@ -3226,7 +3319,9 @@ const cfgUi = {
   priming: false,
   chatHist: null,
   chatHistModel: '',
-  chatHistLoading: false,
+  chatRequest: null,
+  callLearnRequest: null,
+  callLearnActive: false,
 };
 
 
@@ -3295,7 +3390,8 @@ function switchCfgTab(tab, skipEnter) {
   for (const k of CFG_TABS) $('cfgPane-' + k).hidden = k !== tab;
   if (prev === 'clash' && tab !== 'clash') clashLeave();
   if (prev !== tab) stopPreview();
-  if (prev === 'llm' && tab !== 'llm') { stopCallLearnPoll(); }
+  if (prev === 'llm' && tab !== 'llm') { stopCallLearnPoll(); resetChatHistory(); }
+  if (prev !== 'llm' && tab === 'llm' && cfgUi.callLearnActive) scheduleCallLearnPoll(0);
   if (!skipEnter && cur === 'cfg' && tab === 'clash') clashEnter();
   if (!skipEnter && cur === 'cfg' && tab === 'extra') loadBackupInfo();
 }
@@ -3309,9 +3405,23 @@ $('cfgTabs').addEventListener('click', e => {
   if (b && b.dataset.ctab !== cfgUi.tab) switchCfgTab(b.dataset.ctab, false);
 });
 
+let settingsRead = null;
+function cancelSettingsRead() {
+  if (settingsRead) settingsRead.abort();
+  settingsRead = null;
+}
+function requireSettings(j) {
+  if (!j || !['llm', 'voice', 'extra'].every(k => j[k] && typeof j[k] === 'object' && !Array.isArray(j[k])))
+    throw new Error('配置响应不完整，请刷新核对');
+}
 async function loadSettings() {
+  if (!loggedIn || cur !== 'cfg' || document.hidden) return;
+  cancelSettingsRead();
+  const request = settingsRead = new AbortController();
   try {
-    const j = await api('api/settings');
+    const j = await api('api/settings', { signal: request.signal });
+    if (settingsRead !== request) return;
+    requireSettings(j);
     cfgState = j;
     passwordOn = !!(j.extra && j.extra.password_on);
     if (j.extra && j.extra.username) curUsername = j.extra.username;
@@ -3319,17 +3429,19 @@ async function loadSettings() {
     if (j.extra && j.extra.wan_url) wanUrl = j.extra.wan_url;
     syncWanUi();
     renderSettings(j, new Set(cfgDirty));   // 改了没保存的分组不覆盖（切出去复制密钥再回来也还在）
-    if (cur === 'cfg') {
-      loadChatHistory();
-      if (cfgUi.tab === 'extra') loadBackupInfo();
-    }
+    if (cur === 'cfg' && cfgUi.tab === 'extra') loadBackupInfo();
   } catch (e) {
-    toast(e.message);
+    if (settingsRead === request) toast(e.message);
+  } finally {
+    if (settingsRead === request) settingsRead = null;
   }
 }
 
-/* 2026-11-21 Claude：设置页记住哪些分组改了还没保存——自动刷新不冲掉、保存栏吸底提示、导航上有小点 */
+/* A dirty flag alone cannot distinguish two edits during the same save. */
 const cfgDirty = new Set();
+const cfgRevisions = new Map();
+const cfgSaving = new Set();
+const cfgVersion = g => cfgRevisions.get(g) || 0;
 const CFG_GROUP_NAMES = { llm: '大模型', memory: '长期记忆', voice: '语音', apis: '天气与搜索', study: '学习视觉', device: '大屏显示与声音', nezha: '探针', netease: '网易云音乐', qqmusic: '播放与助眠' };
 function cfgGroupOf(el) {
   if (!el || !el.closest || el.closest('#cfgPwCard') || el.closest('#cfgSysUpdCard') || el.closest('#cfgBackupCard')) return '';
@@ -3360,12 +3472,15 @@ function syncCfgDirty() {
 }
 function setCfgDirty(g, on) {
   if (!g) return;
-  if (on) cfgDirty.add(g); else cfgDirty.delete(g);
+  if (on) {
+    cfgRevisions.set(g, cfgVersion(g) + 1);
+    cfgDirty.add(g);
+  } else cfgDirty.delete(g);
   syncCfgDirty();
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'qqSleepVolInp', 'backupFileInp']);
+  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen']);
   const onEdit = e => {
     const t = e.target;
@@ -3594,22 +3709,37 @@ function renderLongMemory(lm) {
   }
 }
 
-$('btnSaveMemory').addEventListener('click', async e => {
-  const btn = e.currentTarget, orig = btn.innerHTML;
-  btn.disabled = true; btn.textContent = '正在保存…';
+async function saveMemoryDraft() {
+  if (cfgSaving.has('memory')) throw new Error('记忆档案正在保存，请稍候');
+  const rev = cfgVersion('memory');
+  cfgSaving.add('memory');
+  cancelSettingsRead();
   try {
     const j = await api('api/settings/memory', {
       method: 'POST',
       json: { device: cfgUi.memDevice, summary: $('memSummaryTxt').value, version: cfgUi.memVersion },
       timeout: 12000,
     });
-    if (j.memory) renderLongMemory(j.memory);
+    if (!j.memory || typeof j.memory !== 'object') throw new Error('记忆档案响应不完整，请刷新核对');
+    if (!loggedIn) return false;
+    cancelSettingsRead();
+    if (rev !== cfgVersion('memory')) {
+      if (typeof j.memory.version === 'number') cfgUi.memVersion = j.memory.version;
+      toast('记忆档案已保存，新改动尚未保存');
+      return false;
+    }
+    renderLongMemory(j.memory);
     setCfgDirty('memory', false);
-    toast(j.note || '长期记忆档案已保存');
-  } catch (err) {
-    toast(err.message);
-    if (String(err.message).includes('刷新')) { cfgDirty.delete('memory'); loadSettings(); }
-  } finally { btn.disabled = false; btn.innerHTML = orig; }
+    return true;
+  } finally { cfgSaving.delete('memory'); }
+}
+$('btnSaveMemory').addEventListener('click', async e => {
+  const btn = e.currentTarget, orig = btn.innerHTML;
+  btn.disabled = true; btn.textContent = '正在保存…';
+  try {
+    if (await saveMemoryDraft()) toast('长期记忆档案已保存');
+  } catch (err) { toast(err.message); }
+  finally { btn.disabled = false; btn.innerHTML = orig; }
 });
 
 $('btnClearMemOnly').addEventListener('click', e => armTap(e.currentTarget, '再点一次，清除长期记忆摘要', async () => {
@@ -3626,7 +3756,7 @@ $('btnClearAllHist').addEventListener('click', e => armTap(e.currentTarget, `${i
     setCfgDirty('memory', false);
     toast(j.note || '已清空全部对话记录与记忆');
     if (j && j.llm) { cfgState = j; renderSettings(j, new Set(cfgDirty)); } else { loadSettings(); }
-    loadChatHistory();
+    resetChatHistory();
   } catch (err) { toast(err.message); }
 }));
 
@@ -3886,15 +4016,32 @@ function renderCfgPasswordBox(force) {
 }
 
 function stopCallLearnPoll() {
-  if (cfgUi.callLearnTimer) {
-    clearTimeout(cfgUi.callLearnTimer);
-    cfgUi.callLearnTimer = null;
-  }
+  clearTimeout(cfgUi.callLearnTimer);
+  cfgUi.callLearnTimer = null;
+  if (cfgUi.callLearnRequest) cfgUi.callLearnRequest.abort();
+  cfgUi.callLearnRequest = null;
+}
+function scheduleCallLearnPoll(delay = 2000) {
+  stopCallLearnPoll();
+  if (!cfgUi.callLearnActive || !loggedIn || cur !== 'cfg' || cfgUi.tab !== 'llm' || document.hidden) return;
+  cfgUi.callLearnTimer = setTimeout(async () => {
+    const request = cfgUi.callLearnRequest = new AbortController();
+    try {
+      const sj = await api('api/settings/call-learning', { signal: request.signal, timeout: 6000 });
+      if (request !== cfgUi.callLearnRequest) return;
+      if (!sj.learning || typeof sj.learning.active !== 'boolean') throw new Error();
+      renderCallLearnState(sj.learning);
+    } catch (err) {
+      if (request !== cfgUi.callLearnRequest) return;
+      $('callLearnNote').textContent = '试录状态读取失败，稍后自动重试';
+      scheduleCallLearnPoll(5000);
+    }
+  }, delay);
 }
 
 function renderCallLearnState(ln) {
   ln = ln || {};
-  const active = !!ln.active;
+  const active = cfgUi.callLearnActive = !!ln.active;
   $('btnStopCallLearn').hidden = !active;
   $('btnCallLearn').textContent = active ? '重新试录' : '开始试录呼名';
   const got = Array.isArray(ln.samples) ? ln.samples : (Array.isArray(ln.got) ? ln.got : []);
@@ -3904,16 +4051,7 @@ function renderCallLearnState(ln) {
   if (active) {
     noteEl.hidden = false;
     noteEl.textContent = `正在监听大屏语音试录（目标：${ln.target || $('callLearnTarget').value || '当前模型'} · 剩余 ${remSec} 秒 · 还需说 ${leftCnt} 遍）：请唤醒大屏直接说出「嗨 + 别称」，本轮只录字音不触发聊天回复。`;
-    stopCallLearnPoll();
-    if (cur === 'cfg' && cfgUi.tab === 'llm' && !document.hidden) {
-      cfgUi.callLearnTimer = setTimeout(async () => {
-        try {
-          const sj = await api('api/settings');
-          cfgState = sj;
-          renderCallLearnState(((sj.llm || {}).call_names || {}).learning);
-        } catch (_e) { stopCallLearnPoll(); }
-      }, 2000);
-    }
+    scheduleCallLearnPoll();
   } else {
     stopCallLearnPoll();
     if (got.length) {
@@ -4475,7 +4613,7 @@ function renderSettings(j, keep) {
   const prevSlSnd = $('qqSleepSoundSel').value;
   $('qqSleepSoundSel').innerHTML = sSnds.map(s => `<option value="${esc(s.id)}">${esc(s.name)}</option>`).join('');
   if (prevSlSnd && Array.from($('qqSleepSoundSel').options).some(o => o.value === prevSlSnd)) $('qqSleepSoundSel').value = prevSlSnd;
-  if (document.activeElement !== $('qqSleepVolInp')) {
+  if (!keep.has('qqmusic') && document.activeElement !== $('qqSleepVolInp')) {
     $('qqSleepVolInp').value = qq.sleep_volume != null ? qq.sleep_volume : 25;
   }
   const slSess = qq.sleep_session;
@@ -4501,17 +4639,30 @@ function renderSettings(j, keep) {
 async function runBtnSave(btn, path, payload) {
   const orig = btn.innerHTML;
   const grp = cfgGroupOf(btn);
+  if (cfgSaving.has(grp)) { toast('这组设置正在保存，请稍候'); return false; }
+  const rev = cfgVersion(grp);
+  cfgSaving.add(grp);
+  cancelSettingsRead();
   btn.disabled = true;
   btn.textContent = '正在保存…';
   try {
     const j = await api(path, { method: 'POST', json: payload, timeout: 25000 });
+    requireSettings(j);
+    if (!loggedIn) return false;
+    cancelSettingsRead();
+    const edited = cfgVersion(grp) !== rev;
+    const savedGroup = payload.action !== 'reset_device_llm';
+    const keep = new Set(cfgDirty);
+    if (!edited && savedGroup) keep.delete(grp);
     cfgState = j;
-    cfgDirty.delete(grp);
-    renderSettings(j, new Set(cfgDirty));   // 只重画刚保存的分组，别的分组里没保存的改动留着
-    toast(j.note || '配置已保存生效');
+    renderSettings(j, keep);
+    toast(edited ? '提交的版本已保存，新改动尚未保存' : (j.note || '配置已保存生效'));
+    return !edited;
   } catch (e) {
     toast(e.message);
+    return false;
   } finally {
+    cfgSaving.delete(grp);
     btn.disabled = false;
     btn.innerHTML = orig;
   }
@@ -4571,25 +4722,22 @@ $('btnResetDevLlm').addEventListener('click', e => runBtnSave(e.currentTarget, '
 
 $('btnSaveVendorOnly').addEventListener('click', async e => {
   const keepVid = cfgUi.vendor;
-  await runBtnSave(e.currentTarget, 'api/settings/llm', buildLlmSavePayload(true));
-  if (keepVid && cfgState && cfgState.llm) renderLlmVendorFields(keepVid);
+  const saved = await runBtnSave(e.currentTarget, 'api/settings/llm', buildLlmSavePayload(true));
+  if (saved && keepVid && cfgState && cfgState.llm) renderLlmVendorFields(keepVid);
 });
 
 $('btnSaveLlm').addEventListener('click', async e => {
   const btn = e.currentTarget;
   if (cfgDirty.has('memory')) {
+    const rev = cfgVersion('llm');
+    btn.disabled = true;
     try {
-      const mj = await api('api/settings/memory', {
-        method: 'POST',
-        json: { device: cfgUi.memDevice, summary: $('memSummaryTxt').value, version: cfgUi.memVersion },
-        timeout: 12000,
-      });
-      if (mj.memory) renderLongMemory(mj.memory);
-      cfgDirty.delete('memory');
+      if (!await saveMemoryDraft()) return;
+      if (rev !== cfgVersion('llm')) { toast('记忆已保存，大模型配置有新改动，请确认后再保存'); return; }
     } catch (err) {
       toast(err.message);
       return;
-    }
+    } finally { btn.disabled = false; }
   }
   runBtnSave(btn, 'api/settings/llm', buildLlmSavePayload(false));
 });
@@ -5113,31 +5261,58 @@ function renderChatHistory() {
   }).join('') || '<div class="note" style="margin-top:0">该模型暂无可展示的对话消息。</div>';
   listEl.scrollTop = listEl.scrollHeight;
 }
+function stopChatRead() {
+  if (cfgUi.chatRequest) cfgUi.chatRequest.abort();
+  cfgUi.chatRequest = null;
+  $('btnReloadChatHist').disabled = false;
+}
+function resetChatHistory() {
+  stopChatRead();
+  $('cfgChatHistCard').open = false;
+  cfgUi.chatHist = null;
+  cfgUi.chatHistModel = '';
+  for (const id of ['chatHistMeta','chatHistTabs','chatHistList']) $(id).textContent = '';
+  $('btnClearModelChat').hidden = true;
+}
+function chatVisible() {
+  return loggedIn && !document.hidden && cur === 'cfg' && cfgUi.tab === 'llm' && $('cfgChatHistCard').open;
+}
 async function loadChatHistory() {
-  if (cfgUi.chatHistLoading) return;
-  cfgUi.chatHistLoading = true;
+  if (!chatVisible() || cfgUi.chatRequest) return false;
+  const request = cfgUi.chatRequest = new AbortController();
+  const device = cfgUi.memDevice;
+  $('btnReloadChatHist').disabled = true;
+  $('chatHistMeta').textContent = '正在读取对话记录…';
   try {
-    const qDev = cfgUi.memDevice ? ('?device=' + encodeURIComponent(cfgUi.memDevice) + '&limit=80') : '?limit=80';
-    const j = await api('api/chat/history' + qDev);
+    const qDev = device ? ('?device=' + encodeURIComponent(device) + '&limit=60') : '?limit=60';
+    const j = await api('api/chat/history' + qDev, { signal: request.signal });
+    if (cfgUi.chatRequest !== request || !chatVisible()) return false;
+    if (!Array.isArray(j.models) || device !== cfgUi.memDevice) throw new Error();
     cfgUi.chatHist = j;
     renderChatHistory();
+    return true;
   } catch (err) {
-    if ($('chatHistMeta')) $('chatHistMeta').textContent = '记录读取失败';
+    if (cfgUi.chatRequest === request) $('chatHistMeta').textContent = '记录读取失败，请重试';
+    return false;
   } finally {
-    cfgUi.chatHistLoading = false;
+    if (cfgUi.chatRequest === request) {
+      cfgUi.chatRequest = null;
+      $('btnReloadChatHist').disabled = false;
+    }
   }
 }
+$('cfgChatHistCard').addEventListener('toggle', () => {
+  if ($('cfgChatHistCard').open) loadChatHistory();
+  else resetChatHistory();
+});
 $('chatHistTabs').addEventListener('click', e => {
   const b = e.target.closest('[data-chmodel]');
   if (!b) return;
   cfgUi.chatHistModel = b.dataset.chmodel;
   renderChatHistory();
 });
-$('btnReloadChatHist').addEventListener('click', async e => {
-  const b = e.currentTarget; b.disabled = true;
-  await loadChatHistory();
-  b.disabled = false;
-  toast('已刷新小智近期对话记录');
+$('btnReloadChatHist').addEventListener('click', async () => {
+  if (await loadChatHistory()) toast('已刷新小智近期对话记录');
 });
 $('btnClearModelChat').addEventListener('click', e => {
   const m = cfgUi.chatHistModel;
@@ -5147,6 +5322,9 @@ $('btnClearModelChat').addEventListener('click', e => {
       const dev = (cfgUi.chatHist && cfgUi.chatHist.device) || cfgUi.memDevice || 'default';
       const j = await api('api/chat/clear', { method: 'POST', json: { device: dev, model: m } });
       toast(j.note || '已清空该模型对话记录');
+      stopChatRead();
+      cfgUi.chatHist = null;
+      renderChatHistory();
       await loadChatHistory();
     } catch (err) { toast(err.message); }
   });
@@ -5633,7 +5811,8 @@ $('btnCopyStudySec').addEventListener('click', async () => {
 $('btnJumpChatHist').addEventListener('click', () => {
   switchCfgTab('llm', false);
   const el = $('cfgChatHistCard');
-  if (el && el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  el.open = true;
+  if (el.scrollIntoView) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
 });
 $('btnJumpBackupCard').addEventListener('click', () => {
   switchCfgTab('extra', false);
@@ -5878,12 +6057,14 @@ document.addEventListener('keydown', e => { if (e.key === 'Escape' && !$('shade'
 /* ---------------- 定时刷新（只在看着的时候） ---------------- */
 let npT = 0;
 function syncTimers() {
-  clearInterval(npT); npT = 0;
+  if (!nowPlayingVisible()) stopNowPlaying();
   if (document.hidden || !loggedIn) {
     stopCallLearnPoll();
+    stopChatRead();
+    cancelSettingsRead();
+    clashStopTimers();
     return;
   }
-  if (cur === 'songs') npT = setInterval(loadNowPlaying, 6000);
 }
 function refreshCfgOrClash() {
   if (cfgUi.tab === 'clash') {
@@ -5902,9 +6083,12 @@ document.addEventListener('visibilitychange', () => {
   if (!document.hidden && loggedIn) {
     if (cur === 'songs') { loadSongs(); loadNowPlaying(); }
     else if (cur === 'cfg') {
-      if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) refreshCfgOrClash(); }
-      else if (!cfgDirty.size) refreshCfgOrClash();
-      else loadSettings();
+      if (cfgUi.tab === 'clash') { if ($('clashFull').hidden) clashEnter(); }
+      else {
+        loadSettings();
+        if (chatVisible()) loadChatHistory();
+        if (cfgUi.callLearnActive) scheduleCallLearnPoll(0);
+      }
     }
   }
 });
@@ -5922,6 +6106,8 @@ function teardownBg() {
   clashLeave();
   stopPreview();
   stopCallLearnPoll();
+  cancelSettingsRead();
+  resetChatHistory();
   clearTimeout(jobT); jobT = 0;
   Object.keys(frames).forEach(dropFrame);
 }

@@ -38,6 +38,8 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
             return
         conn.just_woken_up = False
     # 当前片段是否有人说话
+    inbox = getattr(conn, "audio_inbox", None)
+    epoch = getattr(inbox, "epoch", None)
     have_voice = conn.vad.is_vad(conn, pcm_frame)
     if have_voice:
         pw = getattr(conn.asr, "prewarm", None)
@@ -50,8 +52,12 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
     if conn.client_aec and have_voice:
         if conn.client_is_speaking and conn.client_listen_mode != "manual":
             await handleAbortMessage(conn)
+            if inbox is not None and epoch != inbox.epoch:
+                return
     # 设备长时间空闲检测，用于say goodbye
     await no_voice_close_connect(conn, have_voice)
+    if inbox is not None and epoch != inbox.epoch:
+        return
     # 接收音频
     await conn.asr.receive_audio(conn, pcm_frame, have_voice)
 

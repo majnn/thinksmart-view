@@ -132,7 +132,7 @@ class ASRProvider(ASRProviderBase):
                 headers = self.token_auth() if self.auth_method == "token" else None
                 logger.bind(tag=TAG).info(f"正在连接ASR服务，资源: {self.resource_id}")
 
-                self.asr_ws = await websockets.connect(
+                ws = await websockets.connect(
                     self.ws_url,
                     additional_headers=headers,
                     max_size=4 * 1024 * 1024,
@@ -142,6 +142,12 @@ class ASRProvider(ASRProviderBase):
                     close_timeout=10,
                     compression=None,
                 )
+
+                # listen.start / abort 可能发生在等待连接期间。迟到的 WS 属于旧轮次。
+                if my_seq != self._ws_seq or getattr(conn, "_closed", False):
+                    await ws.close()
+                    return
+                self.asr_ws = ws
 
                 # 发送初始化请求
                 request_params = self.construct_request(str(uuid.uuid4()))
@@ -153,10 +159,14 @@ class ASRProvider(ASRProviderBase):
                     full_client_request.extend(payload_bytes)
 
                     logger.bind(tag=TAG).info("发送初始化请求")
-                    await self.asr_ws.send(full_client_request)
+                    await ws.send(full_client_request)
+                    if my_seq != self._ws_seq:
+                        return
 
                     # 等待初始化响应
-                    init_res = await asyncio.wait_for(self.asr_ws.recv(), timeout=10)
+                    init_res = await asyncio.wait_for(ws.recv(), timeout=10)
+                    if my_seq != self._ws_seq:
+                        return
                     result = self.parse_response(init_res)
                     logger.bind(tag=TAG).info("收到初始化响应")
 
@@ -181,6 +191,8 @@ class ASRProvider(ASRProviderBase):
                 preroll_frames = conn.asr_audio[:-1][-25:] if conn.asr_audio else []
                 if preroll_frames:
                     for cached_pcm in preroll_frames:
+                        if my_seq != self._ws_seq:
+                            return
                         try:
                             payload = gzip.compress(cached_pcm, compresslevel=1)
                             audio_request = bytearray(
@@ -188,18 +200,22 @@ class ASRProvider(ASRProviderBase):
                             )
                             audio_request.extend(len(payload).to_bytes(4, "big"))
                             audio_request.extend(payload)
-                            await self.asr_ws.send(audio_request)
+                            await ws.send(audio_request)
                         except Exception as e:
                             logger.bind(tag=TAG).info(
                                 f"发送缓存音频数据时发生错误: {e}"
                             )
 
             except Exception as e:
+                if my_seq != self._ws_seq or getattr(conn, "_closed", False):
+                    return
                 logger.bind(tag=TAG).error(f"建立ASR连接失败: {type(e).__name__}")
                 if hasattr(e, "__cause__") and e.__cause__:
                     logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
                 if self.asr_ws:
                     await self.asr_ws.close()
+                    if my_seq != self._ws_seq:
+                        return
                     self.asr_ws = None
                 self.is_processing = False
                 conn.reset_audio_states()
@@ -265,7 +281,9 @@ class ASRProvider(ASRProviderBase):
                 audio_data = conn.asr_audio
                 try:
                     response = await ws.recv()
-                    if self._ws_seq != my_seq or turn_gen.stale(conn, my_gen):
+                    if self._ws_seq != my_seq:
+                        break
+                    if turn_gen.stale(conn, my_gen):
                         self._dispatched_stop = True
                         break
                     result = self.parse_response(response)
@@ -363,13 +381,15 @@ class ASRProvider(ASRProviderBase):
 
                 except websockets.ConnectionClosed:
                     logger.bind(tag=TAG).info("ASR服务连接已关闭")
-                    self.is_processing = False
+                    if self._ws_seq == my_seq:
+                        self.is_processing = False
                     break
                 except Exception as e:
                     logger.bind(tag=TAG).error(f"处理ASR结果时发生错误: {type(e).__name__}")
                     if hasattr(e, "__cause__") and e.__cause__:
                         logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
-                    self.is_processing = False
+                    if self._ws_seq == my_seq:
+                        self.is_processing = False
                     break
 
             if (
