@@ -1570,7 +1570,7 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
             <div class="cfg-grid">
               <div class="field">
                 <div class="lbl-row">
-                  <span>屏幕亮度</span>
+                  <span>屏幕亮度 <span id="devBriHint" style="font-size:12px;font-weight:500;margin-left:6px;opacity:.75"></span></span>
                   <label class="chk" style="margin:0;min-height:36px"><input type="checkbox" id="devAutoBri" checked>环境光自动感光</label>
                 </div>
                 <div class="rng-row">
@@ -1578,7 +1578,11 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
                   <span class="rng-val" id="devBriVal">80%</span>
                 </div>
               </div>
-              <div class="field">大屏外放主音量（不会发出提示音）
+              <div class="field">
+                <div class="lbl-row">
+                  <span>大屏外放主音量（不会发出提示音）</span>
+                  <span id="devVolHint" style="font-size:12px;font-weight:500;opacity:.75"></span>
+                </div>
                 <div class="rng-row">
                   <input type="range" id="devVol" min="0" max="100" value="60">
                   <span class="rng-val" id="devVolVal">60%</span>
@@ -1587,7 +1591,11 @@ details.cfg-adv[open] > summary { color: var(--text); margin-bottom: 10px; }
             </div>
 
             <div class="cfg-grid">
-              <div class="field">闹钟、倒计时与定时提醒专属音量
+              <div class="field">
+                <div class="lbl-row">
+                  <span>闹钟、倒计时与定时提醒专属音量</span>
+                  <span id="devAlarmVolHint" style="font-size:12px;font-weight:500;opacity:.75"></span>
+                </div>
                 <div class="rng-row">
                   <input type="range" id="devAlarmVol" min="0" max="100" value="70">
                   <span class="rng-val" id="devAlarmVolVal">70%</span>
@@ -3799,12 +3807,109 @@ $('asrModeGrid').addEventListener('click', e => {
 $('wkThreshold').addEventListener('input', () => {
   $('wkThresholdVal').textContent = Number($('wkThreshold').value).toFixed(2);
 });
+const liveDevState = {
+  timers: { bri: 0, vol: 0, avol: 0 },
+  clearTimers: { bri: 0, vol: 0, avol: 0 },
+  seq: { bri: 0, vol: 0, avol: 0 },
+  lastSent: { bri: '', vol: '', avol: '' },
+};
+const LIVE_DEV_HINTS = { bri: 'devBriHint', vol: 'devVolHint', avol: 'devAlarmVolHint' };
+function setLiveDevHint(ch, text, tone, autoClear) {
+  const el = $(LIVE_DEV_HINTS[ch]);
+  if (!el) return;
+  clearTimeout(liveDevState.clearTimers[ch]);
+  el.textContent = text || '';
+  el.style.color = tone === 'err' ? 'var(--red, #e5534b)' : (tone === 'ok' ? 'var(--green, #2da44e)' : '');
+  if (autoClear && text) {
+    liveDevState.clearTimers[ch] = setTimeout(() => {
+      if (el.textContent === text) { el.textContent = ''; el.style.color = ''; }
+    }, 1800);
+  }
+}
+async function pushLiveDevice(ch, payload) {
+  const sig = JSON.stringify(payload);
+  if (liveDevState.lastSent[ch] === sig) {
+    setLiveDevHint(ch, '✓ 已生效', 'ok', true);
+    return;
+  }
+  const seq = ++liveDevState.seq[ch];
+  setLiveDevHint(ch, '同步中…', '', false);
+  try {
+    const j = await api('api/settings/device', {
+      method: 'POST',
+      json: Object.assign({ action: 'live_adjust' }, payload),
+      timeout: 6000,
+    });
+    if (seq !== liveDevState.seq[ch]) return;
+    liveDevState.lastSent[ch] = sig;
+    const app = (j && j.applied) || {};
+    if (cfgState && cfgState.device) Object.assign(cfgState.device, app);
+    if (ch === 'bri') {
+      if (typeof app.auto_brightness === 'boolean') $('devAutoBri').checked = app.auto_brightness;
+      if (typeof app.brightness === 'number') {
+        $('devBri').value = app.brightness;
+        $('devBriVal').textContent = app.brightness + '%';
+      }
+    }
+    if (j && j.warn) {
+      setLiveDevHint(ch, j.warn, 'err', false);
+    } else {
+      setLiveDevHint(ch, '✓ 已实时生效', 'ok', true);
+    }
+  } catch (e) {
+    if (seq !== liveDevState.seq[ch]) return;
+    setLiveDevHint(ch, '同步失败', 'err', false);
+  }
+}
+function scheduleLiveDevice(ch, payload, immediate) {
+  clearTimeout(liveDevState.timers[ch]);
+  if (immediate) {
+    pushLiveDevice(ch, payload);
+    return;
+  }
+  setLiveDevHint(ch, '调节中…', '', false);
+  liveDevState.timers[ch] = setTimeout(() => {
+    liveDevState.timers[ch] = 0;
+    pushLiveDevice(ch, payload);
+  }, 140);
+}
 $('devBri').addEventListener('input', () => {
-  $('devBriVal').textContent = $('devBri').value + '%';
+  const v = Number($('devBri').value);
+  $('devBriVal').textContent = v + '%';
   $('devAutoBri').checked = false;
+  scheduleLiveDevice('bri', { auto_brightness: false, brightness: v }, false);
 });
-$('devVol').addEventListener('input', () => { $('devVolVal').textContent = $('devVol').value + '%'; });
-$('devAlarmVol').addEventListener('input', () => { $('devAlarmVolVal').textContent = $('devAlarmVol').value + '%'; });
+$('devBri').addEventListener('change', () => {
+  const v = Number($('devBri').value);
+  $('devBriVal').textContent = v + '%';
+  $('devAutoBri').checked = false;
+  scheduleLiveDevice('bri', { auto_brightness: false, brightness: v }, true);
+});
+$('devAutoBri').addEventListener('change', () => {
+  const auto = $('devAutoBri').checked;
+  const payload = auto ? { auto_brightness: true } : { auto_brightness: false, brightness: Number($('devBri').value) };
+  scheduleLiveDevice('bri', payload, true);
+});
+$('devVol').addEventListener('input', () => {
+  const v = Number($('devVol').value);
+  $('devVolVal').textContent = v + '%';
+  scheduleLiveDevice('vol', { volume: v }, false);
+});
+$('devVol').addEventListener('change', () => {
+  const v = Number($('devVol').value);
+  $('devVolVal').textContent = v + '%';
+  scheduleLiveDevice('vol', { volume: v }, true);
+});
+$('devAlarmVol').addEventListener('input', () => {
+  const v = Number($('devAlarmVol').value);
+  $('devAlarmVolVal').textContent = v + '%';
+  scheduleLiveDevice('avol', { alarm_volume: v }, false);
+});
+$('devAlarmVol').addEventListener('change', () => {
+  const v = Number($('devAlarmVol').value);
+  $('devAlarmVolVal').textContent = v + '%';
+  scheduleLiveDevice('avol', { alarm_volume: v }, true);
+});
 
 $('wsEnabled').addEventListener('change', () => {
   const cb = $('intentPluginBox').querySelector('input[data-plug="web_search"]');
@@ -4456,7 +4561,8 @@ function renderSettings(j, keep) {
     dp.innerHTML = '<i></i>本地配置模式';
   }
   if (!keep.has('device')) {
-  $('devAutoBri').checked = dv.auto_brightness !== false;
+  const autoBri = dv.auto_brightness !== false;
+  $('devAutoBri').checked = autoBri;
   const bri = dv.brightness != null ? dv.brightness : 80;
   $('devBri').value = bri;
   $('devBriVal').textContent = bri + '%';
@@ -4466,6 +4572,9 @@ function renderSettings(j, keep) {
   const avol = dv.alarm_volume != null ? dv.alarm_volume : 70;
   $('devAlarmVol').value = avol;
   $('devAlarmVolVal').textContent = avol + '%';
+  liveDevState.lastSent.bri = JSON.stringify(autoBri ? { auto_brightness: true } : { auto_brightness: false, brightness: bri });
+  liveDevState.lastSent.vol = JSON.stringify({ volume: vol });
+  liveDevState.lastSent.avol = JSON.stringify({ alarm_volume: avol });
   const atones = dv.alarm_tones || [{ id: 'coffee', label: '咖啡时光' }];
   $('devAlarmTone').innerHTML = atones.map(t => `<option value="${esc(t.id)}">${esc(t.label)}</option>`).join('');
   $('devAlarmTone').value = dv.alarm_tone || 'coffee';

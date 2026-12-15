@@ -489,14 +489,14 @@
     let shownMsg = null, msgBusy = false, msgStillTimer = 0, unreadCache = [], unreadTotal = 0, inboxTimer = 0, inboxNextDue = 0, playingVoiceItem = null, voiceDismissTimer = 0;
     function armInboxTimer(ms) {
       clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0;
-      if (document.hidden) return;
+      if (document.hidden || isBlankPhase()) return;
       const slow = isHomeActiveView() || isSaverOn();
       const delay = ms !== undefined ? ms : (slow ? 30000 : 5000);
       inboxNextDue = Date.now() + delay;
       inboxTimer = setTimeout(() => { inboxTimer = 0; inboxNextDue = 0; pollInbox(); }, delay);
     }
     syncInboxSchedule = () => {
-      if (document.hidden) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
+      if (document.hidden || isBlankPhase()) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
       if (!inboxTimer) armInboxTimer();
       else if (!(isHomeActiveView() || isSaverOn()) && inboxNextDue - Date.now() > 5000) armInboxTimer(5000);
     };
@@ -594,7 +594,7 @@
       }
     };
     async function pollInbox() {
-      if (document.hidden) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
+      if (document.hidden || isBlankPhase()) { clearTimeout(inboxTimer); inboxTimer = 0; inboxNextDue = 0; return; }
       if (!pluginOn('messages')) {
         if (unreadCache.length || unreadTotal || shownMsg !== null) {
           unreadCache = []; unreadTotal = 0; shownMsg = null;
@@ -773,6 +773,7 @@
   let homeOk = false, readyTimer = 0;
   let subOpen = false, subUrl = '', subShowTimer = 0, activeSub = null;
   let saverShown = false;
+  const isBlankPhase = () => typeof window.__tsIsBlankPhase === 'function' && window.__tsIsBlankPhase();
   const subEntries = new Map(), subPauseTimers = new Map(), subEvictTimers = new Map();
   const BUSY = new Set(['listening', 'thinking', 'speaking']);
   const AUDIO_BUSY = new Set(['connecting', 'listening', 'thinking', 'speaking']);
@@ -804,8 +805,10 @@
   const voicePillTxt = $('tsVoicePillTxt');
   let vcShown = false, tutorAudioPausedForVoice = false, vcTool = () => '', vcSync = () => {};   // 卡片那段在后面，先留好钩子
   const isRecognising = () => { try { return !!(typeof ui !== 'undefined' && ui.status && ui.status.recognising); } catch (e) { return false; } };
+  const isWakeSilent = () => { try { return !!((typeof ui !== 'undefined' && ui.status && ui.status.wake_silent) || window.__tsUi?.status?.wake_silent); } catch (e) { return false; } };
   const modelLabel = () => { try { return typeof modelName === 'function' ? modelName() : ''; } catch (e) { return ''; } };
   function voiceStateText(st) {
+    if (st === 'connecting' && isWakeSilent()) return '';
     if (st === 'listening') return isRecognising() ? '听到了，正在识别' : '我在听';
     if (st === 'thinking') return vcTool() || (modelLabel() && modelLabel() !== '模型' ? `${modelLabel()} 正在想` : '正在想');
     return { connecting: '正在连接', speaking: '正在回答' }[st] || '';
@@ -2679,7 +2682,8 @@
   const svF1 = $('tsSvF1'), svF2 = $('tsSvF2'), svF3 = $('tsSvF3'), svF4 = $('tsSvF4'), svPill = $('tsSvPill');
   const SV_WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
   const svPad = n => String(n).padStart(2, '0');
-  let svPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
+  let svPhase = 'awake', svPrevPhase = 'awake', svNight = false, svIsPreview = false, svStyleOverride = '', svTickT = 0, svPillT = 0, svSwallowUntil = 0, svLocalWakeUntil = 0;
+  window.__tsIsBlankPhase = () => svPhase === 'blank';
   let svMeta = { lunar: '', day: '', wxText: '', wxTemp: '', wxKind: '', wxAt: 0, timerAt: 0 }, svHold = { focus: false, night: false };
   let svLastShiftKey = '', svCounting = false, svAskedAt = 0, svPtr = null, svGuardT = 0, svShield = false;
   let svHoldWanted = false, svHoldConfirmed = false, svHoldPending = false, svHoldRetry = 0;
@@ -2858,7 +2862,13 @@
       if (svShield) { svGuardOff(); svEl.classList.add('guard'); }
       else if (!svGuardT) svEl.classList.remove('guard');
     }
-    if (wasShown !== want) apply();
+    const prevPhase = svPrevPhase;
+    const phaseChangedBlank = (prevPhase === 'blank') !== (svPhase === 'blank');
+    svPrevPhase = svPhase;
+    if (wasShown !== want || phaseChangedBlank) apply();
+    if (prevPhase === 'blank' && svPhase !== 'blank') {
+      if (typeof triggerInboxPoll === 'function') triggerInboxPoll();
+    }
   }
   function wakeScreensaverUi() {
     if (svPhase === 'awake' && !saverShown && !svStyleOverride && !svIsPreview) return;

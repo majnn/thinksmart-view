@@ -29,20 +29,29 @@ class ListenTextMessageHandler(TextMessageHandler):
         return TextMessageType.LISTEN
 
     async def handle(self, conn: "ConnectionHandler", msg_json: Dict[str, Any]) -> None:
+        state = msg_json.get("state")
+        inbox = getattr(conn, "audio_inbox", None)
+        listen_id = msg_json.get("listen_id")
+        # 必须在切换模式或排队 stop 之前校验。老客户端没有轮次号，继续按原顺序处理。
+        if inbox is not None and inbox.listen_id is not None:
+            if state == "stop" and "listen_id" in msg_json and (
+                type(listen_id) is not int or listen_id != inbox.listen_id
+            ):
+                return
+            if state == "start" and type(listen_id) is int and 0 < listen_id <= inbox.listen_id:
+                return
         mode = msg_json.get("mode")
         if isinstance(mode, str) and 0 < len(mode) <= 32:
             conn.client_listen_mode = mode
             conn.logger.bind(tag=TAG).debug(
                 f"客户端拾音模式：{conn.client_listen_mode}"
             )
-        state = msg_json.get("state")
         if state == "start":
             conn.last_activity_time = time.time() * 1000
             # 设备从播放模式切回录音模式,清除刚唤醒丢帧窗口、队列旧帧及所有音频状态
             conn.just_woken_up = False
             if hasattr(conn, "audio_inbox"):
                 conn.audio_inbox.cancel(conn, restart=True)
-                listen_id = msg_json.get("listen_id")
                 conn.audio_inbox.listen_id = listen_id if type(listen_id) is int and listen_id > 0 else None
                 conn._client_listening = True
                 return
@@ -62,7 +71,6 @@ class ListenTextMessageHandler(TextMessageHandler):
         elif state == "stop":
             conn._client_listening = False
             conn.last_activity_time = time.time() * 1000
-            inbox = getattr(conn, "audio_inbox", None)
             if inbox is not None:
                 inbox.put(conn, None)
                 return

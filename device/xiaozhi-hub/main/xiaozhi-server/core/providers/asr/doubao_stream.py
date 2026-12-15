@@ -48,7 +48,43 @@ NOTICE_SECONDS = 60
 NOTICE_TEXT = "语音识别连不上，请在管理后台检查豆包的密钥和网络"
 
 
+def _collect_segments(segments, result, pending, *, last, full):
+    """定稿按时间段去重，同一句在不同时间说两次应保留两次。无时间戳时按收到的顺序。"""
+    parts = result.get("utterances") or []
+    text = result.get("text") or ""
+    for part in parts:
+        piece = part.get("text")
+        if not piece:
+            continue
+        if part.get("definite") is not True:
+            pending = True
+            continue
+        start, end = part.get("start_time"), part.get("end_time")
+        key = (start, end) if isinstance(start, int) and isinstance(end, int) and end > start else (None, piece)
+        if key not in segments:
+            segments[key] = piece
+            pending = False
+    if not last:
+        return pending or bool(text and not parts), ""
+
+    # 末包可能没有新增文字，也可能只带 result.text。不能把未定稿的尾句截去后执行前半句。
+    if pending and (parts or not text):
+        return True, ""
+    keys = list(segments)
+    if all(start is not None for start, _ in keys):
+        keys.sort()
+    confirmed = "".join(segments[k] for k in keys)
+    if text and (full or not parts):
+        if full or text.startswith(confirmed):
+            return False, text
+        if not confirmed.endswith(text):
+            confirmed += text
+    return False, confirmed
+
+
 class ASRProvider(ASRProviderBase):
+    FINAL_TIMEOUT = 3.0
+
     def __init__(self, config, delete_audio_file):
         super().__init__()
         self.interface_type = InterfaceType.STREAM
@@ -60,6 +96,8 @@ class ASRProvider(ASRProviderBase):
         self._is_stopping = False  # 添加停止标志，防止竞态条件
         self._dispatched_stop = False
         self._ws_seq = 0
+        self._final_timer = None
+        self._stop_sent = None
         self._retry_at = 0.0  # [xiaozhi-hub] 连接失败后，这个时间之前不再重连
         self._noticed_at = None
 
@@ -115,8 +153,11 @@ class ASRProvider(ASRProviderBase):
         await super().receive_audio(conn, pcm_frame, audio_have_voice)
 
         # 如果本次有声音，且之前没有建立连接
-        if audio_have_voice and self.asr_ws is None and not self.is_processing \
-                and time.monotonic() >= self._retry_at:
+        if audio_have_voice and self.asr_ws is None and not self.is_processing:
+            # 冷却期可能长于预卷。不能丢掉开头，恢复后仅识别后半句。
+            if time.monotonic() < self._retry_at:
+                self._fail_stream(conn, self._ws_seq)
+                return
             self._ws_seq += 1
             my_seq = self._ws_seq
             self._dispatched_stop = False
@@ -171,10 +212,8 @@ class ASRProvider(ASRProviderBase):
                     logger.bind(tag=TAG).info("收到初始化响应")
 
                     # 检查初始化响应
-                    if "code" in result and result["code"] != 1000:
-                        error_msg = f"ASR服务初始化失败: {result.get('payload_msg', {}).get('error', '未知错误')}"
-                        logger.bind(tag=TAG).error("ASR服务初始化失败")
-                        raise Exception(error_msg)
+                    if "code" in result or "payload_msg" not in result or result.get("is_last_package"):
+                        raise ValueError("ASR initialization failed")
 
                 except Exception as e:
                     logger.bind(tag=TAG).error(f"发送初始化请求失败: {type(e).__name__}")
@@ -193,61 +232,48 @@ class ASRProvider(ASRProviderBase):
                     for cached_pcm in preroll_frames:
                         if my_seq != self._ws_seq:
                             return
-                        try:
-                            payload = gzip.compress(cached_pcm, compresslevel=1)
-                            audio_request = bytearray(
-                                self.generate_audio_default_header()
-                            )
-                            audio_request.extend(len(payload).to_bytes(4, "big"))
-                            audio_request.extend(payload)
-                            await ws.send(audio_request)
-                        except Exception as e:
-                            logger.bind(tag=TAG).info(
-                                f"发送缓存音频数据时发生错误: {e}"
-                            )
-
-            except Exception as e:
-                if my_seq != self._ws_seq or getattr(conn, "_closed", False):
-                    return
-                logger.bind(tag=TAG).error(f"建立ASR连接失败: {type(e).__name__}")
-                if hasattr(e, "__cause__") and e.__cause__:
-                    logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
-                if self.asr_ws:
-                    await self.asr_ws.close()
+                        await self._send_audio_frame(ws, cached_pcm)
                     if my_seq != self._ws_seq:
                         return
-                    self.asr_ws = None
-                self.is_processing = False
-                conn.reset_audio_states()
+            except Exception as exc:
+                if my_seq != self._ws_seq:
+                    return
+                logger.bind(tag=TAG).error(f"建立ASR连接失败: {type(exc).__name__}")
+                self._fail_stream(conn, my_seq)
                 await self._connect_failed(conn)
                 return
 
-        # 发送当前音频数据
+        # 发送中的连接可能已经被新一轮替换。任何音频帧丢失都不能继续执行半句话。
         if self.asr_ws and self.is_processing and not self._is_stopping:
+            seq = self._ws_seq
             try:
-                payload = gzip.compress(pcm_frame, compresslevel=1)
-                audio_request = bytearray(self.generate_audio_default_header())
-                audio_request.extend(len(payload).to_bytes(4, "big"))
-                audio_request.extend(payload)
-                await self.asr_ws.send(audio_request)
-            except Exception as e:
-                logger.bind(tag=TAG).info(f"发送音频数据时发生错误: {e}")
+                await self._send_audio_frame(self.asr_ws, pcm_frame)
+            except Exception as exc:
+                logger.bind(tag=TAG).warning(f"发送音频失败: {type(exc).__name__}")
+                self._fail_stream(conn, seq)
+                return
+            if seq != self._ws_seq:
+                return
 
-        if (
-            conn.client_listen_mode != "manual"
-            and conn.client_voice_stop
-            and self.asr_ws
-            and self.is_processing
-            and not self._is_stopping
-        ):
+        if conn.client_listen_mode != "manual" and conn.client_voice_stop and not self._is_stopping:
             await self._send_stop_request(conn)
-        elif (
-            conn.client_listen_mode != "manual"
-            and conn.client_voice_stop
-            and not self.asr_ws
-            and not self.is_processing
-        ):
-            await self._send_stop_request(conn)
+
+    async def _send_audio_frame(self, ws, pcm, *, last=False):
+        payload = gzip.compress(pcm, compresslevel=1)
+        header = self.generate_last_audio_default_header() if last else self.generate_audio_default_header()
+        await asyncio.wait_for(ws.send(header + len(payload).to_bytes(4, "big") + payload),
+                               timeout=self.FINAL_TIMEOUT)
+
+    def _fail_stream(self, conn, seq):
+        if seq != self._ws_seq:
+            return
+        inbox = getattr(conn, "audio_inbox", None)
+        if inbox is not None:
+            inbox.fail(conn, "audio_processing")
+        else:
+            self.stop_ws_connection()
+            if conn is not None:
+                conn.reset_audio_states()
 
     async def _connect_failed(self, conn) -> None:
         """[xiaozhi-hub] 隔几秒再重连；让设备提示一次。"""
@@ -268,171 +294,83 @@ class ASRProvider(ASRProviderBase):
             await send_tts_message(conn, "start")
             speak_txt(conn, NOTICE_TEXT, record_dialogue=False)
         except Exception as e:  # 提示失败不影响后面重试
-            logger.bind(tag=TAG).warning(f"提示连接失败时出错: {e}")
+            logger.bind(tag=TAG).warning(f"提示连接失败时出错: {type(e).__name__}")
 
     async def _forward_asr_results(self, conn: "ConnectionHandler", ws_seq: int = None, ws_gen: int = None):
-        from core.utils import turn_gen
+        from core.providers.asr.base import send_vad_event
+        from core.utils import speaker_profile, turn_gen
+
+        seq = self._ws_seq if ws_seq is None else ws_seq
+        gen = turn_gen.current(conn) if ws_gen is None else ws_gen
         ws = self.asr_ws
-        my_seq = self._ws_seq if ws_seq is None else ws_seq
-        my_gen = turn_gen.current(conn) if ws_gen is None else ws_gen
+        inbox = getattr(conn, "audio_inbox", None)
+        epoch = getattr(inbox, "epoch", None)
+
+        def current():
+            return (ws is not None and self.asr_ws is ws and self._ws_seq == seq
+                    and getattr(inbox, "epoch", None) == epoch
+                    and not conn.stop_event.is_set() and not getattr(conn, "_closed", False)
+                    and not turn_gen.stale(conn, gen))
+
+        # single 逐句返回。只在本轮 WS 内保存定稿，绝不拿分句的 definite 当整轮结束。
+        segments = {}
+        pending = False
         try:
-            while ws and self.asr_ws is ws and self._ws_seq == my_seq and not conn.stop_event.is_set():
-                # 获取当前连接的音频数据
-                audio_data = conn.asr_audio
-                try:
-                    response = await ws.recv()
-                    if self._ws_seq != my_seq:
-                        break
-                    if turn_gen.stale(conn, my_gen):
-                        self._dispatched_stop = True
-                        break
-                    result = self.parse_response(response)
-                    logger.bind(tag=TAG).debug("收到ASR结果")
-
-                    if "payload_msg" in result:
-                        payload = result["payload_msg"]
-                        # 检查是否是错误码1013（无有效语音）
-                        if "code" in payload and payload["code"] == 1013:
-                            # 静默处理，不记录错误日志
-                            continue
-
-                        if "result" in payload:
-                            utterances = payload["result"].get("utterances", [])
-                            # 检查duration和空文本的情况
-                            if (
-                                not self.enable_multilingual  # 注意：多语种模式不返回中间结果，需要等待最终结果
-                                and payload.get("audio_info", {}).get("duration", 0)
-                                > 2000
-                                and not utterances
-                                and not payload["result"].get("text")
-                                and conn.client_listen_mode != "manual"
-                            ):
-                                logger.bind(tag=TAG).error(f"识别文本：空")
-                                self.text = ""
-                                if len(audio_data) > 15:  # 确保有足够音频数据
-                                    self._dispatched_stop = True
-                                    await self.handle_voice_stop(conn, audio_data)
-                                break
-
-                            # 专门处理没有文本的识别结果（手动模式下可能已经识别完成但是没松按键）
-                            elif not payload["result"].get("text") and not utterances:
-                                # 多语种模式会持续返回空文本，直到最后返回完整结果，所以需要排除
-                                if self.enable_multilingual:
-                                    continue
-
-                                if conn.client_listen_mode == "manual" and conn.client_voice_stop and len(audio_data) > 15:
-                                    logger.bind(tag=TAG).debug("消息结束收到停止信号，触发处理")
-                                    self._dispatched_stop = True
-                                    await self.handle_voice_stop(conn, list(audio_data))
-                                    break
-
-                            handled_definite = False
-                            stop_outer = False
-                            for utterance in utterances:
-                                if utterance.get("definite", False):
-                                    handled_definite = True
-                                    current_text = utterance.get("text", "")
-                                    logger.bind(tag=TAG).info(
-                                        f"识别到文本: {len(current_text or '')} 字"
-                                    )
-
-                                    # 手动模式下累积识别结果
-                                    if conn.client_listen_mode == "manual":
-                                        if self.text:
-                                            self.text += current_text
-                                        else:
-                                            self.text = current_text
-
-                                        # 在接收消息中途时收到停止信号
-                                        if conn.client_voice_stop and (current_text.strip() or len(audio_data) > 0):
-                                            logger.bind(tag=TAG).debug("消息中途收到停止信号，触发处理")
-                                            self._dispatched_stop = True
-                                            await self.handle_voice_stop(conn, list(audio_data) or [b""])
-                                            stop_outer = True
-                                        break
-                                    else:
-                                        # 自动模式下直接覆盖（兼容短指令 <= 15 帧），先清空音频状态防止重开新流复发尾帧
-                                        self.text = current_text
-                                        if current_text.strip() or len(audio_data) > 15:
-                                            frames = list(audio_data) or [b""]
-                                            conn._last_utterance_voice_ms = getattr(conn, "vad_last_voice_time", 0)
-                                            conn.reset_audio_states()
-                                            self._dispatched_stop = True
-                                            await self.handle_voice_stop(conn, frames)
-                                            return
-                                    break
-                            if stop_outer:
-                                break
-
-                            if (
-                                not handled_definite
-                                and self.enable_multilingual
-                                and payload["result"].get("text")
-                                and (self._is_stopping or conn.client_voice_stop)
-                            ):
-                                self.text = payload["result"].get("text", "")
-                                self._dispatched_stop = True
-                                await self.handle_voice_stop(conn, list(audio_data) or [b""])
-                                break
-                        elif "error" in payload:
-                            error_msg = payload.get("error", "未知错误")
-                            logger.bind(tag=TAG).error(f"ASR服务返回错误: {len(str(error_msg))} 字")
-                            break
-
-                except websockets.ConnectionClosed:
-                    logger.bind(tag=TAG).info("ASR服务连接已关闭")
-                    if self._ws_seq == my_seq:
-                        self.is_processing = False
-                    break
-                except Exception as e:
-                    logger.bind(tag=TAG).error(f"处理ASR结果时发生错误: {type(e).__name__}")
-                    if hasattr(e, "__cause__") and e.__cause__:
-                        logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
-                    if self._ws_seq == my_seq:
-                        self.is_processing = False
-                    break
-
-            if (
-                not getattr(self, "_dispatched_stop", False)
-                and self._ws_seq == my_seq
-                and not turn_gen.stale(conn, my_gen)
-                and (conn.client_voice_stop or self._is_stopping)
-                and not conn.stop_event.is_set()
-            ):
-                from core.providers.asr.base import send_vad_event
-                if conn.client_listen_mode == "manual":
-                    if self.text.strip() or len(audio_data) > 0:
-                        self._dispatched_stop = True
-                        await self.handle_voice_stop(conn, list(audio_data) or [b""])
-                    else:
-                        await send_vad_event(conn, "empty")
-                elif self.text.strip():
-                    self._dispatched_stop = True
-                    await self.handle_voice_stop(conn, list(audio_data) or [b""])
-                else:
-                    await send_vad_event(conn, "empty")
-
-        except Exception as e:
-            logger.bind(tag=TAG).error(f"ASR结果转发任务发生错误: {type(e).__name__}")
-            if hasattr(e, "__cause__") and e.__cause__:
-                logger.bind(tag=TAG).error(f"错误原因: {type(e.__cause__).__name__}")
-        finally:
-            if ws:
-                try:
-                    await ws.close()
-                except Exception:
-                    pass
-            if self._ws_seq == my_seq and self.asr_ws in (ws, None):
-                self._dispatched_stop = False
-                self.asr_ws = None
-                self.is_processing = False
-                self._is_stopping = False
-                self.text = ""
-                # 重置所有音频相关状态
+            while current():
+                response = await ws.recv()
+                if not current():
+                    return
+                packet = self.parse_response(response)
+                payload = packet["payload_msg"]
+                if "code" in packet or payload.get("error") or payload.get("code", 0) not in (0, 1000):
+                    raise ValueError("ASR error response")
+                last = packet["is_last_package"]
+                pending, text = _collect_segments(
+                    segments, payload.get("result") or {}, pending,
+                    last=last, full=self.result_type == "full",
+                )
+                if not last:
+                    continue
+                if pending:
+                    raise ValueError("unconfirmed ASR tail")
+                if not self._is_stopping or self._dispatched_stop:
+                    raise ValueError("unexpected ASR end")
+                # 收末包和发送最后一帧是并发的。发送失败时不能提交之前的定稿。
+                await self._stop_sent.wait()
+                if not current():
+                    return
+                self._final_timer.cancel()
+                self._final_timer = None
+                self._dispatched_stop = True
+                self.text = text
+                frames = list(conn.asr_audio) or [b""]
+                conn._last_utterance_voice_ms = getattr(conn, "vad_last_voice_time", 0)
+                speaker_pcm = speaker_profile.take(conn)
                 conn.reset_audio_states()
+                if not self.text.strip():
+                    self.stop_ws_connection()
+                    await send_vad_event(conn, "empty")
+                    return
+                await self.handle_voice_stop(conn, frames, **({"speaker_pcm": speaker_pcm} if speaker_pcm else {}))
+                return
+        except Exception as exc:
+            logger.bind(tag=TAG).warning(f"流式识别未完成: {type(exc).__name__}")
+            if current():
+                self._fail_stream(conn, seq)
+        finally:
+            if self._ws_seq == seq and self.asr_ws is ws:
+                self.stop_ws_connection()
+                if getattr(inbox, "epoch", None) == epoch:
+                    conn.reset_audio_states()
 
     def stop_ws_connection(self):
         self._ws_seq = getattr(self, "_ws_seq", 0) + 1
+        if getattr(self, "_final_timer", None) is not None:
+            self._final_timer.cancel()
+            self._final_timer = None
+        task = getattr(self, "forward_task", None)
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
         ws = self.asr_ws
         self.asr_ws = None
         if ws is not None:
@@ -451,28 +389,31 @@ class ASRProvider(ASRProviderBase):
         self._is_stopping = False
 
     async def _send_stop_request(self, conn: "ConnectionHandler" = None):
-        """发送最后一个音频帧以通知服务器结束"""
-        if not self.asr_ws:
-            self._is_stopping = False
-            self.is_processing = False
+        if self._is_stopping:
+            return
+        ws = self.asr_ws
+        if ws is None:
             if conn is not None:
                 from core.providers.asr.base import send_vad_event
                 conn.reset_audio_states()
                 await send_vad_event(conn, "empty")
             return
-        self._is_stopping = True  # 先标记为停止状态，阻止后续音频发送
+
+        # recv 可能早已阻塞，不能等下次 recv 才开始计时。一个截止时间覆盖尾帧发送和收尾。
+        seq = self._ws_seq
+        self._is_stopping = True
+        self._stop_sent = asyncio.Event()
+        loop = asyncio.get_running_loop()
+        self._final_timer = loop.call_later(self.FINAL_TIMEOUT, self._fail_stream, conn, seq)
         try:
-            # 发送结束标记的音频帧（gzip压缩的空数据）
-            empty_payload = gzip.compress(b"", compresslevel=1)
-            last_audio_request = bytearray(
-                self.generate_last_audio_default_header()
-            )
-            last_audio_request.extend(len(empty_payload).to_bytes(4, "big"))
-            last_audio_request.extend(empty_payload)
-            await self.asr_ws.send(last_audio_request)
+            await self._send_audio_frame(ws, b"", last=True)
+        except Exception as exc:
+            logger.bind(tag=TAG).warning(f"发送结束帧失败: {type(exc).__name__}")
+            self._fail_stream(conn, seq)
+            return
+        if self._ws_seq == seq:
+            self._stop_sent.set()
             logger.bind(tag=TAG).debug("已发送结束音频帧")
-        except Exception as e:
-            logger.bind(tag=TAG).debug(f"发送结束音频帧时出错: {e}")
 
     def construct_request(self, reqid):
         # [xiaozhi-hub] 没填的热词表名不发；后台维护的热词放在 context 里
@@ -600,36 +541,28 @@ class ASRProvider(ASRProviderBase):
                     "payload_msg": error_msg,
                 }
 
-            # 获取JSON数据
-            try:
-                if flags & 0x01:
-                    len_off = hdr_size + 4
-                elif (
-                    len(res) >= hdr_size + 8
-                    and int.from_bytes(res[hdr_size + 4:hdr_size + 8], "big") == len(res) - (hdr_size + 8)
-                ):
-                    len_off = hdr_size + 4
-                else:
-                    len_off = hdr_size
-                if len(res) < len_off + 4:
-                    return {"payload_msg": {}}
-                length = int.from_bytes(res[len_off:len_off + 4], "big")
-                if length == 0:
-                    return {"payload_msg": {}}
-                if length <= len(res) - (len_off + 4):
-                    raw_payload = res[len_off + 4:len_off + 4 + length]
-                else:
-                    raw_payload = res[len_off + 4:]
-                if message_compression == 0x01 and raw_payload:
-                    raw_payload = _gunzip_bounded(raw_payload)
-                json_data = raw_payload.decode("utf-8")
-                result = json.loads(json_data)
-                logger.bind(tag=TAG).debug("成功解析JSON响应")
-                return {"payload_msg": result}
-            except (UnicodeDecodeError, json.JSONDecodeError) as e:
-                logger.bind(tag=TAG).error(f"JSON解析失败: {type(e).__name__}")
-                logger.bind(tag=TAG).error(f"原始数据长度: {len(res)} 字节")
-                raise
+            # 0x01 表示有序号，0x02 才表示末包（末包的序号也可以是正数）。
+            if message_type != 0x09 or hdr_size > len(res):
+                raise ValueError("invalid ASR response header")
+            offset = hdr_size
+            if flags & 0x01:
+                offset += 4
+            elif (not flags & 0x04 and len(res) >= hdr_size + 8
+                  and int.from_bytes(res[hdr_size + 4:hdr_size + 8], "big") == len(res) - hdr_size - 8):
+                # 兼容旧版未设置序号标志却附带序号的响应。
+                offset += 4
+            if flags & 0x04:
+                offset += 4  # event
+            if len(res) < offset + 4:
+                raise ValueError("missing ASR payload size")
+            length = int.from_bytes(res[offset:offset + 4], "big")
+            raw_payload = res[offset + 4:]
+            if length != len(raw_payload):
+                raise ValueError("incomplete ASR payload")
+            if message_compression == 0x01 and raw_payload:
+                raw_payload = _gunzip_bounded(raw_payload)
+            payload = json.loads(raw_payload.decode("utf-8")) if raw_payload else {}
+            return {"is_last_package": bool(flags & 0x02), "payload_msg": payload}
 
         except Exception as e:
             logger.bind(tag=TAG).error(f"解析响应失败: {type(e).__name__}")
@@ -668,18 +601,11 @@ class ASRProvider(ASRProviderBase):
         return result, None
 
     async def close(self):
-        """资源清理方法"""
-        if self.asr_ws:
-            await self.asr_ws.close()
-            self.asr_ws = None
-        if self.forward_task:
-            self.forward_task.cancel()
-            try:
-                await self.forward_task
-            except asyncio.CancelledError:
-                pass
-            self.forward_task = None
-        self.is_processing = False
+        task = self.forward_task
+        self.stop_ws_connection()
+        if task is not None and task is not asyncio.current_task():
+            await asyncio.gather(task, return_exceptions=True)
+        self.forward_task = None
 
 
 async def check_connection(config: dict, timeout: float = 10) -> dict:

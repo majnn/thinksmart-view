@@ -57,7 +57,7 @@ _flush_seq = 0
 _audio_hooked = threading.Event()  # the socket reader waits for this
 _disabled = threading.Event()      # set when the audio hook had to remove itself
 _speaker_held = threading.Event()  # set while XiaoZhi holds hardware sink at alarm_volume
-_hold_meta = {'pending': 0, 'active': False, 'client': None}
+_hold_meta = {'pending': 0, 'active': False, 'client': None, 'null_since': 0.0}
 
 
 STATUS_PATH = '/run/user/1000/qqmusic-bridge.json'
@@ -219,12 +219,15 @@ def _socket_reader():
         _log(f'numpy unavailable ({e!r}); music will use plain playback')
         return
     block = 960 * 2 * 4  # 7680 bytes = 20ms of 48kHz stereo float32
+    backoff = 0.25
     while not _disabled.is_set():
         if _plugins is not None and not _plugins.is_plugin_enabled('qqmusic'):
             _clear_pcm_q()
+            backoff = 0.25
             time.sleep(4.0)
             continue
         try:
+            got_chunk = False
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as s:
                 try:
                     s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 16384)
@@ -241,6 +244,8 @@ def _socket_reader():
                     if not chunk:
                         _clear_pcm_q()
                         break
+                    got_chunk = True
+                    backoff = 0.25
                     buf.extend(chunk)
                     if len(buf) == block:
                         raw_bytes = bytes(buf)
@@ -263,12 +268,16 @@ def _socket_reader():
                             except queue.Full:
                                 if _sock_readable_now(s):
                                     try:
-                                        peek = s.recv(65536, socket.MSG_PEEK | socket.MSG_DONTWAIT)
+                                        peek = s.recv(262144, socket.MSG_PEEK | socket.MSG_DONTWAIT)
                                         if peek == b'':
                                             _clear_pcm_q()
                                             drop_conn = True
                                             break
                                         if FLUSH_MAGIC in peek:
+                                            if peek.index(FLUSH_MAGIC) % block != 0:
+                                                _clear_pcm_q()
+                                                drop_conn = True
+                                                break
                                             rem = peek.index(FLUSH_MAGIC) + len(FLUSH_MAGIC)
                                             rem += block - len(FLUSH_MAGIC)
                                             while rem > 0:
@@ -294,8 +303,12 @@ def _socket_reader():
                                 continue
                         if drop_conn:
                             break
+            if not got_chunk and not _disabled.is_set():
+                time.sleep(backoff)
+                backoff = min(4.0, backoff * 2.0)
         except Exception:
-            time.sleep(5.0)
+            time.sleep(backoff)
+            backoff = min(4.0, backoff * 2.0)
     _clear_pcm_q()
     _log('music socket closed; thinksmart-qqmusic now plays through PipeWire directly')
 
@@ -346,10 +359,19 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
             st['rem'] = _EMPTY_STEREO
         if _speaker_held.is_set() and _hold_meta['pending'] == 0:
             cref = _hold_meta['client']
-            cobj = cref() if cref is not None else None
-            if cobj is not None and hasattr(cobj, 'held_volume') and cobj.held_volume is None:
-                _hold_meta['active'] = False
-                _speaker_held.clear()
+            cobj = cref() if callable(cref) else cref
+            if cobj is not None and hasattr(cobj, 'held_volume'):
+                if cobj.held_volume is None:
+                    now_m = time.monotonic()
+                    ns = float(_hold_meta.get('null_since') or 0.0)
+                    if ns <= 0.0:
+                        _hold_meta['null_since'] = now_m
+                    elif now_m - ns >= 1.5:
+                        _hold_meta['active'] = False
+                        _hold_meta['null_since'] = 0.0
+                        _speaker_held.clear()
+                else:
+                    _hold_meta['null_since'] = 0.0
         if not _speaker_held.is_set() and len(st['rem']) == 0 and (not _pcm_q.queue if hasattr(_pcm_q, 'queue') else _pcm_q.empty()):
             st['muted'] = False
             return out
@@ -372,16 +394,27 @@ def mix_music_into_player(player, out, n: int, state: dict | None = None):
                         st['rem'] = _pcm_q.get_nowait()
                     except queue.Empty:
                         break
-            st['muted'] = False
             if m_got > 0:
                 if prev_muted and m_got > 1:
                     ramp = np.linspace(0.0, 1.0, m_got, dtype=np.float32)[:, None]
                     np.multiply(out[:m_got], ramp, out=out[:m_got])
+                if m_got < n:
+                    fade_n = min(m_got, 64)
+                    if fade_n > 1:
+                        fade_out = np.linspace(1.0, 0.0, fade_n, dtype=np.float32)[:, None]
+                        np.multiply(out[m_got - fade_n:m_got], fade_out, out=out[m_got - fade_n:m_got])
+                    st['muted'] = True
+                else:
+                    st['muted'] = False
                 # Crucial: update level and last_sound so Audio._work runs WebRTC AEC
                 # (process_near + linear wake-word canceller) while music is playing!
                 flat = out[:m_got].ravel()
-                player.level = math.sqrt(float(np.dot(flat, flat)) / flat.size)
-                player.last_sound = time.monotonic()
+                rms = math.sqrt(float(np.dot(flat, flat)) / flat.size)
+                player.level = rms
+                if rms > 1e-4:
+                    player.last_sound = time.monotonic()
+            else:
+                st['muted'] = True
         else:
             # Player is outputting its own audio (e.g. alarm ring, tone preview, report chime):
             # apply a one-block fade-out on transition, then drain n music frames per pull so
@@ -1598,12 +1631,14 @@ def notify_speaker_hold_enter(client) -> None:
         _hold_meta['client'] = weakref.ref(client)
     except TypeError:
         pass
+    _hold_meta['null_since'] = 0.0
     _hold_meta['pending'] += 1
     _speaker_held.set()
     _clear_pcm_q()
 
 
 def notify_speaker_hold_settled(client) -> None:
+    _hold_meta['null_since'] = 0.0
     actually_held = not hasattr(client, 'held_volume') or getattr(client, 'held_volume', None) is not None
     if actually_held:
         _hold_meta['active'] = True
@@ -1614,6 +1649,7 @@ def notify_speaker_hold_settled(client) -> None:
 
 def notify_speaker_hold_abort(client) -> None:
     if _hold_meta['pending'] <= 1 and not _hold_meta['active'] and getattr(client, 'held_volume', None) is None:
+        _hold_meta['null_since'] = 0.0
         _speaker_held.clear()
 
 
@@ -1624,8 +1660,10 @@ def notify_speaker_hold_exit() -> None:
 def notify_speaker_release(client) -> None:
     if getattr(client, 'held_volume', None) is None:
         _hold_meta['active'] = False
+        _hold_meta['null_since'] = 0.0
         if _hold_meta['pending'] == 0:
             _speaker_held.clear()
+            _clear_pcm_q()
 
 
 def _install_speaker_hold_hook(app_mod) -> None:

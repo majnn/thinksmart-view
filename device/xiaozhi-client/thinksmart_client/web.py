@@ -134,7 +134,8 @@ def make_app(client: Client, display_ctl=None):
             if ctype in ('application/x-www-form-urlencoded', 'multipart/form-data', 'text/plain'):
                 return web.json_response({'ok': False, 'error': '不支持的 Content-Type'}, status=415)
         resp = await handler(request)
-        resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
+        if not getattr(resp, 'prepared', False):
+            resp.headers.setdefault('X-Content-Type-Options', 'nosniff')
         return resp
 
     app = web.Application(client_max_size=32768, middlewares=[_security_mw])
@@ -322,7 +323,10 @@ def make_app(client: Client, display_ctl=None):
                 hdrs['Access-Control-Allow-Origin'] = req_origin
             return web.Response(body=body, headers=hdrs)
         resp = web.StreamResponse(headers={'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache'})
-        await resp.prepare(request)
+        try:
+            await resp.prepare(request)
+        except (ConnectionError, OSError, RuntimeError):
+            return resp
         q = asyncio.Queue()
         no_lvl_set = getattr(client.events, 'no_level_queues', None)
         while len(client.events.queues) >= 16:
@@ -508,7 +512,7 @@ def make_app(client: Client, display_ctl=None):
         """What a rich card needs besides the words (the capsule's cards, home_overlay.js): only this
         device's own services are asked, read-only, and only for the card's kind."""
         kind = str(request.query.get('kind') or 'all').strip().lower()
-        city = str(request.query.get('city') or '').strip()[:24]
+        city = str(request.query.get('city') or '').strip()[:40]
         need_bright = kind in ('device', 'brightness', 'all')
         alarm_v = client.alarm_view() if kind in ('device', 'schedule', 'all') else {'items': []}
         b_snap = None

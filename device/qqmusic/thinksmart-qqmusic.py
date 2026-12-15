@@ -6396,6 +6396,8 @@ def make_app(ctrl_pool=None) -> web.Application:
         return ''
 
     def _apply_cors(resp, allowed):
+        if getattr(resp, 'prepared', False):
+            return resp
         if allowed:
             resp.headers['Access-Control-Allow-Origin'] = allowed
             resp.headers['Vary'] = 'Origin'

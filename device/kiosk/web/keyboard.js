@@ -131,21 +131,54 @@
   `;
 
   // one dictionary per frame, built the first time Chinese is typed (or soon after a 中 field opens)
-  let pyEngine = null, pyWarm = false, pyPrefer = 0;
+  let pyEngine = null, pyWarm = false, pyPrefer = 0, pyIdleTimer = 0, pyWarmTimer = 0;
   const pyPending = [];  // words a page added before the dictionary was parsed
+  const pySaved = [];    // custom words retained across 120s idle dictionary releases
   const PREFER_COST = 5;  // music names in the music page, and words pages add: ahead of all but the commonest words
+  function clearPyIdleTimer() {
+    if (pyIdleTimer) {
+      clearTimeout(pyIdleTimer);
+      pyIdleTimer = 0;
+    }
+    if (pyWarmTimer) {
+      clearTimeout(pyWarmTimer);
+      pyWarmTimer = 0;
+      pyWarm = false;
+    }
+  }
+  function schedulePyRelease() {
+    clearPyIdleTimer();
+    if (!pyEngine) return;
+    pyIdleTimer = setTimeout(() => {
+      pyIdleTimer = 0;
+      if (!dock || !dock.classList.contains('open')) {
+        pyEngine = null;
+        pyWarm = false;
+      }
+    }, 120000);
+  }
   function engine() {
+    clearPyIdleTimer();
     if (!pyEngine) {
       pyEngine = pinyinEngine(pinyinText());
       if (pyPrefer) pyEngine.prefer(pyPrefer);
-      for (const [list, cost] of pyPending.splice(0)) pyEngine.addWords(list, cost);
+      pyPending.splice(0);
+      for (const [list, cost] of pySaved) pyEngine.addWords(list, cost);
     }
     return pyEngine;
   }
   function warmEngine() {
-    if (pyWarm) return;
+    if (pyIdleTimer) {
+      clearTimeout(pyIdleTimer);
+      pyIdleTimer = 0;
+    }
+    if (pyEngine || pyWarm) return;
     pyWarm = true;
-    setTimeout(engine, 400);
+    pyWarmTimer = setTimeout(() => {
+      pyWarmTimer = 0;
+      if (dock && dock.classList.contains('open')) engine();
+      else pyWarm = false;
+    }, 400);
   }
 
   function create(parent, opts) {
@@ -661,6 +694,7 @@
 
   function show(el) {
     clearTimeout(hideTimer);
+    clearPyIdleTimer();
     if (!dock) {
       dock = document.createElement('div');
       dock.className = 'tskb-dock';
@@ -769,6 +803,7 @@
       dock.classList.remove('open');
       announce(false);
     }
+    schedulePyRelease();
   }
 
   document.addEventListener('focusin', e => {
@@ -1562,6 +1597,7 @@ zuo 作6做7坐A座A左B昨C佐G琢H祚I怍I胙I唑I阼I bi作弊I bian左边F b
       addWords(list, cost) {
         list = Array.isArray(list) ? list.slice(0, 2000) : [];
         cost = typeof cost === 'number' && cost >= 3 ? cost : PREFER_COST;
+        if (pySaved.reduce((a, x) => a + x[0].length, 0) < 4000) pySaved.push([list, cost]);
         if (pyEngine) return pyEngine.addWords(list, cost);
         if (pyPending.reduce((a, x) => a + x[0].length, 0) < 4000) pyPending.push([list, cost]);
         return 0;

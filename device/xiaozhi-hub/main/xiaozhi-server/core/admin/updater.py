@@ -17,10 +17,10 @@ class Updater:
         self.self_managed = True
         self.state_dir = Path(state_dir) if state_dir else SERVER_DIR / "tmp"
         self.last_check = None
-        self.running_commit = "1.0.0-self"
+        self.running_commit = "1.2.3-custom"
 
     def version(self) -> dict:
-        info = {"commit": "1.0.0-self", "short": "self-owned", "date": "", "subject": "ThinkSmart View 自主维护版"}
+        info = {"commit": "1.2.3-custom", "short": "v1.2.3-custom", "date": "2026-12-15", "subject": "ThinkSmart View 自主维护版 v1.2.3-custom"}
         return {
             "supported": False,
             "self_managed": True,

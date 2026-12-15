@@ -746,6 +746,7 @@ def _run_loop(fds, preview=None):
     last_als      = None
     last_wake     = None
     blanked       = bool(cur_init_bl is not None and cur_init_bl <= BLANK_BRIGHTNESS)
+    physical_blank = bool(cur_init_bl is not None and cur_init_bl <= PHYSICAL_BLANK_BRIGHTNESS)
     last_blank_clock_min = int(time.time() // 60)
     clock_pulse_until    = None
     target_brightness = read_user_brightness()
@@ -850,11 +851,12 @@ def _run_loop(fds, preview=None):
             last_wake = None if switched_to_auto else time.monotonic()
 
     def enter_blank(why, night=False, reason="idle", physical=False):
-        nonlocal blanked, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, last_blank_clock_min, clock_pulse_until
+        nonlocal blanked, physical_blank, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, last_blank_clock_min, clock_pulse_until
         target_bl = PHYSICAL_BLANK_BRIGHTNESS if physical else BLANK_BRIGHTNESS
         logger.info(f"{why} -- blanking screen" + (" (physical backlight off)" if physical else ""))
         if set_brightness(target_bl):
             blanked = True
+            physical_blank = bool(physical)
             saver_active = False
             saver_is_preview = False
             saver_started_at = None
@@ -899,11 +901,12 @@ def _run_loop(fds, preview=None):
     prev_overlay_active = False
 
     def wake(why):
-        nonlocal blanked, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll, last_wake, target_brightness, night_hold, clock_pulse_until
+        nonlocal blanked, physical_blank, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll, last_wake, target_brightness, night_hold, clock_pulse_until
         night_hold = bool(night_view or in_night())
         logger.info(f"{why} -- restoring brightness" + (" (night: lowest)" if night_hold else ""))
         last_wake = None if switched_to_auto else time.monotonic()
         clock_pulse_until = None
+        physical_blank = False
         saver_active = False
         saver_is_preview = False
         saver_started_at = None
@@ -927,7 +930,7 @@ def _run_loop(fds, preview=None):
         nonlocal saver_after, saver_night_skip, saver_style, saver_preview_style, saver_active, saver_is_preview, saver_started_at, saver_touch_wake_at, saver_touch_ignore_until, black_blank_at, dark_since, last_dark_poll
         nonlocal last_flags, night_view, target_brightness, sunrise_seen, sunrise, sunrise_lvl, back
         nonlocal blanked, last_render_check, last_logged_als, last_written_ub, prev_overlay_active
-        nonlocal last_blank_clock_min, clock_pulse_until
+        nonlocal last_blank_clock_min, clock_pulse_until, physical_blank
         switched_to_auto = False
         now_r = time.monotonic()
         if now_r - last_rescan >= (0.5 if getattr(drain, 'dev_lost', False) else 10.0):
@@ -1042,7 +1045,7 @@ def _run_loop(fds, preview=None):
                     dark_since = None
                 if (saver_after, saver_night_skip, saver_style) != old_cfg_triple:
                     logger.info(f"Voice client: screensaver after {saver_after}s (style={saver_style}, night_skip={saver_night_skip})" if saver_after else f"Voice client: screensaver off (style={saver_style})")
-                if saver_after == 0 and saver_active and not blanked:
+                if saver_after == 0 and saver_active and not blanked and not saver_is_preview:
                     exit_saver("Screensaver disabled", restore_bl=True)
                 elif saver_active and not blanked and _active_saver_style() != old_eff_style:
                     sv_bl = saver_brightness()
@@ -1152,11 +1155,19 @@ def _run_loop(fds, preview=None):
                 night_hold = False
                 if blanked:   # wake at the screen's own level, then brighten
                     clock_pulse_until = None
+                    saver_active = False
+                    saver_is_preview = False
+                    saver_started_at = None
+                    saver_touch_wake_at = None
+                    saver_touch_ignore_until = 0.0
+                    black_blank_at = None
                     set_blank_render_paused(False)
                     sunrise_lvl = target_brightness = start_lvl
                     set_brightness(sunrise_lvl)
                     blanked = False
+                    physical_blank = False
                     last_wake = now
+                    notify_screen_phase("awake", night=False, reason="sunrise")
                 last_input = now
                 timeout = idle_timeout
             elif sunrise is not None and sr is not None and sr["start"] == sunrise["start"] and sr["stopped"]:
@@ -1236,6 +1247,7 @@ def _run_loop(fds, preview=None):
             brightness = awake_bl
             idle_secs = 0
             blanked   = False
+            physical_blank = False
             notify_screen_phase("awake", night=night_hold, reason="external")
 
         if back is not None:
@@ -1269,6 +1281,7 @@ def _run_loop(fds, preview=None):
         if not blanked and not hold and sunrise is None and not overlay_active and brightness is not None and brightness <= BLANK_BRIGHTNESS:
             logger.info("Screen blanked externally -- pausing renderer")
             blanked = True
+            physical_blank = (brightness <= PHYSICAL_BLANK_BRIGHTNESS)
             saver_active = False
             saver_is_preview = False
             saver_started_at = None
@@ -1296,7 +1309,7 @@ def _run_loop(fds, preview=None):
                     set_blank_render_paused(True, quiet=True)
             elif not recycle_on and cur_min != last_blank_clock_min:
                 last_blank_clock_min = cur_min
-                if not (saver_after > 0 and saver_style == "black" and not night_view):
+                if not physical_blank:
                     clock_pulse_until = now + CLOCK_PULSE_SECONDS
                     set_blank_render_paused(False, quiet=True)
             elif last_render_check is None or now - last_render_check >= RENDER_RECHECK:
@@ -1404,6 +1417,7 @@ def _run_loop(fds, preview=None):
                             logger.info(f"Idle for {idle_secs:.1f}s -- blanking screen")
                             logger.info("Screen blanked")
                             blanked = True
+                            physical_blank = False
                             last_blank_clock_min = int(time.time() // 60)
                             # 2026-12-10 Claude: the page hears about every blank, also with the screensaver off: it puts up a
                             # clear shield, so the tap that lights the screen does not press whatever is under the finger

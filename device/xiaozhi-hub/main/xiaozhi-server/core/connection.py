@@ -29,6 +29,7 @@ from core.utils.dialogue import Message, Dialogue
 from core.providers.asr.dto.dto import InterfaceType
 from core.providers.asr.base import send_vad_event
 from core.utils.audio_inbox import AudioInbox
+from core.utils import speaker_profile
 from core.handle.textHandle import handleTextMessage
 from core.providers.tools.unified_tool_handler import UnifiedToolHandler
 from plugins_func.loadplugins import auto_import_modules
@@ -972,7 +973,7 @@ class ConnectionHandler:
             if dlg is not self.dialogue and hasattr(dlg, "update_system_message"):
                 dlg.update_system_message(self.prompt)
 
-    def chat(self, query, depth=0, turn=None):
+    def chat(self, query, depth=0, turn=None, *, speaker_style=None):
         # [xiaozhi-hub] 一轮结束时，被打断的回复在对话里换成播出去的部分（reply_progress）
         if depth > 0:
             return self._chat(query, depth)
@@ -994,7 +995,8 @@ class ConnectionHandler:
         pinned_dlg = getattr(self, "dialogue", None)
         pinned_llm = getattr(self, "llm", None)
         try:
-            return self._chat(query, depth, sentence_id, turn_dialogue=pinned_dlg, turn_llm=pinned_llm)
+            extra = {"speaker_style": speaker_style} if speaker_style else {}
+            return self._chat(query, depth, sentence_id, turn_dialogue=pinned_dlg, turn_llm=pinned_llm, **extra)
         except Exception as e:
             self.logger.bind(tag=TAG).error(f"chat 处理未捕获异常: {type(e).__name__}")
             reply_progress.cut(self, 0, sentence_id=sentence_id)
@@ -1085,7 +1087,7 @@ class ConnectionHandler:
         """[xiaozhi-hub] 这一轮已被打断或已开始新的一轮：旧的一轮不能再往合成和对话里塞内容。"""
         return self.client_abort or self.sentence_id != sentence_id or turn_gen.stale(self, sentence_id=sentence_id)
 
-    def _chat(self, query, depth=0, sentence_id=None, turn_dialogue=None, turn_llm=None):
+    def _chat(self, query, depth=0, sentence_id=None, turn_dialogue=None, turn_llm=None, *, speaker_style=None):
         # 保存当前任务的sentence_id到局部变量，避免被新任务覆盖
         current_sentence_id = None
         if self.tts is None and not self._is_closing():
@@ -1224,16 +1226,12 @@ class ConnectionHandler:
                     self._session_pinned_memory_ver = mem_ver
                 memory_str = pinned_mem or memory_str
 
-            # 同一连接内一旦识别出有效说话人就保持稳定，避免第 1 轮加 <speakers_info>、第 2 轮删掉导致 KV 缓存失效
-            cs = (self.current_speaker or "").strip()
-            if cs and cs != "未知说话人":
-                self.system_introduced_speakers.add(cs)
-                self._session_speaker_for_system = cs
-            speaker_for_system = getattr(self, "_session_speaker_for_system", None)
-
             llm_messages = active_dlg.get_llm_dialogue_with_memory(
-                memory_str, {}, speaker_for_system, inject_current_time=True
+                memory_str, {}, None, inject_current_time=True
             )
+            # A fixed style hint is scoped to this response; no name/ID is sent
+            # to the LLM and no family identity is persisted in shared history.
+            llm_messages = speaker_profile.decorate(llm_messages, speaker_style)
             if self.intent_type == "function_call" and functions:
                 # 使用支持functions的streaming接口
                 llm_responses = active_llm.response_with_functions(
@@ -2022,6 +2020,7 @@ class ConnectionHandler:
         重置所有音频相关状态(VAD + ASR)
         """
         # Reset VAD states
+        speaker_profile.clear(self)
         if hasattr(self, "audio_inbox"):
             self.audio_inbox.reset(self)
         self.client_audio_buffer.clear()

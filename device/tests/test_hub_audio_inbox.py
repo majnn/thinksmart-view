@@ -22,6 +22,8 @@ AudioInbox = runpy.run_path(str(CORE / "utils/audio_inbox.py"))["AudioInbox"]
 InterfaceType = runpy.run_path(str(CORE / "providers/asr/dto/dto.py"))["InterfaceType"]
 LOG = Mock()
 LOG.bind.return_value = LOG
+# Ordinary audio regressions run with the optional Mac feature disabled.
+speaker_profile = NS(offer=lambda *_: None, take=lambda *_: None, clear=lambda *_: None)
 
 
 def methods(path, names, **deps):

@@ -566,6 +566,29 @@ def is_wan_request(request) -> bool:
     return h.get('X-TS-WAN') == '1'
 
 
+def _hdr_values(h, name: str) -> list[str]:
+    if hasattr(h, 'getall'):
+        return [str(v) for v in h.getall(name, ()) if v is not None]
+    v = h.get(name)
+    return [str(v)] if v is not None else []
+
+
+def _parse_fwd_ip(raw: str):
+    s = str(raw or '').strip().strip('"').strip("'")
+    if not s:
+        return None
+    if s.startswith('['):
+        end = s.find(']')
+        if end <= 1:
+            return None
+        s = s[1:end]
+    elif s.count(':') == 1:
+        host_p, port_p = s.rsplit(':', 1)
+        if port_p.isdigit():
+            s = host_p
+    return _parse_ip(s)
+
+
 def is_vpn_tunnel(request) -> bool:
     if not _VPN_TUNNEL_NETS or not _trusted_proxy(request):
         return False
@@ -586,8 +609,26 @@ def is_vpn_tunnel(request) -> bool:
         return False
     if port != 18443:
         return False
-    client_ip = ((h.get('X-Real-IP') or '').strip() or (h.get('X-Forwarded-For') or '').split(',')[-1].strip())
-    return bool(client_ip and _ip_in_nets(client_ip, _VPN_TUNNEL_NETS))
+    x_real_vals = [v.strip() for v in _hdr_values(h, 'X-Real-IP') if v.strip()]
+    if len(x_real_vals) > 1:
+        return False
+    xff_vals = [v.strip() for v in _hdr_values(h, 'X-Forwarded-For') if v.strip()]
+    cands = []
+    if x_real_vals:
+        ip_r = _parse_fwd_ip(x_real_vals[0])
+        if ip_r is None:
+            return False
+        cands.append(ip_r)
+    if xff_vals:
+        last_part = xff_vals[-1].split(',')[-1].strip()
+        ip_f = _parse_fwd_ip(last_part)
+        if ip_f is None:
+            return False
+        cands.append(ip_f)
+    if not cands:
+        return False
+    net_objs = tuple(ipaddress.ip_network(n) for n in _VPN_TUNNEL_NETS)
+    return all(any(ip in net for net in net_objs) for ip in cands)
 
 
 def entry_host_proto(request):
@@ -1106,22 +1147,25 @@ class Trash:
 
 
 def cleanup_partials(max_age: int = 3600) -> None:
-    """服务重启时清掉没传完的临时文件。"""
+    """服务重启时清掉没传完的临时文件（仅非递归扫描 .incoming 目录，避免启动遍历大曲库）。"""
     now = time.time()
     for key in ('local', 'hub', 'usb'):
         base = root_base(key)
-        if base is None or not root_writable(base):
+        if base is None or not root_writable(base) or os.path.islink(base):
             continue
-        for d, _dirs, files in os.walk(base):
-            if TRASH_DIR in Path(d).parts:
-                continue
-            for n in files:
-                if n.startswith(('.upload-', '.import-')) and n.endswith('.part'):
-                    p = Path(d) / n
-                    with contextlib.suppress(OSError):
-                        st = p.lstat()
-                        if not stat.S_ISLNK(st.st_mode) and now - st.st_mtime > max_age:
-                            p.unlink()
+        inc = base / INCOMING_DIR
+        if inc.is_symlink() or not inc.is_dir():
+            continue
+        with contextlib.suppress(OSError):
+            with os.scandir(inc) as it:
+                for ent in it:
+                    n = ent.name
+                    if n.startswith(('.upload-', '.import-')) and n.endswith('.part'):
+                        p = inc / n
+                        with contextlib.suppress(OSError):
+                            st = p.lstat()
+                            if not stat.S_ISLNK(st.st_mode) and now - st.st_mtime > max_age:
+                                p.unlink()
 
 
 class _Stop(Exception):
@@ -6124,9 +6168,116 @@ class Admin:
         log.info('settings/extra updated: provider=%s host=%s', raw_prov or '-', _hostname(nz_host) if nz_host else 'default')
         return jok(note='VPS 与软路由监控设置已保存（2 秒内自动热生效）', **(await self._full_settings()))
 
+    async def _push_display(self, auto_b: bool, b_lvl: int | None):
+        """推送亮度或环境光自动感光开关到大屏显示控制接口（失败时回落至客户端直接设亮度）。"""
+        disp_body = {'auto': True} if auto_b else {'level': b_lvl}
+        disp_ok = False
+        ack_disp = None
+        disp_warn = ''
+        for base_u in (MONITOR_API, CLIENT_API):
+            if disp_ok:
+                break
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    base_u + '/api/display',
+                    json=disp_body,
+                    headers={'Origin': base_u},
+                    timeout=aiohttp.ClientTimeout(total=2.5),
+                ) as r:
+                    raw_d = await read_resp_bounded(r, 16384)
+                    dj = {}
+                    with contextlib.suppress(Exception):
+                        dj = json.loads(raw_d.decode('utf-8'))
+                    if r.status == 200 and isinstance(dj, dict):
+                        disp_ok = True
+                        ack_disp = dj
+                    elif r.status == 400 and isinstance(dj, dict):
+                        disp_ok = True
+                        disp_warn = str(dj.get('error') or '当前暂无环境光读数，请先手动调节亮度')[:80]
+        if not disp_ok and not auto_b and b_lvl is not None:
+            with contextlib.suppress(Exception):
+                async with self.sess.post(
+                    CLIENT_API + '/api/brightness',
+                    json={'level': b_lvl},
+                    timeout=aiohttp.ClientTimeout(total=2.5),
+                ) as resp:
+                    await resp.read()
+        return disp_ok, ack_disp, disp_warn
+
     async def save_settings_device(self, request):
         d = await json_body(request, 16384)
         action = str(d.get('action') or '').strip()
+        if action == 'live_adjust':
+            has_auto = 'auto_brightness' in d
+            has_bri = 'brightness' in d
+            has_vol = 'volume' in d
+            has_avol = 'alarm_volume' in d
+            if not (has_auto or has_bri or has_vol or has_avol):
+                raise ApiError('没有需要实时调节的项目')
+
+            def _parse_pct(raw):
+                if isinstance(raw, bool):
+                    raise ApiError('亮度与音量必须是 0~100 的整数')
+                try:
+                    return max(0, min(100, int(raw)))
+                except (TypeError, ValueError):
+                    raise ApiError('亮度与音量必须是 0~100 的整数')
+
+            applied = {}
+            patch = {}
+            disp_warn = ''
+            if has_auto or has_bri:
+                if has_auto and bool(d.get('auto_brightness')) and not (has_bri and d.get('auto_brightness') is False):
+                    want_auto, b_lvl = True, None
+                elif has_bri:
+                    want_auto, b_lvl = False, _parse_pct(d['brightness'])
+                else:
+                    prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
+                    want_auto = False
+                    b_lvl = _int_or(prev_cc.get('brightness') if isinstance(prev_cc, dict) else None, 80, 0, 100)
+                _disp_ok, ack_disp, disp_warn = await self._push_display(want_auto, b_lvl)
+                eff_auto = bool(ack_disp.get('auto', want_auto)) if isinstance(ack_disp, dict) else want_auto
+                applied['auto_brightness'] = eff_auto
+                if not eff_auto:
+                    eff_lvl = (
+                        max(0, min(100, int(ack_disp['level'])))
+                        if isinstance(ack_disp, dict) and isinstance(ack_disp.get('level'), (int, float))
+                        else b_lvl
+                    )
+                    if eff_lvl is not None:
+                        applied['brightness'] = eff_lvl
+                        patch['brightness'] = eff_lvl
+                elif isinstance(ack_disp, dict) and isinstance(ack_disp.get('level'), (int, float)):
+                    applied['brightness'] = max(0, min(100, int(ack_disp['level'])))
+            if has_vol:
+                vol = _parse_pct(d['volume'])
+                with contextlib.suppress(Exception):
+                    async with self.sess.post(
+                        CLIENT_API + '/api/volume',
+                        json={'volume': vol},
+                        timeout=aiohttp.ClientTimeout(total=2.5),
+                    ) as resp:
+                        await resp.read()
+                applied['volume'] = vol
+                patch['volume'] = vol
+            if has_avol:
+                avol = _parse_pct(d['alarm_volume'])
+                with contextlib.suppress(Exception):
+                    async with self.sess.post(
+                        CLIENT_API + '/api/alarm-volume',
+                        json={'volume': avol},
+                        timeout=aiohttp.ClientTimeout(total=2.5),
+                    ) as resp:
+                        await resp.read()
+                applied['alarm_volume'] = avol
+                patch['alarm_volume'] = avol
+            if patch:
+                def _write_live():
+                    with self.cfg_lock:
+                        write_client_cfg_patch(patch)
+                await asyncio.get_running_loop().run_in_executor(None, _write_live)
+            log.info('settings/device live_adjust: %s', applied)
+            return jok(applied=applied, warn=disp_warn)
         if action == 'clear_history':
             mem_only = bool(d.get('memory_only', False))
             cleared = False
@@ -6393,27 +6544,7 @@ class Admin:
         prev_bt = bool(prev_cc.get('bluetooth', True)) if isinstance(prev_cc, dict) else True
 
         # 1) Push display first (:8092 requires single-key body + Origin; manual level internally syncs :8090/api/brightness)
-        disp_body = {'auto': True} if auto_b else {'level': b_lvl}
-        disp_ok = False
-        ack_disp = None
-        disp_warn = ''
-        with contextlib.suppress(Exception):
-            async with self.sess.post(
-                MONITOR_API + '/api/display',
-                json=disp_body,
-                headers={'Origin': MONITOR_API},
-                timeout=aiohttp.ClientTimeout(total=2.5),
-            ) as r:
-                raw_d = await read_resp_bounded(r, 16384)
-                dj = {}
-                with contextlib.suppress(Exception):
-                    dj = json.loads(raw_d.decode('utf-8'))
-                if r.status == 200 and isinstance(dj, dict):
-                    disp_ok = True
-                    ack_disp = dj
-                elif r.status == 400 and isinstance(dj, dict):
-                    disp_ok = True
-                    disp_warn = str(dj.get('error') or '当前暂无环境光读数，请先手动调节亮度')[:80]
+        disp_ok, ack_disp, disp_warn = await self._push_display(auto_b, None if auto_b else b_lvl)
 
         # 2) Push client endpoints sequentially on loopback (<10ms total, avoiding concurrent config.json writes)
         cli_steps = [
@@ -6422,8 +6553,6 @@ class Admin:
             ('/api/alarm-tone', {'tone': atone}, 2.5),
             ('/api/screen-off', screen_off_val, 2.5),
         ]
-        if not disp_ok and not auto_b:
-            cli_steps.append(('/api/brightness', {'level': b_lvl}, 2.5))
         if bt_en != prev_bt or d.get('force_bluetooth'):
             cli_steps.append(('/api/bluetooth', {'enabled': bt_en}, 5.0))
 

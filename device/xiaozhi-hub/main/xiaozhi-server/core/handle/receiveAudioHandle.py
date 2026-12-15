@@ -10,7 +10,7 @@ from core.agent import clear_command, fast_time
 from core.agent.call_names import handle_call_name
 from core.handle.abortHandle import handleAbortMessage
 from core.handle.intentHandler import handle_user_intent, speak_txt
-from core.utils import turn_gen
+from core.utils import turn_gen, speaker_profile
 from core.handle.sendAudioHandle import send_display_message, send_stt_message, send_tts_message
 
 TAG = __name__
@@ -37,6 +37,9 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
         ):
             return
         conn.just_woken_up = False
+    # 流式 ASR 已送出截止帧，等待末包期间的在途音频不再参加 VAD 或本轮声纹取样。
+    if getattr(conn.asr, "_is_stopping", False):
+        return
     # 当前片段是否有人说话
     inbox = getattr(conn, "audio_inbox", None)
     epoch = getattr(inbox, "epoch", None)
@@ -58,50 +61,27 @@ async def handleAudioMessage(conn: "ConnectionHandler", pcm_frame):
     await no_voice_close_connect(conn, have_voice)
     if inbox is not None and epoch != inbox.epoch:
         return
-    # 接收音频
+    # 只有这一轮正常通过 VAD 的有声数据才用于本地声纹。
+    if have_voice:
+        speaker_profile.offer(conn, pcm_frame)
     await conn.asr.receive_audio(conn, pcm_frame, have_voice)
 
 
-async def startToChat(conn: "ConnectionHandler", text, gen=None):
+async def startToChat(conn: "ConnectionHandler", text, gen=None, *, speaker_style=None):
     """gen：这句话说完时的轮次代次（turn_gen）；之后设备打断过就不再回答它。"""
     if gen is not None and turn_gen.stale(conn, gen):
         conn.logger.bind(tag=TAG).info(f"这句话说完后被打断过，不再回答: {len(text or '')} 字")
         return
-    # 检查输入是否是JSON格式（包含说话人信息）
-    speaker_name = None
+    # ASR JSON may have a content field but cannot assert a speaker identity.
     actual_text = text
-
-    try:
-        # 尝试解析JSON格式的输入
-        if text.strip().startswith("{") and text.strip().endswith("}"):
+    if text.strip().startswith("{") and text.strip().endswith("}"):
+        try:
             data = json.loads(text)
             if isinstance(data, dict) and isinstance(data.get("content"), str):
-                raw_spk = data.get("speaker")
-                if isinstance(raw_spk, str) and raw_spk.strip():
-                    speaker_name = raw_spk.strip()
-                    actual_content = data["content"]
-                    conn.logger.bind(tag=TAG).info("解析到说话人信息")
-
-                    # 仅在该说话人首次出现时保留 {"speaker":...} JSON，让模型自然称呼一次；
-                    # 后续轮降为纯文本，避免每轮重复出现名字诱导模型反复称呼
-                    if speaker_name not in conn.introduced_speakers:
-                        conn.introduced_speakers.add(speaker_name)
-                        actual_text = text
-                    else:
-                        actual_text = actual_content
-                else:
-                    # FunASR 等返回 {"content","language","emotion"}：只把识别正文交给 LLM，
-                    # 否则整段 JSON 会进入对话历史
-                    actual_text = data["content"]
-    except (json.JSONDecodeError, KeyError, TypeError, ValueError):
-        # 如果解析失败，继续使用原始文本
-        pass
-
-    # 保存说话人信息到连接对象
-    if speaker_name:
-        conn.current_speaker = speaker_name
-    else:
-        conn.current_speaker = None
+                actual_text = data["content"]
+        except (ValueError, TypeError):
+            pass
+    conn.current_speaker = None
 
     if conn.need_bind:
         await check_bind_device(conn)
@@ -160,7 +140,8 @@ async def startToChat(conn: "ConnectionHandler", text, gen=None):
 
     ex = getattr(conn, "executor", None)
     if ex and not (getattr(conn, "stop_event", None) and conn.stop_event.is_set()):
-        ex.submit(conn.chat, actual_text, turn=gen)
+        extra = {"speaker_style": speaker_style} if speaker_style else {}
+        ex.submit(conn.chat, actual_text, turn=gen, **extra)
 
 
 async def no_voice_close_connect(conn: "ConnectionHandler", have_voice):

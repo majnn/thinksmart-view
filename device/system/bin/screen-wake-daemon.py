@@ -9,6 +9,7 @@ import select
 import signal
 import socket
 import stat
+import struct
 import subprocess
 import threading
 import time
@@ -32,6 +33,7 @@ FROZEN_CONFIRM_SLEEP_S = 0.012
 RECOVER_COOLDOWN_SECONDS = 60.0
 TOUCH_QUIET_FOR_POWERCYCLE_S = 5.0
 WAKE_COOLDOWN_SECONDS = 2.0
+OFF_TOUCH_GRACE_SECONDS = 0.7
 # idle-blanker blanks to 10; anything at or below this counts as a blanked screen
 BLANKED_BRIGHTNESS_MAX = 10
 MAX_BRIGHTNESS = 4095
@@ -97,9 +99,28 @@ def _read_small_text(p: Path) -> str:
         os.close(fd)
 
 
-def should_wake_night_low(now=None) -> bool:
-    if HINT_PATH.parent != _DEFAULT_RUNTIME_DIR and not NIGHT_TEST:
-        return False
+_INPUT_EVENT_STRUCT = struct.Struct('qqHHi')
+_EV_KEY = 1
+_BTN_TOUCH = 330
+
+
+def _extract_touch_down(chunk: bytes, carry: bytes = b'') -> tuple[bool, bytes]:
+    """Decode 24-byte Linux input_event frames; return (has_btn_touch_down, leftover)."""
+    buf = carry + chunk
+    sz = _INPUT_EVENT_STRUCT.size
+    n_full = (len(buf) // sz) * sz
+    pressed = False
+    for off in range(0, n_full, sz):
+        _, _, ev_type, ev_code, ev_val = _INPUT_EVENT_STRUCT.unpack_from(buf, off)
+        if ev_type == _EV_KEY and ev_code == _BTN_TOUCH and ev_val == 1:
+            pressed = True
+    rem = buf[n_full:]
+    if len(rem) >= sz:
+        rem = b''
+    return pressed, rem
+
+
+def _sunrise_active(now=None) -> bool:
     ts = time.time() if now is None else now
     try:
         sr = json.loads(_read_small_text(SUNRISE_PATH))
@@ -108,9 +129,18 @@ def should_wake_night_low(now=None) -> bool:
             if (_num(st) and _num(ramp) and _num(hold)
                     and 0 < ramp <= 3600 and 0 <= hold <= 7200
                     and st <= ts < st + ramp + hold):
-                return False
+                return True
     except Exception:
         pass
+    return False
+
+
+def should_wake_night_low(now=None) -> bool:
+    if HINT_PATH.parent != _DEFAULT_RUNTIME_DIR and not NIGHT_TEST:
+        return False
+    ts = time.time() if now is None else now
+    if _sunrise_active(ts):
+        return False
     try:
         nv = json.loads(_read_small_text(NIGHT_VIEW_PATH))
         if isinstance(nv, dict) and _num(nv.get('until')) and ts < nv['until']:
@@ -270,8 +300,13 @@ def wake_display(reason: str) -> bool:
     if last_wake is not None and now - last_wake < WAKE_COOLDOWN_SECONDS:
         return False
 
-    wake_val = read_wake_brightness()
-    ok_bl = write_brightness(wake_val)
+    sunrise_on = _sunrise_active()
+    if sunrise_on:
+        wake_val = None
+        ok_bl = True
+    else:
+        wake_val = read_wake_brightness()
+        ok_bl = write_brightness(wake_val)
     resume_webkit_if_idle()
     if ok_bl:
         last_wake = now
@@ -282,7 +317,8 @@ def wake_display(reason: str) -> bool:
                 ch.sendto(b'{"wake": true}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
         except OSError:
             pass
-    log(f'wake ({reason}): bl={"ok" if ok_bl else "fail"} ({wake_val}) drm={drm_state()}')
+    bl_desc = 'sunrise' if sunrise_on else f'{"ok" if ok_bl else "fail"} ({wake_val})'
+    log(f'wake ({reason}): bl={bl_desc} drm={drm_state()}')
     return ok_bl
 
 
@@ -534,6 +570,8 @@ def main() -> int:
     touch_fd = None
     last_touch_open = None
     prev_off = False
+    off_since = 0.0
+    touch_carry = b''
     on_ticks = 0
 
     global last_accel, _last_touch_mono, _active_touch_fd
@@ -569,6 +607,12 @@ def main() -> int:
             off = screen_is_off()
             entered_off = off and not prev_off
             prev_off = off
+            if entered_off:
+                off_since = time.monotonic()
+                touch_carry = b''
+            elif not off:
+                off_since = 0.0
+                touch_carry = b''
             had_touch = False
             if touch_fd is not None and off:
                 try:
@@ -577,20 +621,26 @@ def main() -> int:
                         got_touch = False
                         while True:
                             try:
-                                if not os.read(touch_fd, 4096):
+                                chunk = os.read(touch_fd, 4096)
+                                if not chunk:
                                     raise OSError(errno.ENODEV, 'touch device EOF')
-                                got_touch = True
+                                if not entered_off:
+                                    pressed, touch_carry = _extract_touch_down(chunk, touch_carry)
+                                    if pressed:
+                                        got_touch = True
                             except BlockingIOError:
                                 break
                             except OSError as e:
                                 if e.errno not in (errno.EAGAIN, errno.EWOULDBLOCK, errno.EINTR):
                                     raise
                                 break
-                        if got_touch and not entered_off:
+                        if entered_off:
+                            touch_carry = b''
+                        elif got_touch:
                             _last_touch_mono = time.monotonic()
                         if not entered_off:
                             had_touch = True
-                            if off and got_touch and wake_display('touch'):
+                            if off and got_touch and (time.monotonic() - off_since) >= OFF_TOUCH_GRACE_SECONDS and wake_display('touch'):
                                 continue
                 except Exception as e:
                     log(f'touch read error: {e}')

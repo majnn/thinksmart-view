@@ -17,7 +17,7 @@ from core.handle.receiveAudioHandle import startToChat
 from core.utils.util import remove_punctuation_and_length
 from core.handle.receiveAudioHandle import handleAudioMessage
 from core.agent.asr_text import correct_and_record  # [xiaozhi-hub]
-from core.utils import reply_echo, turn_gen  # [xiaozhi-hub]
+from core.utils import reply_echo, turn_gen, speaker_profile  # [xiaozhi-hub]
 from typing import Optional, Tuple, List, NamedTuple, TYPE_CHECKING
 
 
@@ -96,6 +96,7 @@ async def finish_listen(conn):
     voice_end = int(getattr(conn, "asr_voice_end", 0) or 0)
     asr_audio_task = conn.asr_audio.copy()
     conn._last_utterance_voice_ms = last_voice_ms
+    speaker_pcm = speaker_profile.take(conn)
     conn.reset_audio_states()
 
     if len(asr_audio_task) > 0 and (conn.client_listen_mode == "manual" or had_voice):
@@ -107,10 +108,11 @@ async def finish_listen(conn):
                 else sum(len(f) for f in asr_audio_task[:seg_start])
             )
             await conn.asr.handle_voice_stop(
-                conn, asr_audio_task, segments=segments, segmented_bytes=done_bytes
+                conn, asr_audio_task, segments=segments, segmented_bytes=done_bytes,
+                **({"speaker_pcm": speaker_pcm} if speaker_pcm else {})
             )
         else:
-            await conn.asr.handle_voice_stop(conn, asr_audio_task)
+            await conn.asr.handle_voice_stop(conn, asr_audio_task, **({"speaker_pcm": speaker_pcm} if speaker_pcm else {}))
     else:
         await send_vad_event(conn, "empty")
 
@@ -239,6 +241,7 @@ class ASRProviderBase(ABC):
                 logger.bind(tag=TAG).debug(
                     f"VAD 断句: 尾静音 {getattr(conn, 'vad_silent_samples', 0) // 16} ms"
                 )
+                speaker_pcm = speaker_profile.take(conn)
                 conn.reset_audio_states()
                 inbox = getattr(conn, "audio_inbox", None)
                 epoch = getattr(inbox, "epoch", None)
@@ -247,7 +250,8 @@ class ASRProviderBase(ABC):
                     return
                 if has_enough:
                     await self.handle_voice_stop(
-                        conn, [pcm_bytes], segments=segments, segmented_bytes=done
+                        conn, [pcm_bytes], segments=segments, segmented_bytes=done,
+                        **({"speaker_pcm": speaker_pcm} if speaker_pcm else {})
                     )
                 else:
                     await send_vad_event(conn, "empty")  # [xiaozhi-hub] 太短（咳一声）：不识别
@@ -283,13 +287,14 @@ class ASRProviderBase(ABC):
 
     # 处理语音停止
     async def handle_voice_stop(self, conn: "ConnectionHandler", asr_audio_task: List[bytes],
-                                segments=None, segmented_bytes: int = 0, *, last_voice_ms=None):
+                                segments=None, segmented_bytes: int = 0, *, last_voice_ms=None, speaker_pcm=None):
         """并行处理ASR和声纹识别
 
         [xiaozhi-hub] segments：说话期间已经送去识别的前几段（future），asr_audio_task 的前 segmented_bytes
         字节就是它们；这里只识别剩下的部分，再按顺序拼起来。"""
         conn._client_listening = False
         conn._turn_processing = True
+        speaker_task = None
         inbox = getattr(conn, "audio_inbox", None)
         epoch = getattr(inbox, "epoch", None)
         try:
@@ -318,6 +323,10 @@ class ASRProviderBase(ABC):
                     asr_audio_task, conn.session_id
                 )
 
+            if speaker_pcm is None:
+                speaker_pcm = speaker_profile.take(conn)
+            if speaker_pcm:
+                speaker_task = asyncio.create_task(speaker_profile.style_for(speaker_pcm))
             asr_result = await asr_task
 
             # 记录识别结果 - 检查是否为异常
@@ -378,7 +387,19 @@ class ASRProviderBase(ABC):
                 text_len = 0
 
             if text_len > 0:
-                await startToChat(conn, enhanced_text, gen=gen)
+                # 仅接受有效识别后才封住同轮在途帧。滤掉回声时客户端还要继续听。
+                if (inbox is not None and getattr(inbox, "listen_id", None) is not None
+                        and self.interface_type == InterfaceType.STREAM):
+                    inbox.stopped = True
+                style = None
+                if speaker_task is not None:
+                    try:
+                        style = await speaker_task
+                    except Exception as exc:
+                        # 风格只是可选提示。服务异常时保留普通识别，取消仍向上传播。
+                        logger.bind(tag=TAG).warning(f"跳过说话风格: {type(exc).__name__}")
+                if (inbox is None or epoch == inbox.epoch) and not turn_gen.stale(conn, gen):
+                    await startToChat(conn, enhanced_text, gen=gen, **({"speaker_style": style} if style else {}))
             elif not turn_gen.stale(conn, gen):
                 # 被打断丢掉的不用说：设备已经在听下一句了
                 await send_vad_event(conn, "empty")  # [xiaozhi-hub] 没识别出字，或只是回复的回声
@@ -387,6 +408,8 @@ class ASRProviderBase(ABC):
             if inbox is None or epoch == inbox.epoch:
                 await send_vad_event(conn, "empty")  # [xiaozhi-hub]
         finally:
+            if speaker_task is not None and not speaker_task.done():
+                speaker_task.cancel()
             conn._turn_processing = False
 
     def _build_enhanced_text(self, text: str, speaker_name: Optional[str]) -> str:

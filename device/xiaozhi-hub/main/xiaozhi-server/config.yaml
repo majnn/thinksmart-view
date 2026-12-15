@@ -228,7 +228,7 @@ VAD:
     threshold: 0.5
     threshold_low: 0.3
     model_dir: models/snakers4_silero-vad
-    min_silence_duration_ms: 650
+    min_silence_duration_ms: 1150  # 16 kHz 下每窗 512 个采样点，连续静音 36 窗为 1152 ms
 
 LLM:
   AliLLM:

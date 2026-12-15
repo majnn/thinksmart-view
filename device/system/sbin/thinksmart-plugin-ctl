@@ -132,6 +132,9 @@ def _query_unit_properties(scope: str, units: tuple[str, ...]) -> dict:
     return results
 
 
+_ENABLED_UNIT_STATES = frozenset({'enabled', 'enabled-runtime', 'linked', 'linked-runtime', 'alias'})
+
+
 def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None = None) -> tuple[bool | None, bool | None, float | None]:
     if not units:
         return None, None, None
@@ -141,10 +144,10 @@ def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None =
     any_enabled = False
     total_pss = 0.0
     got_pss = False
-    has_service = any(not u.endswith('.socket') for u in units if u not in tp.FORBIDDEN_UNITS)
-    for u in units:
-        if u in tp.FORBIDDEN_UNITS:
-            continue
+    ctrl_units = tuple(u for u in units if u not in tp.FORBIDDEN_UNITS)
+    has_service = any(not u.endswith('.socket') for u in ctrl_units)
+    activation_units = set(tuple(u for u in ctrl_units if u.endswith('.socket')) or ctrl_units)
+    for u in ctrl_units:
         props = (snapshot or {}).get(u)
         rc = 0
         if props is None:
@@ -152,8 +155,8 @@ def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None =
             props = dict(line.split('=', 1) for line in out.splitlines() if '=' in line)
         if rc == 0 and 'ActiveState' in props:
             act = props.get('ActiveState') == 'active'
-            uf = props.get('UnitFileState', '')
-            en = act or (uf not in ('disabled', 'masked', 'not-found', ''))
+            uf = (props.get('UnitFileState') or '').strip()
+            en = (u in activation_units) and ((uf in _ENABLED_UNIT_STATES) or (act and uf == ''))
             raw_pid = props.get('MainPID', '0')
             pid = int(raw_pid) if raw_pid.isdigit() else 0
             if act and (not has_service or not u.endswith('.socket')):
@@ -168,9 +171,11 @@ def _query_unit_live(scope: str, units: tuple[str, ...], snapshot: dict | None =
         else:
             rc_a, _, _ = _run_sys_cmd(scope, ['is-active', '--quiet', u], timeout=4)
             rc_e, out_e, _ = _run_sys_cmd(scope, ['is-enabled', u], timeout=4)
-            if rc_a == 0 and (not has_service or not u.endswith('.socket')):
+            act = (rc_a == 0)
+            uf = (out_e or '').strip()
+            if act and (not has_service or not u.endswith('.socket')):
                 any_active = True
-            if out_e not in ('disabled', 'masked', 'not-found', ''):
+            if (u in activation_units) and ((uf in _ENABLED_UNIT_STATES) or (act and uf == '')):
                 any_enabled = True
     return any_active, any_enabled, (round(total_pss, 1) if got_pss else None)
 

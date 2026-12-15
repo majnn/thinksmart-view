@@ -3392,7 +3392,16 @@ class IntercomServer:
                             except OSError:
                                 pass
                     flags = _os.O_RDONLY | getattr(_os, "O_CLOEXEC", 0)
-                    fds = (s_xp, s_yp, _os.open(s_xp, flags), _os.open(s_yp, flags))
+                    fd_x = _os.open(s_xp, flags)
+                    try:
+                        fd_y = _os.open(s_yp, flags)
+                    except BaseException:
+                        try:
+                            _os.close(fd_x)
+                        except OSError:
+                            pass
+                        raise
+                    fds = (s_xp, s_yp, fd_x, fd_y)
                     self._accel_rot_fds = fds
                 try:
                     x = int(_os.pread(fds[2], 32, 0).strip())
@@ -5953,11 +5962,44 @@ def _load_vpn_tunnel_nets() -> tuple:
     return _VPN_NETS_CACHE["nets"]
 
 
+def _header_values(headers, name: str) -> list[str]:
+    if headers is None:
+        return []
+    if hasattr(headers, "getall"):
+        return [str(v) for v in headers.getall(name, ()) if v is not None]
+    v = headers.get(name)
+    return [str(v)] if v is not None else []
+
+
+def _parse_fwd_ip(raw: str):
+    import ipaddress as _ip
+    s = str(raw or "").strip().strip('"').strip("'")
+    if not s:
+        return None
+    if s.startswith("["):
+        end = s.find("]")
+        if end <= 1:
+            return None
+        s = s[1:end]
+    elif s.count(":") == 1:
+        host_p, port_p = s.rsplit(":", 1)
+        if port_p.isdigit():
+            s = host_p
+    s = s.split("%", 1)[0].strip()
+    if not s:
+        return None
+    try:
+        ip = _ip.ip_address(s)
+    except ValueError:
+        return None
+    return ip.ipv4_mapped if getattr(ip, "ipv4_mapped", None) is not None else ip
+
+
 def _headers_match_trusted_vpn(headers, peer=None) -> bool:
     nets = _load_vpn_tunnel_nets()
     if not nets or headers is None:
         return False
-    import ipaddress as _ip, urllib.parse as _up
+    import urllib.parse as _up
     if not _via_local_tunnel(peer):
         return False
     if _has_wan_header(headers):
@@ -5979,46 +6021,66 @@ def _headers_match_trusted_vpn(headers, peer=None) -> bool:
         return False
     if port != 18443:
         return False
-    client_ip_raw = ((headers.get("X-Real-IP") or "").strip() or (headers.get("X-Forwarded-For") or "").split(",")[-1].strip())
-    if not client_ip_raw:
+    x_real_vals = [v.strip() for v in _header_values(headers, "X-Real-IP") if v.strip()]
+    if len(x_real_vals) > 1:
         return False
-    try:
-        ip = _ip.ip_address(client_ip_raw.split("%", 1)[0].strip())
-    except ValueError:
+    xff_vals = [v.strip() for v in _header_values(headers, "X-Forwarded-For") if v.strip()]
+    cands = []
+    if x_real_vals:
+        ip_r = _parse_fwd_ip(x_real_vals[0])
+        if ip_r is None:
+            return False
+        cands.append(ip_r)
+    if xff_vals:
+        last_part = xff_vals[-1].split(",")[-1].strip()
+        ip_f = _parse_fwd_ip(last_part)
+        if ip_f is None:
+            return False
+        cands.append(ip_f)
+    if not cands:
         return False
-    if getattr(ip, "ipv4_mapped", None) is not None:
-        ip = ip.ipv4_mapped
-    return any(ip in net for net in nets)
+    return all(any(ip in net for net in nets) for ip in cands)
 
 
 def _host_is_wan(headers, peer=None, is_trusted_vpn: bool = False) -> bool:
     """Detect reverse proxies (LAN Lucky/Nginx IPv6 or local loopback FRP/Cloudflared/non-whitelisted :18443)."""
     if is_trusted_vpn or headers is None:
         return False
-    import ipaddress as _ip, urllib.parse as _up
-    xfh_raw = (headers.get("X-Forwarded-Host") or "").split(",")[0].strip()
-    for raw_h in ((headers.get("Host") or "").strip(), xfh_raw):
-        if not raw_h:
-            continue
+    import urllib.parse as _up
+    host_vals = []
+    for h_raw in _header_values(headers, "Host"):
+        if h_raw.strip():
+            host_vals.append(h_raw.strip())
+    for xfh_raw in _header_values(headers, "X-Forwarded-Host"):
+        for part in xfh_raw.split(","):
+            if part.strip():
+                host_vals.append(part.strip())
+    for raw_h in host_vals:
         try:
             hn = (_up.urlsplit(f"//{raw_h}").hostname or "").lower().rstrip(".")
         except ValueError:
-            continue
+            return True
         if hn and not _is_local_host_name(hn):
             return True
-    if _via_local_tunnel(peer):
-        for ip_hdr in (
-            (headers.get("X-Real-IP") or "").strip(),
-            (headers.get("X-Forwarded-For") or "").split(",")[-1].strip(),
-        ):
-            if not ip_hdr:
-                continue
-            try:
-                _ip.ip_address(ip_hdr.split("%", 1)[0].strip())
-            except ValueError:
-                continue
-            if not _peer_ok(ip_hdr):
-                return True
+    fwd_candidates = []
+    for hdr_name in ("X-Real-IP", "X-Forwarded-For", "CF-Connecting-IP"):
+        for raw_v in _header_values(headers, hdr_name):
+            for part in raw_v.split(","):
+                tok = part.strip()
+                if tok:
+                    fwd_candidates.append(tok)
+    for raw_v in _header_values(headers, "Forwarded"):
+        for item in raw_v.split(","):
+            for param in item.split(";"):
+                p = param.strip()
+                if p.lower().startswith("for="):
+                    tok = p[4:].strip()
+                    if tok:
+                        fwd_candidates.append(tok)
+    for tok in fwd_candidates:
+        ip = _parse_fwd_ip(tok)
+        if ip is None or not _peer_ok(str(ip)):
+            return True
     return False
 
 
@@ -6650,6 +6712,12 @@ async def main():
         await srv.stop_call(fast=True)
         await srv.stop_mic_if_idle()
         await srv.stop_camera_if_idle(fast=True)
+        fds_rot = getattr(srv, "_accel_rot_fds", None)
+        if fds_rot:
+            srv._accel_rot_fds = None
+            for old_fd in (fds_rot[2], fds_rot[3]):
+                with contextlib.suppress(OSError):
+                    os.close(old_fd)
         with contextlib.suppress(OSError):
             INTERCOM_CALL_FLAG.unlink(missing_ok=True)
         srv.set_webkit_paused(False)

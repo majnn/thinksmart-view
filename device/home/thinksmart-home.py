@@ -4028,6 +4028,8 @@ def make_app(inbox=None, countdowns=None):
         return web.Response(body=body, content_type='application/json', charset='utf-8', headers={'ETag': etag})
 
     def _apply_common_headers(resp, origin):
+        if getattr(resp, 'prepared', False):
+            return resp
         if origin is not None:
             resp.headers['Access-Control-Allow-Origin'] = origin
             resp.headers['Vary'] = 'Origin'

@@ -233,6 +233,8 @@ class Client:
         self.recognised = 0           # count of "stt" messages
         self._reply_gen = 0
         self._verifying_wake = 0
+        self._silent_verifying = False
+        self._screen_held = False
         self._brightness_set_at = 0.0
         self.threads = {}             # model entry -> messages (the hub's saved ones, then this connection's)
         self.history_loaded = False
@@ -244,7 +246,7 @@ class Client:
         self._send_q = None
         self.encoder = Encoder(16000, 1)
         kws_dir = str(ROOT / 'models' / 'kws-zh')
-        keep_rec = bool(cfg['wake_verify'])
+        keep_rec = self._need_keep_recent(cfg, cfg.get('wake_words'), kws_dir)
         try:
             self.kws = Kws(kws_dir, cfg['wake_words'],
                            cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
@@ -262,6 +264,7 @@ class Client:
             if not valid_words:
                 valid_words = [assistant.PRESETS[0][0]]
             cfg['wake_words'] = valid_words[:assistant.MAX_ACTIVE_WAKE_WORDS]
+            keep_rec = self._need_keep_recent(cfg, cfg['wake_words'], kws_dir)
             self.kws = Kws(kws_dir, cfg['wake_words'],
                            cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
                            keep_recent=keep_rec)
@@ -454,7 +457,12 @@ class Client:
                 self._kws_cfg_seq = cfg_seq
                 self._kws_testing = testing
                 if cfg_changed and self._kws_is_native:
-                    kws.set_keep_recent(bool(self.cfg['wake_verify']))
+                    need_rec_cb = bool(self.cfg.get('wake_verify')) or (
+                        hasattr(kws, 'has_local_verifier')
+                        and any(assistant.label_of(w) == '你好小智' for w in (self.cfg.get('wake_words') or ()))
+                        and kws.has_local_verifier()
+                    )
+                    kws.set_keep_recent(need_rec_cb)
                     kws.set_gain(self.cfg['kws_gain_db'])
                 if hasattr(kws, 'reset'):
                     kws.reset()
@@ -476,13 +484,24 @@ class Client:
                 # Preserve a question spoken immediately after the wake word.
                 self.backlog = collections.deque(maxlen=199)
             capture = (kws, test_seq, user_gen, cfg_seq, testing, self.backlog)
-            audio = kws.recent() if self.verifier is not None else None
-            self.loop.call_soon_threadsafe(lambda: asyncio.create_task(self.voice_wake(hit, audio, capture=capture)))
+            hit_meta = kws.last_hit_meta() if hasattr(kws, 'last_hit_meta') else None
+            need_rec = bool(
+                self.verifier is not None
+                or (
+                    hit == '你好小智'
+                    and hasattr(kws, 'has_local_verifier')
+                    and kws.has_local_verifier()
+                )
+            )
+            audio = kws.recent() if need_rec else None
+            self.loop.call_soon_threadsafe(
+                lambda: asyncio.create_task(self.voice_wake(hit, audio, capture=capture, hit_meta=hit_meta))
+            )
         elif backlog is not None and not self.uploading:
             backlog.append(block)
             if isinstance(backlog, list) and len(backlog) > 199:
                 del backlog[:-199]   # compat if tests seed list backlog
-        elif self.uploading:
+        elif self.uploading and not getattr(self, '_verifying_wake', 0):
             self.backlog = None
             pkts = []
             frames = (list(backlog) + [block]) if backlog else (block,)
@@ -521,14 +540,19 @@ class Client:
 
     # ---- state ----
 
-    def set_state(self, state):
-        if state != self.state:
+    def set_state(self, state, *, wake_screen=True):
+        prev_state = self.state
+        if state != 'connecting':
+            self._silent_verifying = False
+        if state != prev_state:
             self.state = state
             self.recognising = False
             log.info('state: %s', state)
             # only on a real change: set_state(self.state) just refreshes the page
             if state == 'idle':
-                self.screen.release()
+                if getattr(self, '_screen_held', True):
+                    self.screen.release()
+                    self._screen_held = False
                 if getattr(self, '_reconnect_when_idle', False):
                     self._reconnect_when_idle = False
                     if getattr(getattr(self, 'hub', None), 'connected', False) and callable(getattr(self.hub, 'close', None)):
@@ -539,16 +563,27 @@ class Client:
                         except RuntimeError:
                             pass
             else:
-                self.screen.hold()
-                if self.screen_phase != 'awake':
-                    self.screen_phase = 'awake'
-                    self.screen_night = False
-                    self._preview_style = None
-                    self._screen_preview = False
-                    self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
+                if wake_screen:
+                    self.screen.hold()
+                    self._screen_held = True
+                    if self.screen_phase != 'awake':
+                        self.screen_phase = 'awake'
+                        self.screen_night = False
+                        self._preview_style = None
+                        self._screen_preview = False
+                        self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
                 tw = getattr(self, '_ticker_wake', None)
                 if tw is not None:
                     tw.set()
+        elif wake_screen and state != 'idle' and not getattr(self, '_screen_held', True):
+            self.screen.hold()
+            self._screen_held = True
+            if self.screen_phase != 'awake':
+                self.screen_phase = 'awake'
+                self.screen_night = False
+                self._preview_style = None
+                self._screen_preview = False
+                self.events.publish('screen', {'phase': 'awake', 'reason': 'voice'})
         self.audio.aec_hold = self.state != 'idle'
         self.audio.want_mic_level = bool(self.state != 'idle' or self.uploading)
         self.events.publish('state', self.status())
@@ -558,6 +593,7 @@ class Client:
                 'recognising': self.recognising or self.awaiting_text,
                 'wake_busy': (bool(getattr(self, '_verifying_wake', 0))
                               or time.monotonic() < getattr(self, '_wake_test_until', 0.0)),
+                'wake_silent': bool(getattr(self, '_silent_verifying', False)),
                 'mic': self.keys.mic_on,
                 'brightness': self.brightness(), 'screen_off': self.screen_off,
                 'screensaver': self.screensaver, 'screen_phase': self.screen_phase,
@@ -664,14 +700,70 @@ class Client:
             self.events.publish('state', self.status())
         return True
 
-    async def voice_wake(self, label, audio, *, capture=None):
-        """The wake word model fired. With a second look (wake_verify.py), which takes 1-2 s here,
-        the chime still comes at once, but connecting and listening wait for its answer: what is
-        said meanwhile is kept (backlog) and sent on, and a false wake ends quietly instead of
-        with the hub answering the TV or a "didn't catch that"."""
+    @staticmethod
+    def _need_keep_recent(cfg, eff_words, kws_dir: str) -> bool:
+        if bool(cfg.get('wake_verify')):
+            return True
+        if not any(assistant.label_of(w) == '你好小智' for w in (eff_words or ())):
+            return False
+        kp = Path(kws_dir)
+        return (kp / 'encoder.onnx').is_file() and (kp / 'tokens.txt').is_file()
+
+    @staticmethod
+    def _append_verify_tail(audio, my_backlog, hit_meta, max_extra_s: float = 0.18):
+        if audio is None or my_backlog is None:
+            return audio, hit_meta
+        try:
+            blocks = list(my_backlog)
+        except Exception:
+            return audio, hit_meta
+        if not blocks:
+            return audio, hit_meta
+        max_n = int(16000 * max_extra_s)
+        parts = []
+        acc = 0
+        for b in blocks:
+            if b is None or len(b) == 0:
+                continue
+            parts.append(b)
+            acc += len(b)
+            if acc >= max_n:
+                break
+        if not parts:
+            return audio, hit_meta
+        tail = np.concatenate(parts)[:max_n]
+        merged = np.concatenate([audio, tail])
+        if hit_meta is not None and isinstance(hit_meta, tuple) and len(hit_meta) == 2:
+            ts, st = hit_meta
+            return merged, (ts, float(st) + (len(tail) / 16000.0))
+        return merged, hit_meta
+
+    def _local_strict_level(self) -> int:
+        try:
+            thr = float((getattr(self, 'cfg', None) or {}).get('kws_threshold', 0.25))
+        except (TypeError, ValueError):
+            thr = 0.25
+        if thr >= 0.34:
+            return 2
+        if thr >= 0.21:
+            return 1
+        return 0
+
+    async def voice_wake(self, label, audio, *, capture=None, hit_meta=None):
+        """The wake word model fired. Local Stage-1.5 verification and optional hub verification
+        filter false positives silently before waking the screen or playing chimes; meanwhile
+        backlog keeps preserving any question spoken right after the wake word."""
         my_backlog = self.backlog if capture is None else capture[-1]
         cfg_seq = getattr(self, '_wake_cfg_seq', 0)
         testing = time.monotonic() < getattr(self, '_wake_test_until', 0.0)
+        kws_obj = getattr(self, 'kws', None)
+        has_local_v = bool(
+            audio is not None
+            and label == '你好小智'
+            and kws_obj is not None
+            and hasattr(kws_obj, 'has_local_verifier')
+            and kws_obj.has_local_verifier()
+        )
         try:
             if capture is not None:
                 kws, test_seq, user_gen, captured_cfg, was_testing, _ = capture
@@ -692,15 +784,29 @@ class Client:
                 self._wake_test_until = 0.0
                 v_ok, v_text = True, ''
                 verification_unavailable = False
-                if self.verifier:
+                local_why = 'skipped'
+                verify_audio = audio
+                verify_meta = hit_meta
+                if has_local_v or self.verifier:
                     self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
                     try:
-                        res_chk = await self._check_wake(label, audio)
+                        if has_local_v:
+                            await asyncio.sleep(0.14)
+                            if wt_seq != getattr(self, '_wake_test_seq', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0):
+                                return
+                            verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
+                            v_ok, local_why = await asyncio.to_thread(
+                                kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                            )
+                        if v_ok and self.verifier:
+                            res_chk = await self._check_wake(label, verify_audio)
+                            verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
+                            v_ok = bool(res_chk.get('ok')) and not verification_unavailable
+                            v_text = str(res_chk.get('text') or '')
+                        elif not v_ok:
+                            v_text = local_why
                     finally:
                         self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
-                    verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
-                    v_ok = bool(res_chk.get('ok')) and not verification_unavailable
-                    v_text = str(res_chk.get('text') or '')
                 if wt_seq != getattr(self, '_wake_test_seq', 0):
                     return
                 self._wake_test_session = None
@@ -718,29 +824,45 @@ class Client:
                             'test_id': session[1] if session is not None else None,
                             'label': label,
                             'text': v_text,
-                            'verified': bool(self.verifier) and not verification_unavailable,
+                            'verified': bool(self.verifier or has_local_v) and not verification_unavailable,
                             **({'verification_unavailable': True} if verification_unavailable else {}),
                             'at': int(time.time()),
                         })
-            elif not self.verifier or self.ring:
+            elif self.ring or (not self.verifier and not has_local_v):
                 await self.wake('voice')
             elif self.in_turn():
                 # don't cut a reply off for what may not be the wake word
                 u_gen = getattr(self, '_user_gen', 0)
                 was_vad_ended = bool(self.vad_ended)
                 self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
+                ok = False
                 try:
-                    ok = (await self._check_wake(label, audio))['ok']
+                    verify_audio = audio
+                    verify_meta = hit_meta
+                    ok_loc = True
+                    if has_local_v:
+                        await asyncio.sleep(0.14)
+                        verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
+                        ok_loc, why_loc = await asyncio.to_thread(
+                            kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                        )
+                        if not ok_loc:
+                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
+                                     getattr(kws_obj, 'last_local_heard', '') or '-')
+                    if ok_loc and self.verifier:
+                        ok = bool((await self._check_wake(label, verify_audio))['ok'])
+                    elif ok_loc:
+                        ok = True
                 finally:
                     self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
+                    self._silent_verifying = False
                 if not ok:
                     # A failed verification must never forward its buffered speech on resume.
                     if self.backlog is my_backlog:
                         self.backlog = None
-                    kws_obj = getattr(self, 'kws', None)
                     if hasattr(kws_obj, 'clear_refractory'):
                         kws_obj.clear_refractory()
-                if not self.ptt_held and u_gen == getattr(self, '_user_gen', 0):
+                if not self.ptt_held and u_gen == getattr(self, '_user_gen', 0) and cfg_seq == getattr(self, '_wake_cfg_seq', 0):
                     if ok and (self.in_turn() or self.state in ('idle', 'listening')):
                         await self.wake('voice')
                     elif (not ok and was_vad_ended and self.state == 'listening'
@@ -756,11 +878,13 @@ class Client:
                     was_blank = bool(disp is not None and not disp.snapshot().get('screen_on', True))
                 except Exception:
                     was_blank = False
-                deferred_chime = was_blank and (self.verifier is not None)
+                not_awake = was_blank or (getattr(self, 'screen_phase', 'awake') != 'awake')
+                deferred_chime = not_awake or has_local_v
                 if not deferred_chime:
                     self.chime('voice')
                     self.screen.poke()
-                self.set_state('connecting')
+                self._silent_verifying = bool(deferred_chime)
+                self.set_state('connecting', wake_screen=not deferred_chime)
                 self._reply_gen += 1
                 gen = self._reply_gen
                 was_connected = bool(self.hub.connected)
@@ -768,12 +892,28 @@ class Client:
                 if not was_connected and hasattr(self, 'ensure_connected') and callable(getattr(self.hub, 'connect', None)):
                     conn_task = asyncio.create_task(self.ensure_connected(quiet=True))
                 self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
+                ok = False
                 try:
-                    ok = (await self._check_wake(label, audio))['ok']
+                    verify_audio = audio
+                    verify_meta = hit_meta
+                    ok_loc = True
+                    if has_local_v:
+                        await asyncio.sleep(0.14)
+                        verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
+                        ok_loc, why_loc = await asyncio.to_thread(
+                            kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                        )
+                        if not ok_loc:
+                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
+                                     getattr(kws_obj, 'last_local_heard', '') or '-')
+                    if ok_loc and self.verifier:
+                        ok = bool((await self._check_wake(label, verify_audio))['ok'])
+                    elif ok_loc:
+                        ok = True
                 finally:
                     self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
+                    self._silent_verifying = False
                 if not ok:
-                    kws_obj = getattr(self, 'kws', None)
                     if hasattr(kws_obj, 'clear_refractory'):
                         kws_obj.clear_refractory()
                 def _cleanup_unused_prewarm():
@@ -929,7 +1069,7 @@ class Client:
             return False
         if (self._intercom_active() or not self.keys.mic_on or self.ring
                 or (mode == 'manual' and (not self.ptt_held or self._ptt_active is not press))):
-            await self.hub.send({'type': 'listen', 'state': 'stop'})
+            await self.hub.send({'type': 'listen', 'state': 'stop', 'listen_id': start['listen_id']})
             return False
         if self._send_q is not None:
             while not self._send_q.empty():
@@ -1193,7 +1333,10 @@ class Client:
         if self.uploading and self.listen_mode == 'manual':
             gen = self._reply_gen
             self.uploading = False
-            sent = await self.hub.send({'type': 'listen', 'state': 'stop'})
+            stop = {'type': 'listen', 'state': 'stop'}
+            if getattr(self, '_listen_id', 0):
+                stop['listen_id'] = self._listen_id
+            sent = await self.hub.send(stop)
             if gen != self._reply_gen or self._ptt_active is not None:
                 return
             if sent is False or not getattr(self.hub, 'connected', True):
@@ -1727,7 +1870,7 @@ class Client:
             if not patch:
                 return assistant.view(self.cfg)
             cfg = {**self.cfg, **patch}
-            keep_rec = bool(cfg['wake_verify'])
+            keep_rec = self._need_keep_recent(cfg, cfg.get('wake_words'), str(ROOT / 'models' / 'kws-zh'))
             kws = None
             if any(k in patch for k in assistant.REBUILD):
                 kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(

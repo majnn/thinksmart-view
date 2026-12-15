@@ -80,6 +80,7 @@ class VoiceLogTests(unittest.IsolatedAsyncioTestCase):
         stop = isolated(HUB / "providers/asr/base.py", "handle_voice_stop", logger=self.log,
                         turn_gen=NS(current=lambda c: 1, stale=lambda c, g: False),
                         correct_and_record=lambda c, raw: raw, reply_echo=echo,
+                        speaker_profile=NS(take=lambda c: None),
                         remove_punctuation_and_length=lambda text: (len(text), text),
                         startToChat=forward, send_vad_event=vad)
         provider = NS(speech_to_text_wrapper=AsyncMock(), stop_ws_connection=Mock(),
