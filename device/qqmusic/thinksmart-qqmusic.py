@@ -896,7 +896,7 @@ def _ambient_file_for(preset: str):
 
 
 def _fallback_ambient_pcm(preset: str) -> bytes:
-    """Offline fallback 4.0s 48kHz stereo float32 loop when cached .m4a is absent (e.g. unit tests)."""
+    """Offline fallback 4.0s 48kHz stereo float32 loop when cached .flac/.m4a is absent (e.g. unit tests)."""
     n = OUT_RATE * 4
     np = _get_np()
     if np is None:
@@ -906,13 +906,25 @@ def _fallback_ambient_pcm(preset: str) -> bytes:
             buf[2 * i] = v
             buf[2 * i + 1] = v
         return buf.tobytes()
-    rng = np.random.default_rng({
+    seed = {
         'rain': 101, 'waves': 303, 'forest': 404, 'stream': 455, 'night': 505, 'sleep_piano': 606,
         'fireplace': 717, 'library': 828, 'singing_bowl': 939,
-    }.get(preset, 707))
+        'white_noise': 1011, 'pink_noise': 1122, 'brown_noise': 1233,
+    }.get(preset, 707)
+    rng = np.random.default_rng(seed)
     freqs = np.fft.rfftfreq(n, d=1.0 / OUT_RATE)
     f_safe = np.maximum(freqs, 0.25)
-    env = (f_safe ** (-0.65)).astype(np.float32) / (1.0 + (120.0 / f_safe) ** 3) / (1.0 + (f_safe / 3600.0) ** 3)
+    if preset == 'white_noise':
+        # Gentle studio white noise: flat mid/high with soft sub-80Hz & >11kHz rolloff
+        env = (1.0 / (1.0 + (75.0 / f_safe) ** 2) / (1.0 + (f_safe / 11000.0) ** 3)).astype(np.float32)
+    elif preset == 'pink_noise':
+        # True -3 dB/oct (1/sqrt(f) amplitude) pink noise
+        env = ((f_safe ** (-0.5)) / (1.0 + (45.0 / f_safe) ** 2) / (1.0 + (f_safe / 9000.0) ** 3)).astype(np.float32)
+    elif preset == 'brown_noise':
+        # True -6 dB/oct (1/f amplitude) deep warm brown noise
+        env = ((f_safe ** (-1.0)) / (1.0 + (32.0 / f_safe) ** 3) / (1.0 + (f_safe / 1800.0) ** 3)).astype(np.float32)
+    else:
+        env = ((f_safe ** (-0.65)) / (1.0 + (120.0 / f_safe) ** 3) / (1.0 + (f_safe / 3600.0) ** 3)).astype(np.float32)
     env[0] = 0.0
     ph_l = rng.uniform(0.0, 2.0 * math.pi, size=freqs.shape[0])
     ph_r = rng.uniform(0.0, 2.0 * math.pi, size=freqs.shape[0])
