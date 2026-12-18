@@ -24,6 +24,16 @@
       }
     },
     {
+      "id": "photos",
+      "group": "app",
+      "title": "相框",
+      "icon": "photos",
+      "color": "#f472b6",
+      "action": {
+        "type": "photos"
+      }
+    },
+    {
       "id": "focus",
       "group": "app",
       "title": "专注睡眠",

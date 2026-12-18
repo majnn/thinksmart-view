@@ -49,7 +49,7 @@ CORE_LOCKED = (
     {'id': 'display', 'name': '屏幕显示与触控守护', 'desc': 'Weston 合成器、WebKit 容器、光感调光与重力转屏'},
     {'id': 'admin', 'name': '统一管理后台与门控反代', 'desc': '局域网/隧道管理入口及密码与外网安全门控'},
     {'id': 'desktop_ui', 'name': '桌面天气与月历', 'desc': '主页实时天气预报与右侧月历卡片（常驻以保持桌面统一视觉）'},
-    {'id': 'qqmusic', 'name': '网易云音乐与广播电台', 'desc': '无损音乐、广播电台、U 盘曲库与助眠声景引擎（常驻保护）'},
+    {'id': 'qqmusic', 'name': '网易云音乐与广播电台', 'desc': '网易云无损音乐、NAS 私有曲库、广播电台、U 盘曲库与助眠声景引擎（常驻保护）'},
     {'id': 'messages', 'name': '家庭留言与语音传话', 'desc': '手机与屏幕双向留言、日程提醒与到家播报（常驻保护）'},
 )
 
@@ -75,7 +75,7 @@ PLUGIN_GROUPS = (
     {
         'id': 'family',
         'name': '家庭生活与沟通',
-        'desc': '按家里实际需要单独开启闹钟、吃药、倒数日与可视对讲',
+        'desc': '按家里实际需要单独开启闹钟、吃药、倒数日、电子相框与可视对讲',
         'bulk_toggle': True,
     },
 )
@@ -288,6 +288,22 @@ PLUGIN_SPECS = (
         'home_tile': '',
         'admin_view': 'call',
         'port': 18091,
+    },
+    {
+        'id': 'photos',
+        'kind': 'feature',
+        'group': 'family',
+        'name': '电子相框与家庭画廊',
+        'desc': '大屏全屏相册轮播、智能双拼、NAS 照片同步与电子相框屏保',
+        'scope': 'feature',
+        'units': (),
+        'est_mb': 0,
+        'default': True,
+        'mcp_tools': ('self.home.photos',),
+        'nav_pages': ('photos',),
+        'home_tile': 'photos',
+        'admin_view': 'photos',
+        'port': 0,
     },
 )
 

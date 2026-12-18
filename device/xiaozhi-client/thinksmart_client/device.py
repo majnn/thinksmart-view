@@ -22,7 +22,7 @@ HINT_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksm
 PHASE_SOCKET = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-screen-phase.sock'
 SCREEN_OFF_MINUTES = (1, 3, 5, 10, 30)   # the settings page's choices; 5 by default (config.py)
 SCREENSAVER_MINUTES = (1, 2, 3, 5, 10)
-SCREENSAVER_STYLES = ('classic', 'flip', 'black')
+SCREENSAVER_STYLES = ('classic', 'flip', 'photo', 'black')
 # the blanker's MANUAL_MIN (0%), MAX_BRIGHTNESS (100%) and DIM_BRIGHTNESS (sleep hours) on the 0-100 scale
 
 EV_KEY, EV_SW = 0x01, 0x05

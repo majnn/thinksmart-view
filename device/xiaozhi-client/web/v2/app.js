@@ -577,7 +577,7 @@ function renderScreensaver() {
   $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
   $('svNightSwitch').disabled = !s.enabled;
   $('svNote').textContent = s.enabled
-    ? (s.style === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : '翻页时钟'}`)
+    ? (s.style === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : (s.style === 'photo' ? '电子相框' : '翻页时钟')}`)
     : '已关闭，无操作将按下方设置直接熄屏';
 }
 async function sendScreensaver(changes) {
