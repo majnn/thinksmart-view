@@ -24,8 +24,8 @@ ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
-MemoryHigh=104M
-MemoryMax=144M
+MemoryHigh=192M
+MemoryMax=280M
 TasksMax=64
 TimeoutStopSec=10
 

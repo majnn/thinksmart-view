@@ -135,7 +135,8 @@ def collect_module_files(selected_modules=None) -> list[dict]:
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):
-        add_file("system", p, f"/usr/local/bin/{p.name}", "root", 0o755)
+        mode = 0o644 if p.suffix in (".zip", ".txt", ".json") else 0o755
+        add_file("system", p, f"/usr/local/bin/{p.name}", "root", mode)
     for p in sorted((DEV_DIR / "system/sbin").glob("*")):
         add_file("system", p, f"/usr/local/sbin/{p.name}", "root", 0o755)
     add_tree("system", DEV_DIR / "vendor/lunar_python", "/opt/thinksmart-addons/vendor/lunar_python", "root")

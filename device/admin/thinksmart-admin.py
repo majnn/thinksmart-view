@@ -60,6 +60,14 @@ for _bin_dir in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / 
         sys.path.insert(0, _bin_dir)
 
 try:
+    from thinksmart_http import etag_matches
+except Exception:
+    def etag_matches(value, current: str) -> bool:
+        if not value or not current:
+            return False
+        return any(p.strip() in (current, '*') or p.strip().lstrip('W/') == current for p in str(value).split(','))
+
+try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
     _ts_plugins = None

@@ -346,7 +346,12 @@ install -m 0644 "$SCRIPT_DIR/kiosk/thinksmart_display.py" /usr/local/bin/thinksm
 cp -a "$SCRIPT_DIR/kiosk/web/." /usr/local/share/thinksmart-kiosk/
 
 for f in "$SCRIPT_DIR"/system/bin/*; do
-  [ -f "$f" ] && install -m 0755 "$f" "/usr/local/bin/$(basename "$f")"
+  if [ -f "$f" ]; then
+    case "$f" in
+      *.zip|*.txt|*.json) install -m 0644 "$f" "/usr/local/bin/$(basename "$f")" ;;
+      *) install -m 0755 "$f" "/usr/local/bin/$(basename "$f")" ;;
+    esac
+  fi
 done
 for f in "$SCRIPT_DIR"/system/sbin/*; do
   [ -f "$f" ] && install -m 0755 "$f" "/usr/local/sbin/$(basename "$f")"
