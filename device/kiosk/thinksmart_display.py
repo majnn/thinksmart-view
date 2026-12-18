@@ -181,16 +181,34 @@ class DisplayControl:
         hint, mode = read_json(self.hint), read_json(self.mode)
         b = hint.get('brightness', 100)
         fallback = round(max(0, min(100, b))) if type(b) in (int, float) and math.isfinite(b) else 100
+        is_auto = automatic_for(hint, mode)
         try:
             raw = self._read_backlight_int()
-            level = round(max(0, min(100, (raw - MINIMUM) * 100 / (MAXIMUM - MINIMUM)))) if raw > 10 else fallback
+            if raw > 10:
+                phase_d = read_json(self.hint.parent / 'thinksmart-screen-phase.json')
+                if phase_d.get('phase') == 'saver' and phase_d.get('fixed_min') is True and raw <= MINIMUM + 60:
+                    if is_auto:
+                        ub_val = None
+                        try:
+                            ub_raw = int((self.hint.parent / 'user_brightness').read_text(encoding='utf-8').strip())
+                            if 10 < ub_raw <= MAXIMUM:
+                                ub_val = ub_raw
+                        except (OSError, ValueError):
+                            pass
+                        level = round(max(0, min(100, (ub_val - MINIMUM) * 100 / (MAXIMUM - MINIMUM)))) if ub_val is not None else fallback
+                    else:
+                        level = fallback
+                else:
+                    level = round(max(0, min(100, (raw - MINIMUM) * 100 / (MAXIMUM - MINIMUM))))
+            else:
+                level = fallback
         except (OSError, ValueError):
             raw, level = None, fallback
         lux = ambient(self.als)
-        snap = {'auto': automatic_for(hint, mode), 'level': level,
+        snap = {'auto': is_auto, 'level': level,
                 'lux': round(lux, 2) if lux is not None else None,
                 'sensor_ok': lux is not None, 'dimmed': bool(hint.get('dim')),
-                'screen_off': not (type(hint.get('idle')) is int and hint.get('idle') == 0), 'screen_on': raw is not None and raw > 10}
+                'screen_off': not (type(hint.get('idle')) is int and hint.get('idle') == 0), 'screen_on': (raw > 10) if raw is not None else (not bool(hint.get('dim')))}
         if self._is_prod_paths:
             self._snap_memo[0] = time.monotonic()
             self._snap_memo[1] = dict(snap)

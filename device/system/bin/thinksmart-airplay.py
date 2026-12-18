@@ -613,12 +613,49 @@ def start_wayland_watchdog(get_proc, interval: float = 5.0, stop_event: threadin
     threading.Thread(target=_run, daemon=True, name="wayland-watchdog").start()
 
 
+CLIENT_CFG_PATH = "/home/ubuntu/.config/thinksmart-client/config.json"
+HARDWARE_CONF_PATH = "/etc/thinksmart-hardware.json"
+
+
+def get_airplay_name() -> str:
+    def _clean(raw: object) -> str:
+        s = str(raw or "").strip()
+        s = "".join(ch for ch in s if ord(ch) >= 32 and ch != "\x7f").strip()
+        if not s or s.startswith("-"):
+            return ""
+        return s[:48]
+
+    try:
+        if os.path.isfile(CLIENT_CFG_PATH) and not os.path.islink(CLIENT_CFG_PATH):
+            with open(CLIENT_CFG_PATH, "r", encoding="utf-8") as fh:
+                cfg = json.load(fh)
+            if isinstance(cfg, dict):
+                nm = _clean(cfg.get("airplay_name"))
+                if nm:
+                    return nm
+    except Exception:
+        pass
+    env_nm = _clean(os.environ.get("THINKSMART_AIRPLAY_NAME", ""))
+    if env_nm:
+        return env_nm
+    try:
+        if os.path.isfile(HARDWARE_CONF_PATH) and not os.path.islink(HARDWARE_CONF_PATH):
+            with open(HARDWARE_CONF_PATH, "r", encoding="utf-8") as fh:
+                hw = json.load(fh)
+            if isinstance(hw, dict) and str(hw.get("model") or "").strip().lower() == "sd-x501f":
+                return "ThinkSmart M10"
+    except Exception:
+        pass
+    return "ThinkSmart"
+
+
 def build_cmd() -> list[str]:
     mac = get_deterministic_mac()
+    name = get_airplay_name()
     return [
         "/usr/bin/stdbuf", "-oL", "-eL",
         UXPLAY_BIN,
-        "-n", "ThinkSmart",
+        "-n", name,
         "-nh",
         "-m", mac,
         "-srgb", "no",

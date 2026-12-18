@@ -141,6 +141,9 @@ if [ -d "$RUNTIME_DIR" ]; then
     DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${MISSING_APT[@]}" || \
       echo "[WARN] apt 依赖安装未完成，请检查网络连接后补装: ${MISSING_APT[*]}" >&2
+    apt-get clean -qq 2>/dev/null || true
+    find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -delete 2>/dev/null || true
+    find /var/lib/apt/lists/partial -mindepth 1 -delete 2>/dev/null || true
   fi
 
   if [ -f "$RUNTIME_DIR/thinksmart-addons-venv.tar.gz" ] && [ ! -x /opt/thinksmart-addons/venv/bin/python ]; then
@@ -182,7 +185,7 @@ else
     v4l-utils qrencode i2c-tools wireplumber libspa-0.2-bluetooth gir1.2-webkit2-4.1
     weston ffmpeg pulseaudio-utils libfdk-aac2 swh-plugins avahi-daemon uxplay
     gstreamer1.0-gl gstreamer1.0-plugins-bad gstreamer1.0-plugins-good
-    gstreamer1.0-libav gstreamer1.0-alsa exfatprogs ntfs-3g
+    gstreamer1.0-libav gstreamer1.0-alsa exfatprogs ntfs-3g libheif1 libheif-plugin-libde265
   )
   MISSING_ONLINE=()
   for pkg in "${ONLINE_APT[@]}"; do
@@ -195,6 +198,9 @@ else
     DEBIAN_FRONTEND=noninteractive apt-get update -qq && \
       DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends "${MISSING_ONLINE[@]}" || \
       echo "[WARN] 部分 apt 依赖包安装未完成，请检查网络连接后重试: ${MISSING_ONLINE[*]}" >&2
+    apt-get clean -qq 2>/dev/null || true
+    find /var/lib/apt/lists -mindepth 1 -maxdepth 1 ! -name lock ! -name partial -delete 2>/dev/null || true
+    find /var/lib/apt/lists/partial -mindepth 1 -delete 2>/dev/null || true
   fi
 fi
 

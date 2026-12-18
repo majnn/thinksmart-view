@@ -45,7 +45,7 @@ from pathlib import Path
 import aiohttp
 import numpy as np
 
-from . import alarms, assistant, bridge, bt, config, mcp, wake_verify
+from . import alarms, assistant, bridge, bt, config, mcp, wake_asr, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
 from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, normalize_screen_off, normalize_screensaver
 from .hub import Hub
@@ -269,6 +269,8 @@ class Client:
                            cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
                            keep_recent=keep_rec)
         self.verifier = wake_verify.make(cfg['wake_verify'], cfg['wake_words'], cfg['hub_http'])
+        self.asr_verify = None
+        self._maybe_start_asr(cfg, cfg.get('wake_words'))
         self.backlog = None           # mic blocks since a wake word hit, uploaded once listening starts
         self.audio = Audio(self._on_block)
         self.audio.want_mic_level = False
@@ -738,6 +740,36 @@ class Client:
             return merged, (ts, float(st) + (len(tail) / 16000.0))
         return merged, hit_meta
 
+    def _maybe_start_asr(self, cfg, wake_words=None):
+        """Load the on-device Paraformer recogniser once if models/asr-verify is installed."""
+        mdir = ROOT / 'models' / wake_asr.MODEL_DIRNAME
+        if not (mdir / 'model.int8.onnx').is_file() or not (mdir / 'tokens.txt').is_file():
+            return
+        av = getattr(self, 'asr_verify', None)
+        if av is None:
+            av = wake_asr.AsrVerifier(mdir)
+            self.asr_verify = av
+        words = wake_words if wake_words is not None else (cfg or {}).get('wake_words')
+        av.set_wake_words(words)
+        if words:
+            av.start()
+
+    def _asr_ready(self, label) -> bool:
+        av = getattr(self, 'asr_verify', None)
+        return bool(av is not None and av.ready() and av.supports(label))
+
+    def _local_wake_check(self, kws_obj, audio, label, meta):
+        """Second look on this device: local Paraformer recogniser once loaded; otherwise KWS local check."""
+        if self._asr_ready(label):
+            av = self.asr_verify
+            try:
+                ok, why, text = av.check(label, audio, meta)
+                kws_obj.last_local_heard = f'"{wake_asr.short(text)}" {av.last_ms} ms'
+                return ok, why
+            except Exception as exc:
+                log.warning('wake asr check failed, using the wake word model: %s', exc)
+        return kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+
     def _local_strict_level(self) -> int:
         try:
             thr = float((getattr(self, 'cfg', None) or {}).get('kws_threshold', 0.25))
@@ -759,10 +791,11 @@ class Client:
         kws_obj = getattr(self, 'kws', None)
         has_local_v = bool(
             audio is not None
-            and label == '你好小智'
             and kws_obj is not None
-            and hasattr(kws_obj, 'has_local_verifier')
-            and kws_obj.has_local_verifier()
+            and (
+                (label == '你好小智' and hasattr(kws_obj, 'has_local_verifier') and kws_obj.has_local_verifier())
+                or self._asr_ready(label)
+            )
         )
         try:
             if capture is not None:
@@ -796,7 +829,7 @@ class Client:
                                 return
                             verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                             v_ok, local_why = await asyncio.to_thread(
-                                kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                                self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                             )
                         if v_ok and self.verifier:
                             res_chk = await self._check_wake(label, verify_audio)
@@ -844,7 +877,7 @@ class Client:
                         await asyncio.sleep(0.14)
                         verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                         ok_loc, why_loc = await asyncio.to_thread(
-                            kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                         )
                         if not ok_loc:
                             log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
@@ -901,7 +934,7 @@ class Client:
                         await asyncio.sleep(0.14)
                         verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
                         ok_loc, why_loc = await asyncio.to_thread(
-                            kws_obj.verify_local_hit, verify_audio, label, verify_meta, self._local_strict_level()
+                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
                         )
                         if not ok_loc:
                             log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
@@ -1887,6 +1920,7 @@ class Client:
                 self.verifier = verifier
             if kws is not None:
                 self.kws = kws
+            self._maybe_start_asr(self.cfg, self.cfg.get('wake_words'))
             if kws is not None or 'wake_verify' in patch or 'kws_gain_db' in patch:
                 # The microphone thread applies mutable spotter options together with its next reset.
                 self._wake_cfg_seq = getattr(self, '_wake_cfg_seq', 0) + 1

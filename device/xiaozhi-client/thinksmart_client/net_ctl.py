@@ -426,6 +426,40 @@ def _user_bus_env() -> tuple[str, dict]:
     return rt, env
 
 
+def airplay_display_name() -> str:
+    def _clean(raw: object) -> str:
+        s = str(raw or '').strip()
+        s = ''.join(ch for ch in s if ord(ch) >= 32 and ch != '\x7f').strip()
+        if not s or s.startswith('-'):
+            return ''
+        return s[:48]
+
+    cfg_p = os.path.expanduser('~/.config/thinksmart-client/config.json')
+    try:
+        if os.path.isfile(cfg_p) and not os.path.islink(cfg_p):
+            with open(cfg_p, 'r', encoding='utf-8') as fh:
+                cfg = json.load(fh)
+            if isinstance(cfg, dict):
+                nm = _clean(cfg.get('airplay_name'))
+                if nm:
+                    return nm
+    except Exception:
+        pass
+    env_nm = _clean(os.environ.get('THINKSMART_AIRPLAY_NAME', ''))
+    if env_nm:
+        return env_nm
+    hw_p = '/etc/thinksmart-hardware.json'
+    try:
+        if os.path.isfile(hw_p) and not os.path.islink(hw_p):
+            with open(hw_p, 'r', encoding='utf-8') as fh:
+                hw = json.load(fh)
+            if isinstance(hw, dict) and str(hw.get('model') or '').strip().lower() == 'sd-x501f':
+                return 'ThinkSmart M10'
+    except Exception:
+        pass
+    return 'ThinkSmart'
+
+
 def airplay_status_sync(force: bool = False) -> dict:
     rt, env = _user_bus_env()
     can_cache = subprocess.run is _ORIG_SUBPROCESS_RUN
@@ -475,7 +509,7 @@ def airplay_status_sync(force: bool = False) -> dict:
         'unit_enabled': unit_enabled,
         'mirroring': active and mirroring,
         'streaming': active and streaming,
-        'name': 'ThinkSmart',
+        'name': airplay_display_name(),
     }
 
 

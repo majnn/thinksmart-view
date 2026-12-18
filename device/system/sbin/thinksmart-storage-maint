@@ -9,6 +9,7 @@ WAL is not evidence that old messages can be discarded.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
 import re
@@ -33,6 +34,8 @@ HUB_TMP_DIR = Path(os.environ.get('TS_HUB_TMP_DIR', '/home/ubuntu/xiaozhi-hub-se
 STUDY_LOG_DIR = Path(os.environ.get('TS_STUDY_LOG_DIR', '/var/lib/thinksmart-study/log'))
 HUB_CHAT_DB = Path(os.environ.get('TS_HUB_CHAT_DB', '/home/ubuntu/xiaozhi-hub-server/main/xiaozhi-server/data/chat.db'))
 KIOSK_CACHE_DIR = Path(os.environ.get('TS_KIOSK_CACHE_DIR', '/home/ubuntu/.cache/thinksmart-kiosk'))
+APT_LISTS_DIR = Path(os.environ.get('TS_APT_LISTS_DIR', '/var/lib/apt/lists'))
+APT_ARCHIVES_DIR = Path(os.environ.get('TS_APT_ARCHIVES_DIR', '/var/cache/apt/archives'))
 DEFAULT_PRUNE_KEEP = 3
 
 _PY_TEMP_RE = re.compile(r'^tmp[a-z0-9_]{6,12}$')
@@ -447,6 +450,77 @@ def _prune_kiosk_cache(now: float) -> tuple[int, int]:
     return (removed, freed)
 
 
+def _apt_lock_busy(lock_paths: tuple[Path, ...]) -> bool:
+    """Return True if any apt/dpkg POSIX fcntl record lock is currently held by another process."""
+    for lp in lock_paths:
+        try:
+            if not lp.exists() or lp.is_symlink():
+                continue
+            fd = os.open(lp, os.O_RDWR | getattr(os, 'O_NOFOLLOW', 0))
+            try:
+                fcntl.lockf(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                fcntl.lockf(fd, fcntl.LOCK_UN)
+            except (BlockingIOError, PermissionError, OSError) as exc:
+                if getattr(exc, 'errno', None) in (11, 13, 35):  # EAGAIN/EACCES/EWOULDBLOCK
+                    return True
+            finally:
+                os.close(fd)
+        except OSError:
+            pass
+    return False
+
+
+def _prune_apt_caches() -> tuple[int, int]:
+    """Safely prune downloaded apt package index lists and cached .deb files when apt is idle."""
+    lock_candidates: list[Path] = [APT_LISTS_DIR / 'lock', APT_ARCHIVES_DIR / 'lock']
+    if not _IS_ISOLATED and 'TS_APT_LISTS_DIR' not in os.environ:
+        lock_candidates.append(Path('/var/lib/dpkg/lock-frontend'))
+    if _apt_lock_busy(tuple(lock_candidates)):
+        return (0, 0)
+    removed = 0
+    freed = 0
+    for root_dir, only_deb in ((APT_LISTS_DIR, False), (APT_ARCHIVES_DIR, True)):
+        try:
+            if not root_dir.is_dir() or root_dir.is_symlink():
+                continue
+            for entry in root_dir.iterdir():
+                name = entry.name
+                if name == 'lock':
+                    continue
+                try:
+                    st = entry.lstat()
+                except OSError:
+                    continue
+                if stat.S_ISLNK(st.st_mode):
+                    continue
+                if name == 'partial' and stat.S_ISDIR(st.st_mode):
+                    try:
+                        for sub in entry.iterdir():
+                            try:
+                                sst = sub.lstat()
+                                if not stat.S_ISLNK(sst.st_mode) and stat.S_ISREG(sst.st_mode):
+                                    sub.unlink(missing_ok=True)
+                                    removed += 1
+                                    freed += sst.st_size
+                            except OSError:
+                                pass
+                    except OSError:
+                        pass
+                    continue
+                if stat.S_ISREG(st.st_mode):
+                    if only_deb and not name.endswith('.deb'):
+                        continue
+                    try:
+                        entry.unlink(missing_ok=True)
+                        removed += 1
+                        freed += st.st_size
+                    except OSError:
+                        pass
+        except OSError:
+            pass
+    return (removed, freed)
+
+
 def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
     before = _collect_status()
     bks = _list_sync_backups()
@@ -489,6 +563,11 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
             except (OSError, subprocess.SubprocessError):
                 pass
 
+    removed_apt_cache = 0
+    freed_apt_cache = 0
+    if (not _IS_ISOLATED) or ('TS_APT_LISTS_DIR' in os.environ) or ('TS_APT_ARCHIVES_DIR' in os.environ):
+        removed_apt_cache, freed_apt_cache = _prune_apt_caches()
+
     journal_vacuumed = False
     if before.get('journal_bytes', 0) > 32 * 1024 * 1024 and os.environ.get('TS_SKIP_JOURNALCTL') != '1':
         try:
@@ -513,7 +592,7 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
         0,
         (int(before.get('bytes', 0)) - int(after.get('bytes', 0)))
         + (int(before.get('journal_bytes', 0)) - int(after.get('journal_bytes', 0))),
-    ) + freed_tmp + freed_hub_logs + freed_study_logs + freed_kiosk_cache
+    ) + freed_tmp + freed_hub_logs + freed_study_logs + freed_kiosk_cache + freed_apt_cache
     return {
         'ok': True,
         'removed_backups': removed_bks,
@@ -524,6 +603,8 @@ def _prune(keep: int = DEFAULT_PRUNE_KEEP) -> dict:
         'trimmed_chat_db': False,
         'optimized_chat_db': False,
         'removed_kiosk_cache': removed_kiosk_cache,
+        'removed_apt_cache': removed_apt_cache,
+        'freed_apt_cache': freed_apt_cache,
         'journal_vacuumed': journal_vacuumed,
         'freed_bytes': freed,
         'status': after,
