@@ -525,7 +525,7 @@ html.bd-night .bd-info { opacity: .5; }
 `;
 
   let active = false, built = false, uiOn = false, night = false, frozen = false, pinned = null;
-  let q = null, hideT = 0, minuteT = 0, chipT = 0, chipIdx = 0, idleT = 0, holdSig = '', feedOn = null, uiAt = 0, msgSeen = null;
+  let q = null, hideT = 0, chipT = 0, chipIdx = 0, idleT = 0, holdSig = '', feedOn = null, uiAt = 0, msgSeen = null;
   const sig = {};
   const voice = { st: 'idle', ring: false, muse: false, silent: false };
   let emo = '';
@@ -549,7 +549,7 @@ html.bd-night .bd-info { opacity: .5; }
   const isBusy = () => ringing() || voice.st === 'listening' || voice.st === 'thinking' || voice.st === 'speaking' || (voice.st === 'connecting' && !voice.silent);
   function musicOn() {
     const s = curState(), m = s && s.music, t = m && m.track;
-    return !!(m && m.playing && t && !t.missing && !m.ambient);
+    return !!(plug('qqmusic') && m && m.playing && t && !t.missing && !m.ambient);
   }
   function sleeping() { const s = curState(); return !!(s && s.music && s.music.sleep_session); }
 
@@ -660,6 +660,7 @@ html.bd-night .bd-info { opacity: .5; }
       });
     }
     document.addEventListener('pointerdown', () => { if (active && uiOn) armHide(); }, { capture: true, passive: true });
+    byId('mBar')?.addEventListener('pointerup', () => { if (active && uiOn) armHide(); });
     // 刚点开经典桌面的 450 毫秒里，同一下触摸（WebKitGTK 有时补一个鼠标按下）不能顺手点中刚冒出来的按钮
     document.addEventListener('click', e => {
       if (!active || !uiOn || performance.now() - uiAt > 450) return;
@@ -690,9 +691,7 @@ html.bd-night .bd-info { opacity: .5; }
       if (!q) q = new Qiu(byId('bdStage'));
       applyMood();
       onState();
-      minuteTick();
     } else {
-      clearTimeout(minuteT); minuteT = 0;
       clearTimeout(hideT); hideT = 0;
       clearInterval(chipT); chipT = 0;
       clearTimeout(idleT); idleT = 0;
@@ -720,7 +719,12 @@ html.bd-night .bd-info { opacity: .5; }
   }
   function armHide() {
     clearTimeout(hideT);
-    hideT = setTimeout(() => { hideT = 0; if (uiOn && !covered()) showUi(false); }, UI_MS);
+    hideT = setTimeout(() => {
+      hideT = 0;
+      if (!uiOn || covered()) return;
+      if (byId('mBar')?.classList.contains('dragging')) armHide();
+      else showUi(false);
+    }, UI_MS);
   }
 
   function sync() {
@@ -765,17 +769,6 @@ html.bd-night .bd-info { opacity: .5; }
   }
   function idleKick() { clearTimeout(idleT); idleT = 0; idleSync(); }
 
-  function minuteTick() {
-    clearTimeout(minuteT);
-    if (!active) return;
-    const d = new Date();
-    paintClock(d);
-    paintWx();
-    paintChips();
-    sync();
-    minuteT = setTimeout(minuteTick, 60000 - d.getSeconds() * 1000 - d.getMilliseconds() + 40);
-  }
-
   function onState() {
     if (!active) return;
     paintClock(new Date());
@@ -799,7 +792,7 @@ html.bd-night .bd-info { opacity: .5; }
     if (html !== sig.date) { sig.date = html; byId('bdDate').innerHTML = html; }
   }
   function paintWx() {
-    const w = weatherNow(), n = w && w.now;
+    const w = plug('weather') && weatherNow(), n = w && w.now;
     const key = n ? `${n.icon}|${n.temp}|${n.text}` : '';
     if (key === sig.wx) return;
     sig.wx = key;
@@ -837,12 +830,14 @@ html.bd-night .bd-info { opacity: .5; }
     if (mid && msgSeen !== null && mid !== msgSeen && q && running() && !isBusy()) q.reactTo('surprised', 2000, innerWidth >= innerHeight ? 0.8 : 0, innerWidth >= innerHeight ? -0.6 : 0.7);
     msgSeen = mid;
     const html = parts.join('');
-    if (html === sig.chips) return;
-    sig.chips = html;
+    // 状态轮询不应重建同一颗按钮，保住触摸和焦点。
+    const content = html.replace(' up swap"', ' up"');
+    if (content === sig.chips) return;
+    sig.chips = content;
     box.innerHTML = html;
   }
   function syncChipTimer() {
-    const want = active && !uiOn && !night && pageVisible() && upList().length > 1;
+    const want = running() && !uiOn && !night && upList().length > 1;
     if (want && !chipT) chipT = setInterval(() => { chipIdx++; paintChips(true); }, 10000);
     else if (!want && chipT) { clearInterval(chipT); chipT = 0; }
   }
@@ -850,8 +845,12 @@ html.bd-night .bd-info { opacity: .5; }
     const el = byId('bdMusic');
     if (!el) return;
     const s = curState(), m = s && s.music, t = m && m.track, amb = m && m.ambient;
-    const playing = !!(amb || (m && m.playing && t && !t.missing));
-    if (!playing) { el.hidden = true; sig.music = ''; return; }
+    const playing = plug('qqmusic') && !!(amb || (m && m.playing && t && !t.missing));
+    if (!playing) {
+      if (!el.hidden) { el.hidden = true; el.querySelector('img').removeAttribute('src'); }
+      sig.music = '';
+      return;
+    }
     let title = '', artist = '', cover = '';
     try {
       if (amb) {
@@ -870,6 +869,8 @@ html.bd-night .bd-info { opacity: .5; }
     if (key === sig.music) return;
     sig.music = key;
     const img = byId('bdMuCover');
+    // 离线封面用主页同款占位图，避免旧图和破图图标。
+    img.onerror = () => { img.onerror = null; if (active && !el.hidden) img.src = cover0(); };
     if (cover) { img.src = cover; img.hidden = false; } else { img.removeAttribute('src'); img.hidden = true; }
     setTxt(byId('bdMuTitle'), title);
     setTxt(byId('bdMuArtist'), artist);

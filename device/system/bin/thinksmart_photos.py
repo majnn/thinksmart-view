@@ -1058,7 +1058,8 @@ def _extract_taken_date(im) -> str:
 def _dominant_bg_hex(im) -> str:
     try:
         tiny = im.resize((16, 16), Image.Resampling.BILINEAR)
-        px = list(tiny.getdata())
+        flattened = getattr(tiny, 'get_flattened_data', None)
+        px = flattened() if flattened is not None else list(tiny.getdata())
         if not px:
             return '#12151f'
         r = sum(c[0] for c in px) / len(px)
@@ -2623,7 +2624,7 @@ def _parse_smb_target(nas: dict[str, Any]) -> tuple[str, int, str, list[str]]:
         raw_host = raw_host[6:]
     raw_host = raw_host.lstrip('\\/')
     if not raw_host:
-        raise PhotoError('请填写 NAS 的局域网 IP 或主机名（如 192.168.50.190）')
+        raise PhotoError('请填写 NAS 的局域网 IP 或主机名（如 192.168.1.20）')
     raw_host = raw_host.replace('\\', '/')
     inline_segs: list[str] = []
     if '/' in raw_host:
@@ -4138,6 +4139,81 @@ def _collect_webdav_images(
     return found[:max_items]
 
 
+def _webdav_url_key(url: str) -> tuple[str, str, int, tuple[str, ...]] | None:
+    """Normalize a WebDAV URL into (scheme, host, port, NFC path segments tuple)."""
+    try:
+        sp = urllib.parse.urlsplit(str(url or '').strip())
+        # urlsplit defers port validation until .port is accessed.
+        port = sp.port
+    except ValueError:
+        return None
+    scheme = sp.scheme.lower()
+    host = (sp.hostname or '').lower()
+    if scheme not in ('http', 'https') or not host or port == 0:
+        return None
+    if port is None:
+        port = 443 if scheme == 'https' else 80
+    segs = tuple(
+        unicodedata.normalize('NFC', s)
+        for s in urllib.parse.unquote(sp.path).split('/')
+        if s
+    )
+    return scheme, host, port, segs
+
+
+def _build_nas_target_scope(nas: dict[str, Any], proto: str) -> tuple[str, Any] | None:
+    """Return canonical target scope for the configured NAS root, or None if unavailable."""
+    try:
+        if proto == 'webdav':
+            key = _webdav_url_key(_build_webdav_base_url(nas))
+            return ('webdav', key) if key is not None else None
+        host, _port, share, sub_parts = _parse_smb_target(nas)
+        tgt_segs = tuple([
+            unicodedata.normalize('NFC', host).lower(),
+            unicodedata.normalize('NFC', share).lower(),
+        ] + [unicodedata.normalize('NFC', s).lower() for s in sub_parts])
+        return ('smb', tgt_segs)
+    except Exception:
+        return None
+
+
+def _remote_ref_key(proto: object, ref: object) -> tuple[Any, ...] | None:
+    """Canonical key for remote_ref deduplication across SMB and WebDAV."""
+    p_low = str(proto or '').strip().lower()
+    raw_ref = str(ref or '').strip()
+    if not raw_ref or p_low not in ('smb', 'webdav'):
+        return None
+    if p_low == 'webdav':
+        wk = _webdav_url_key(raw_ref)
+        return ('webdav', *wk) if wk is not None else None
+    ref_norm = unicodedata.normalize('NFC', raw_ref).replace('/', '\\').lstrip('\\')
+    segs = tuple(s.lower() for s in ref_norm.split('\\') if s)
+    return ('smb', segs) if len(segs) >= 3 else None
+
+
+def _is_remote_ref_in_scope(photo: dict[str, Any], target_scope: tuple[str, Any] | None) -> bool:
+    """Return True if a remote_ref entry belongs under the active NAS target directory."""
+    if target_scope is None:
+        return True
+    ref = str(photo.get('remote_ref') or '').strip()
+    if not ref:
+        return True
+    kind, scope_val = target_scope
+    rk = _remote_ref_key(photo.get('remote_proto'), ref)
+    if rk is None or rk[0] != kind:
+        return False
+    if kind == 'webdav':
+        _, r_scheme, r_host, r_port, r_segs = rk
+        b_scheme, b_host, b_port, b_segs = scope_val
+        return (
+            (r_scheme, r_host, r_port) == (b_scheme, b_host, b_port)
+            and len(r_segs) > len(b_segs)
+            and r_segs[:len(b_segs)] == b_segs
+        )
+    r_segs = rk[1]
+    return len(r_segs) > len(scope_val) and r_segs[:len(scope_val)] == scope_val
+
+
 def sync_nas_blocking(
     home_state: Path | None = None,
     on_progress: Callable[[dict[str, Any]], None] | None = None,
@@ -4222,7 +4298,7 @@ def sync_nas_blocking(
                         )
                     except Exception as exc:
                         raise _smb_friendly_error(exc, share) from None
-                    base_key = f'smb://{host}:{port}/{share}/' + '/'.join(sub_parts)
+                    base_key = '/'.join([f'smb://{host}:{port}', share, *sub_parts])
                     remote_items = [
                         (unc_p, f'{base_key}/{rel_k}', nm, sz)
                         for unc_p, rel_k, nm, sz in scanned
@@ -4231,9 +4307,12 @@ def sync_nas_blocking(
                 scan_truncated = bool(
                     getattr(_SCAN_TRUNCATED, 'value', False)
                     or scan_stats.get('truncated')
+                    or scan_stats.get('error_abort')
                     or int(scan_stats.get('heic_skipped') or 0) > 0
                 )
                 scan_warnings = _format_scan_hints(scan_stats, max_items=max_sync, found_count=len(remote_items))
+                target_scope = _build_nas_target_scope(nas, proto)
+                can_prune_out_of_scope = (target_scope is not None) and (not bool(scan_stats.get('error_abort')))
 
                 if mode == 'stream':
                     _set_sync_state(home_state, phase='syncing', total=len(remote_items), message=f'发现 {len(remote_items)} 张 NAS 照片，正在建立直连索引…')
@@ -4250,6 +4329,13 @@ def sync_nas_blocking(
                         cur = _read_index_unlocked(root)
                         eff_album = _ensure_album_unlocked(cur, album_id, fallback_name='NAS 相册' if album_id == 'nas' else '')
                         by_sk = {p.get('source_key'): p for p in cur['photos'] if p.get('source_key')}
+                        by_ref = {
+                            rk: p
+                            for p in cur['photos']
+                            if p.get('remote_ref')
+                            for rk in (_remote_ref_key(p.get('remote_proto'), p.get('remote_ref')),)
+                            if rk is not None
+                        }
                         existing_ids = {p['id'] for p in cur['photos']}
                         new_entries: list[dict[str, Any]] = []
 
@@ -4262,7 +4348,8 @@ def sync_nas_blocking(
                                 continue
                             seen_remote_keys.add(skey)
                             clean_name = re.sub(r'[\r\n\x00/\\]+', '_', str(name or '').strip())[:80] or 'photo.jpg'
-                            existing = by_sk.get(skey)
+                            rkey = _remote_ref_key(proto, remote_ref)
+                            existing = by_sk.get(skey) or (by_ref.get(rkey) if rkey is not None else None)
                             if existing is not None:
                                 if not existing.get('remote_ref'):
                                     if existing.get('pinned_local'):
@@ -4273,6 +4360,11 @@ def sync_nas_blocking(
                                     converted += 1
                                 else:
                                     skipped += 1
+                                old_skey = existing.get('source_key')
+                                if old_skey and old_skey != skey:
+                                    by_sk.pop(old_skey, None)
+                                existing['source_key'] = skey
+                                by_sk[skey] = existing
                                 existing['remote_ref'] = remote_ref
                                 existing['remote_proto'] = proto
                                 existing['source'] = f'{proto}_stream'
@@ -4318,20 +4410,27 @@ def sync_nas_blocking(
                         if new_entries:
                             cur['photos'] = new_entries + cur['photos']
 
-                        # Prune vanished remote_ref entries ONLY when scan was complete (never delete valid photos when truncated)
+                        # Prune vanished remote_ref entries on complete scans, plus entries outside the active target directory
                         kept: list[dict[str, Any]] = []
                         for p in cur['photos']:
-                            is_cross_proto_stream = bool(p.get('remote_ref')) and p.get('remote_proto') != proto
-                            is_same_proto_stream = bool(p.get('remote_ref')) and p.get('remote_proto') == proto
+                            has_ref = bool(p.get('remote_ref'))
+                            is_cross_proto_stream = has_ref and p.get('remote_proto') != proto
+                            is_same_proto_stream = has_ref and p.get('remote_proto') == proto
+                            out_of_scope_stream = has_ref and can_prune_out_of_scope and (not _is_remote_ref_in_scope(p, target_scope))
                             is_stale_local_nas = (
                                 not scan_truncated
                                 and bool(nas.get('prune_missing'))
-                                and not p.get('remote_ref')
+                                and not has_ref
                                 and not p.get('pinned_local')
                                 and p.get('source') in ('webdav', 'smb')
                                 and str(p.get('source_key') or '').startswith(prefix)
                             )
-                            if (is_cross_proto_stream or (not scan_truncated and is_same_proto_stream) or is_stale_local_nas) and p.get('source_key') not in seen_remote_keys:
+                            if (
+                                is_cross_proto_stream
+                                or out_of_scope_stream
+                                or (not scan_truncated and is_same_proto_stream)
+                                or is_stale_local_nas
+                            ) and p.get('source_key') not in seen_remote_keys:
                                 pruned += 1
                                 drop_ram.add(p['id'])
                                 unlink_disk_ids.add(p['id'])
@@ -4379,10 +4478,13 @@ def sync_nas_blocking(
                     for p in data['photos']
                     if p.get('source_key') and not p.get('remote_ref')
                 }
-                all_remote_keys = {
-                    f'{proto}:' + hashlib.sha256(key_src.encode('utf-8')).hexdigest()[:24]
-                    for _r_ref, key_src, _nm, _sz in remote_items
-                }
+                legacy_smb_prefix = f'smb://{host}:{port}/{share}//' if proto == 'smb' else ''
+                all_remote_keys = set()
+                for _r_ref, key_src, _nm, _sz in remote_items:
+                    all_remote_keys.add(f'{proto}:' + hashlib.sha256(key_src.encode('utf-8')).hexdigest()[:24])
+                    if proto == 'smb':
+                        rel_after_share = key_src[len(f'smb://{host}:{port}/{share}/'):]
+                        all_remote_keys.add('smb:' + hashlib.sha256(f'{legacy_smb_prefix}{rel_after_share}'.encode('utf-8')).hexdigest()[:24])
                 added = skipped = failed = scanned_cnt = 0
                 oversized_px_cnt = 0
                 oversized_mb_cnt = 0
@@ -4394,7 +4496,11 @@ def sync_nas_blocking(
                 for idx, (remote_ref, key_src, name, sz_hint) in enumerate(remote_items, 1):
                     scanned_cnt = idx
                     skey = f'{proto}:' + hashlib.sha256(key_src.encode('utf-8')).hexdigest()[:24]
-                    if skey in existing_local_keys:
+                    legacy_skey = ''
+                    if proto == 'smb':
+                        rel_after_share = key_src[len(f'smb://{host}:{port}/{share}/'):]
+                        legacy_skey = 'smb:' + hashlib.sha256(f'{legacy_smb_prefix}{rel_after_share}'.encode('utf-8')).hexdigest()[:24]
+                    if skey in existing_local_keys or (legacy_skey and legacy_skey in existing_local_keys):
                         skipped += 1
                         if skipped == 1 or skipped % 20 == 0 or idx == len(remote_items):
                             _set_sync_state(home_state, scanned=idx, skipped=skipped, message=f'同步中 {idx}/{len(remote_items)}（新增 {added}，已存在 {skipped}）')
@@ -4478,8 +4584,13 @@ def sync_nas_blocking(
             for p in cur['photos']:
                 should_drop = False
                 if p.get('remote_ref'):
-                    # In cache mode, drop cross-protocol remote_ref always; drop same-protocol only on complete untruncated non-quota scan
-                    if p.get('remote_proto') != proto or (not quota_hit and not scan_truncated and p.get('source_key') not in all_remote_keys):
+                    # In cache mode, drop cross-protocol or out-of-scope remote_ref; drop same-folder only on untruncated non-quota scan
+                    out_of_scope_stream = can_prune_out_of_scope and (not _is_remote_ref_in_scope(p, target_scope))
+                    if (
+                        p.get('remote_proto') != proto
+                        or out_of_scope_stream
+                        or (not quota_hit and not scan_truncated and p.get('source_key') not in all_remote_keys)
+                    ) and p.get('source_key') not in all_remote_keys:
                         should_drop = True
                 elif (
                     prune_local
