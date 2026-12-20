@@ -230,6 +230,7 @@ if [ "$(uname -m)" = "aarch64" ] && [ -f "$PREBUILT_DIR/SHA256SUMS" ]; then
     install -D -m 0755 "$PREBUILT_DIR/s5kc505a_cam_helper" /usr/local/bin/s5kc505a_cam_helper
     install -D -m 0755 "$PREBUILT_DIR/uxplay" /usr/local/bin/uxplay
     install -D -m 0755 "$PREBUILT_DIR/libuxplay_autorotate.so" /usr/local/lib/libuxplay_autorotate.so
+    install -D -m 0755 "$PREBUILT_DIR/libweston_frametime.so" /usr/local/lib/libweston_frametime.so
     if [ -d /usr/lib/aarch64-linux-gnu/spa-0.2/bluez5 ]; then
       install -D -m 0644 "$PREBUILT_DIR/libspa-codec-bluez5-aac.so" \
         /usr/lib/aarch64-linux-gnu/spa-0.2/bluez5/libspa-codec-bluez5-aac.so

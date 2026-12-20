@@ -132,6 +132,8 @@ def collect_module_files(selected_modules=None) -> list[dict]:
     ):
         add_file("kiosk", DEV_DIR / "kiosk" / fn, f"/usr/local/bin/{fn}", "root", mode)
     add_tree("kiosk", DEV_DIR / "kiosk/web", "/usr/local/share/thinksmart-kiosk", "root")
+    # preloaded into Weston by thinksmart-kiosk-session
+    add_file("kiosk", DEV_DIR / "prebuilt/arm64/libweston_frametime.so", "/usr/local/lib/libweston_frametime.so", "root", 0o755)
 
     # 11. system
     for p in sorted((DEV_DIR / "system/bin").glob("*")):

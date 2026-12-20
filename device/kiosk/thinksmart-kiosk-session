@@ -36,4 +36,18 @@ watch=true
 EOF
 mv -f "${CFG}.tmp.$$" "$CFG"
 
+# Whenever Weston stops, this console shows through for 2-3 seconds. Empty it (the 10-inch screen leaves its
+# boot log there) and hide the cursor, so that is plain black.
+[ -t 0 ] && printf '\033[r\033[H\033[2J\033[3J\033[?25l' >&0 2>/dev/null
+
+# Weston stops itself when the kernel reports a frame time that goes backwards, and this display driver
+# sometimes does. libweston_frametime.so repeats the last time instead (source: prebuilt/arm64/weston_frametime.c).
+# The trial run makes sure Weston starts with it and is the version it was made for.
+GUARD=/usr/local/lib/libweston_frametime.so
+if [ -r "$GUARD" ]; then
+    case "$(LD_PRELOAD="$GUARD" weston --version 2>/dev/null)" in
+        "weston 13."*) exec env LD_PRELOAD="$GUARD" weston --config="$CFG" ;;
+    esac
+    echo "weston-frametime: $GUARD does not work with this Weston, starting without it" >&2
+fi
 exec weston --config="$CFG"
