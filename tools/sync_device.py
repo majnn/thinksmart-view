@@ -178,7 +178,10 @@ def ssh_python(host: str, key: str, script: str, timeout: int = 180) -> subproce
     cmd = ["ssh", "-o", "StrictHostKeyChecking=no"]
     if key:
         cmd += ["-i", key]
-    cmd += [host, "python3", "-B", "-"]
+    if host.startswith("root@"):
+        cmd += [host, "python3", "-B", "-"]
+    else:
+        cmd += [host, "sudo", "-n", "python3", "-B", "-"]
     return subprocess.run(cmd, input=script, capture_output=True, text=True, timeout=timeout)
 
 
