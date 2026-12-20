@@ -231,6 +231,7 @@ if [ "$(uname -m)" = "aarch64" ] && [ -f "$PREBUILT_DIR/SHA256SUMS" ]; then
     install -D -m 0755 "$PREBUILT_DIR/uxplay" /usr/local/bin/uxplay
     install -D -m 0755 "$PREBUILT_DIR/libuxplay_autorotate.so" /usr/local/lib/libuxplay_autorotate.so
     install -D -m 0755 "$PREBUILT_DIR/libweston_frametime.so" /usr/local/lib/libweston_frametime.so
+    install -D -m 0755 "$PREBUILT_DIR/libthinksmart_spectrum.so" /usr/local/lib/libthinksmart_spectrum.so
     if [ -d /usr/lib/aarch64-linux-gnu/spa-0.2/bluez5 ]; then
       install -D -m 0644 "$PREBUILT_DIR/libspa-codec-bluez5-aac.so" \
         /usr/lib/aarch64-linux-gnu/spa-0.2/bluez5/libspa-codec-bluez5-aac.so
@@ -344,6 +345,7 @@ for fn in thinksmart-kiosk.py thinksmart-kiosk-app thinksmart-kiosk-session kios
   install -m 0755 "$SCRIPT_DIR/kiosk/$fn" "/usr/local/bin/$fn"
 done
 install -m 0644 "$SCRIPT_DIR/kiosk/thinksmart_display.py" /usr/local/bin/thinksmart_display.py
+install -m 0644 "$SCRIPT_DIR/kiosk/thinksmart_spectrum.py" /usr/local/bin/thinksmart_spectrum.py
 cp -a "$SCRIPT_DIR/kiosk/web/." /usr/local/share/thinksmart-kiosk/
 
 for f in "$SCRIPT_DIR"/system/bin/*; do

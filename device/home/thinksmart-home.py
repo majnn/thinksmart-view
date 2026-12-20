@@ -3268,7 +3268,10 @@ def _music_public(st):
             'open_ui_fresh': bool(st.get('open_ui_fresh')),
             'open_ui_tab': str(st.get('open_ui_tab') or '')[:16],
             'track': ({
-                **{k: str(t.get(k) or '')[:300] for k in ('title', 'artist', 'mid', 'radio_id', 'desc')},
+                **{k: str(t.get(k) or '')[:300] for k in ('title', 'artist', 'mid', 'radio_id', 'desc',
+                                                        'source', 'nas_source', 'album', 'quality')},
+                'is_local': bool(t.get('file') or t.get('is_local')),
+                'is_subsonic': bool(t.get('is_subsonic')),
                 'cover': str(t.get('cover') or '')[:1600],
                 'is_live': bool(t.get('is_live')),
                 'missing': t.get('missing') is True,
@@ -4216,7 +4219,7 @@ def make_app(inbox=None, countdowns=None):
         return web.Response(body=data, content_type='image/webp', headers=headers)
 
     csp = ("default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; media-src 'self'; "
-           "img-src 'self' data: https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn https://*.126.net http://*.126.net https://*.163.com http://*.163.com; connect-src 'self'; "
+           "img-src 'self' data: http://127.0.0.1:8091 http://localhost:8091 https://*.gtimg.cn http://*.gtimg.cn https://gtimg.cn https://*.qq.com http://*.qq.com https://qq.com https://*.qlogo.cn http://*.qlogo.cn https://*.qpic.cn http://*.qpic.cn https://*.126.net http://*.126.net https://*.163.com http://*.163.com; connect-src 'self' http://127.0.0.1:8091 http://localhost:8091; "
            "frame-ancestors 'self' http://127.0.0.1:8090 http://localhost:8090")
 
     state_etag_memo = {'sem_key': None, 'etag': ''}
@@ -6184,6 +6187,8 @@ def make_app(inbox=None, countdowns=None):
     app.router.add_get('/', static_file('index.html', 'text/html', {'Content-Security-Policy': csp}))
     app.router.add_get('/apps.json', static_file('apps.json', 'application/json'))
     app.router.add_get('/gallery.js', static_file('gallery.js', 'application/javascript'))
+    app.router.add_get('/spectrum.js', static_file('spectrum.js', 'application/javascript'))
+    app.router.add_get('/spectrum.css', static_file('spectrum.css', 'text/css'))
     app.router.add_get('/buddy.js', static_file('buddy.js', 'application/javascript'))
     app.router.add_get('/wx/{name}.webp', get_wx_photo)
     app.router.add_get('/api/home/state', get_state)

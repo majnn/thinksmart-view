@@ -3278,6 +3278,7 @@ class Admin:
         logged_in = True if vpn else ((not on and not wan_req) or bool(s))
         return jok(
             logged_in=logged_in,
+            spectrum=bool(_ts_themes and _ts_themes.spectrum_active()),
             password_on=on,
             username=self.auth.username() if logged_in else '',
             wan_enabled=self.wan_enabled(),

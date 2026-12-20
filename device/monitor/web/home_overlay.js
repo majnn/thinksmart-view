@@ -479,6 +479,36 @@
   html.ts-portrait #toast.on{transform:rotate(90deg) translate(-50%,-100%)}
   html.ts-portrait.ts-rot270 #toast{left:calc(100% - 150px);transform:rotate(-90deg) translate(-50%,-100%) translateY(12px)}
   html.ts-portrait.ts-rot270 #toast.on{transform:rotate(-90deg) translate(-50%,-100%)}
+html[data-spectrum] {
+  --sp-back: radial-gradient(ellipse at 96% 0%,#30183e,transparent 61%),radial-gradient(ellipse at 12% 98%,#11294d,transparent 66%),#080a1a;
+  --sp-strip: linear-gradient(105deg,#48dfff,#5885ff 33%,#b084fa 66%,#fc8da7);
+  --sp-glass:#a7bbff10; --sp-tint:#1d3053; --sp-ink:#9de4ff;
+  --bg:#0a0d20; --card:#161a33; --ctl:#202743; --ctl2:#2a3356; --line:#bdc6ff28; --inset:#10142b;
+  --text:#f6f6ff; --muted:#b8c0dc; --dim:#9ea8c6; --accent:#86deff; --on-fill:#0a1020;
+}
+html[data-spectrum].ts-light {
+  --sp-back:radial-gradient(ellipse at 6% 97%,#d3edff,transparent 60%),linear-gradient(115deg,#f4f9ff,#edeaff 59%,#fcedf8);
+  --sp-glass:#ffffff90; --sp-tint:#dce6ff; --sp-ink:#294aae;
+  --bg:#eef2ff; --card:#f9faff; --ctl:#e2e6fa; --ctl2:#d8ddf4; --line:#30467d26; --inset:#eceffd;
+  --text:#131a38; --muted:#35415f; --dim:#526084; --accent:#354fae; --on-fill:#fff;
+}
+html[data-spectrum] body { background:var(--sp-back); color:var(--text) }
+html[data-spectrum]:root{
+  --t1:var(--text);--t2:var(--muted);--t3:var(--dim);--hair:var(--line);--xz:var(--accent);--xz-soft:var(--sp-tint);--xz-ink:var(--sp-ink);
+  --mu:var(--accent);--mu-soft:var(--sp-tint);--mu-ink:var(--sp-ink);--sv:var(--accent);--sv-soft:var(--sp-tint);--sv-ink:var(--sp-ink);
+  --sel:var(--accent);--sel-soft:var(--sp-tint);--sel-ink:var(--sp-ink);--solid:var(--text);--solid-ink:var(--bg);--knob:var(--accent);--fill:var(--sp-tint);
+}
+html[data-spectrum] body :is(#settings,#sheet,.sheet,.chat,.app,.set-body,.chat-empty,.base,.alarms,.chat-top,.sheet-bar,.set-nav){background:var(--sp-back);color:var(--text);border-color:var(--line)}
+html[data-spectrum] body :is(.set-body,.sheet-bar,.chat-top,.set-nav,.panel){background:transparent}
+html[data-spectrum] body :is(.card,.grp,.box,.fact,.al,.set-nav button,.chip,.seg,.bt,.opts,.model-pill,.chat-send,.base-dock,.tile){border-color:var(--line);border-radius:22px}
+html[data-spectrum] body :is(.grp,.box,.fact,.al,.card,.chip){background:var(--sp-glass);box-shadow:inset 0 0 0 1px var(--line)}
+html[data-spectrum] body :is(.set-nav button.on,.seg button.on,.chip.on,.model-pill,.back,.close){color:var(--sp-ink);background:var(--sp-tint);border-radius:28px}
+html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill,#tsNotice,#tsMsgCard,#tsMuseActCard){color:var(--text);background:linear-gradient(123deg,#67dbff19,#be85f822),var(--bg);border:1px solid var(--line);box-shadow:0 14px 48px #08092244}
+html[data-spectrum] body :is(#tsVoiceCard,#tsMsgCard,#tsMuseActCard){border-radius:32px}
+html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill) .vp-wave b:nth-child(3n+1){background:#54ccf6}
+html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill) .vp-wave b:nth-child(3n+2){background:#a278f9}
+html[data-spectrum] body :is(#tsVoiceCard,#tsVoicePill) .vp-wave b:nth-child(3n+3){background:#f789be}
+html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background:var(--sp-glass);border-color:var(--line);border-radius:24px}
   `;
   document.head.appendChild(style);
 
@@ -1496,7 +1526,8 @@
   const autoTheme = () => { const n = new Date(), m = n.getHours() * 60 + n.getMinutes(), r = sunMin ? sunMin.rise : 420, s = sunMin ? sunMin.set : 1080; return m >= r && m < s ? 'light' : 'dark'; };
   if (themeMode === 'auto') { uiTheme = autoTheme(); try { localStorage.setItem(THEME_KEY, uiTheme); } catch (e) {} }
   root.classList.toggle('ts-light', uiTheme === 'light');
-  const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode }, origin); } catch (e) {} };
+  let spectrum = false;
+  const sendTheme = (win, origin, kind) => { try { win?.postMessage({ ts: kind, theme: uiTheme, mode: themeMode, spectrum }, origin); } catch (e) {} };
   function broadcastTheme() {
     sendTheme(frame.contentWindow, HOME, 'home');
     for (const v of subEntries.values()) sendTheme(v.frame.contentWindow, v.origin, 'sub');
@@ -1720,6 +1751,14 @@
     const d = e.data;
     if (!d || d.ts !== 'home') return;
     if (d.ready) { homeOk = true; lastHomeVis = null; if (typeof window.__tsSaverHold === 'function') window.__tsSaverHold({}); noticeKey = ''; lastSrvBadgeSig = ''; srvBadgeEtag = ''; clearTimeout(readyTimer); clearTimeout(bootRetryTimer); apply(); scheduleIdlePrewarm(); pollServerBadge(); return; }
+    if (d.cmd === 'homeTheme' && typeof d.spectrum === 'boolean') {
+      if (spectrum !== d.spectrum) {
+        spectrum = d.spectrum;
+        root.toggleAttribute('data-spectrum', spectrum);
+        broadcastTheme();
+      }
+      return;
+    }
     if (d.cmd === 'xiaozhiPrewarm') {
       if (!isBusy() && !document.body.classList.contains('ringing')) {
         const u = window.__tsUi;
@@ -1743,6 +1782,10 @@
       window.__tsBuddyFeed(d.buddyFeed);
     } else if (d.ts === 'home' && d.saverHold && typeof window.__tsSaverHold === 'function') {
       window.__tsSaverHold(d.saverHold);
+    } else if (d.cmd === 'rotateHome' && window.__tsOrient) {
+      const { cur, seen } = window.__tsOrient.get();
+      const toPortrait = cur === 'l';
+      window.__tsOrient.setMode(toPortrait === (seen !== 'l') ? 'auto' : (toPortrait ? 'portrait' : 'landscape'));
     } else if (d.cmd === 'sun') {
       setSun(d.rise, d.set);
     } else if (d.cmd === 'inboxAck' && typeof d.id === 'string') {

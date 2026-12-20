@@ -17,12 +17,15 @@ case "${ROTATION:-normal}" in
     *)          TRANSFORM=normal ;;
 esac
 
+# Start composing earlier on the View's 60 Hz DSI output. With the default
+# 7 ms window, a translucent player layer frequently misses the next scan.
 CFG="${XDG_RUNTIME_DIR:-/tmp}/thinksmart-weston.ini"
 # idle-time=0: Weston must never blank the panel itself (DRM Off is unrecoverable here);
 # idle-blanker dims the backlight instead.
 cat > "${CFG}.tmp.$$" <<EOF
 [core]
 shell=kiosk-shell.so
+repaint-window=15
 idle-time=0
 require-input=false
 

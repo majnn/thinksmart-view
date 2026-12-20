@@ -1,0 +1,1348 @@
+/* 光谱。画板使用 1280 × 800 / 800 × 1280 逻辑像素。 */
+#tsSpectrum {
+  display: none;
+}
+html[data-home-theme='spectrum'] #tsSpectrum {
+  display: block;
+  position: fixed;
+  inset: 0;
+  contain: strict;
+  overflow: hidden;
+  z-index: 1;
+}
+html[data-home-theme='spectrum'] .wrap {
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 2;
+}
+html[data-home-theme='spectrum'] #wIcon * {
+  animation: none !important;
+}
+#tsSpectrum [hidden] {
+  display: none !important;
+}
+#tsSpectrum .waveview {
+  font:
+    400 24px/1.25 'Helvetica Neue',
+    Arial,
+    'PingFang SC',
+    'Noto Sans CJK SC',
+    sans-serif;
+  position: absolute;
+  transform-origin: top left;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+}
+#tsSpectrum .scene {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+#tsSpectrum button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  color: inherit;
+}
+#tsSpectrum button:active {
+  opacity: 0.65;
+}
+#tsSpectrum .ic {
+  justify-content: center;
+  min-height: 56px;
+}
+#tsSpectrum svg {
+  flex: none;
+  display: block;
+}
+#tsSpectrum .waveview {
+  --paper: #f5f6ff;
+  --ink: #121a37;
+  --sub: #495673;
+  --rule: #18224a25;
+  --pale: #e0e7fa;
+  --blue: #3452b1;
+  --red: #a23b7a;
+  --wash: #dae0f2;
+  --brt: #4e5fd5;
+  --ever: #257980;
+  background: linear-gradient(116deg, #f4f9ff, #f0ecff 76%, #fceefa);
+  color-scheme: light;
+}
+#tsSpectrum .waveview.nite {
+  --paper: #0a0e22;
+  --ink: #f6f6ff;
+  --sub: #b1b7d8;
+  --rule: #c8dbfa29;
+  --pale: #1d2343;
+  --blue: #86deff;
+  --red: #ffa3cd;
+  --wash: #222844;
+  --brt: #c0a2ff;
+  --ever: #9cf2ec;
+  background:
+    radial-gradient(ellipse at 96% 1%, #2c183d 0%, transparent 60%),
+    radial-gradient(ellipse at 16% 98%, #0e2854 0%, transparent 65%), #07091a;
+  color-scheme: dark;
+}
+#tsSpectrum .waveview {
+  --h1: 187, 226, 255;
+  --h2: 179, 150, 255;
+  --h3: 255, 150, 185;
+  --soft: #0a0f2044;
+  --bg: linear-gradient(117deg, #eef8ff 4%, #eae8ff 49%, #fff3fb 99%);
+  --accentlight: #3952ad;
+  --ghost: #1014310f;
+  --glow: #032f68;
+  --wline: #35405e;
+  --weak: #34415d;
+  --strong: #131b36;
+  background: var(--bg);
+  isolation: isolate;
+}
+#tsSpectrum .waveview.nite {
+  --soft: #fff7;
+  --bg: linear-gradient(112deg, #070b18, #0a0a1b 51%, #090818);
+  --accentlight: #96e6fa;
+  --ghost: #fafaff10;
+  --glow: #c2eaff;
+  --wline: #f3ecff;
+  --weak: #b1b8d4;
+  --strong: #f7f6ff;
+}
+#tsSpectrum .waveview .scene {
+  background:
+    radial-gradient(ellipse at 80% 49%, rgba(var(--h2), 0.24), transparent 47%),
+    radial-gradient(ellipse at 39% 79%, rgba(var(--h1), 0.18), transparent 58%);
+}
+#tsSpectrum .waveview.nite .scene {
+  background:
+    radial-gradient(ellipse at 76% 53%, rgba(var(--h2), 0.135), transparent 50%),
+    radial-gradient(ellipse at 7% 15%, rgba(var(--h1), 0.091), transparent 46%),
+    radial-gradient(ellipse at 80% 110%, rgba(var(--h3), 0.082), transparent 50%);
+}
+#tsSpectrum .waveview .ui {
+  color: var(--strong);
+}
+#tsSpectrum .waveview .field {
+  position: absolute;
+  display: block;
+  pointer-events: none;
+  max-width: none;
+}
+#tsSpectrum .waveview .l-top {
+  position: absolute;
+  inset: 37px 57px auto 67px;
+  display: flex;
+  align-items: center;
+  gap: 21px;
+  height: 61px;
+  z-index: 3;
+}
+#tsSpectrum .waveview .l-top .ic {
+  width: 56px;
+  height: 56px;
+}
+#tsSpectrum .waveview .l-logo {
+  display: flex;
+  align-items: center;
+  gap: 15px;
+  font-size: 25px;
+  letter-spacing: 0.01em;
+  font-weight: 510;
+}
+#tsSpectrum .waveview .l-top .tem {
+  font-size: 26px;
+  gap: 8px;
+  font-weight: 480;
+}
+#tsSpectrum .waveview .l-top .tm {
+  font-size: 33px;
+  font-weight: 510;
+  letter-spacing: -0.026em;
+}
+#tsSpectrum .waveview .l-detail {
+  position: absolute;
+  left: 78px;
+  top: 155px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  width: 530px;
+  gap: 22px;
+}
+#tsSpectrum .waveview .l-art {
+  border-radius: 17px;
+  overflow: hidden;
+  box-shadow: 0 6px 24px #03071933;
+  flex: none;
+  height: 89px;
+  width: 89px;
+}
+#tsSpectrum .waveview .l-detail .artist {
+  letter-spacing: 0.02em;
+  font-size: 27px;
+  color: var(--weak);
+  text-align: left;
+}
+#tsSpectrum .waveview .l-detail .artist small {
+  color: var(--weak);
+  font-size: 20px;
+}
+#tsSpectrum .waveview .l-title {
+  font-size: 84px;
+  letter-spacing: -0.035em;
+  font-weight: 580;
+  line-height: 1.21;
+  white-space: nowrap;
+  display: block;
+  max-width: 100%;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  margin: 3px 0 15px -3px;
+}
+#tsSpectrum .waveview .l-word {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  font-size: 32px;
+  color: var(--strong);
+  font-weight: 480;
+  letter-spacing: 0.025em;
+  gap: 15px;
+  white-space: nowrap;
+}
+#tsSpectrum .waveview .l-word small {
+  font-size: 26px;
+  color: var(--weak);
+}
+#tsSpectrum .waveview .tapring {
+  position: absolute;
+  top: 115px;
+  right: 78px;
+  width: 520px;
+  height: 440px;
+  border-radius: 50%;
+  touch-action: none;
+}
+#tsSpectrum .waveview .foot {
+  position: absolute;
+  inset: auto 68px 43px;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  gap: 29px;
+}
+#tsSpectrum .waveview .trackline {
+  display: flex;
+  align-items: center;
+  gap: 25px;
+  width: 100%;
+  height: 66px;
+  color: var(--weak);
+}
+#tsSpectrum .waveview .trackline time {
+  font:
+    460 22px/1 Arial,
+    sans-serif;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.025em;
+}
+#tsSpectrum .waveview .band {
+  position: relative;
+  flex: 1;
+  height: 64px;
+  isolation: isolate;
+}
+#tsSpectrum .waveview .bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  pointer-events: none;
+}
+#tsSpectrum .waveview .bars i {
+  display: block;
+  width: 3px;
+  border-radius: 5px;
+  background-color: var(--wline);
+  opacity: 0.25;
+}
+#tsSpectrum .waveview .bars i.done {
+  background-color: var(--barh);
+  opacity: 1;
+}
+#tsSpectrum .waveview .band input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  min-height: 60px;
+  touch-action: none;
+  z-index: 3;
+}
+#tsSpectrum .waveview .band:focus-within {
+  outline: 1.7px solid #93dfffaa;
+  outline-offset: 7px;
+  border-radius: 15px;
+}
+#tsSpectrum .seek-hint {
+  position: absolute;
+  left: var(--percent);
+  bottom: calc(100% + 6px);
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: #11162c;
+  border-radius: 16px;
+  padding: 7px 15px;
+  font: 600 24px/1.1 Arial, sans-serif;
+  pointer-events: none;
+}
+#tsSpectrum .waveview:not(.nite) .seek-hint {
+  color: #fff;
+}
+#tsSpectrum .waveview .cursor {
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  width: 4px;
+  left: var(--percent);
+  border-radius: 4px;
+  background: var(--ink);
+  box-shadow: 0 0 13px var(--glow);
+  pointer-events: none;
+}
+#tsSpectrum .waveview .transport {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  align-items: center;
+  gap: 20px;
+  height: 113px;
+}
+#tsSpectrum .waveview .playgroup {
+  display: flex;
+  align-items: center;
+  gap: 34px;
+}
+#tsSpectrum .waveview .playgroup .l-main {
+  width: 106px;
+  height: 106px;
+  border-radius: 100%;
+  color: var(--paper);
+  background: var(--ink);
+  box-shadow: 0 3px 25px #bdd8ff16;
+}
+#tsSpectrum .waveview .playgroup .ic:not(.l-main) {
+  height: 70px;
+  width: 70px;
+}
+#tsSpectrum .waveview .l-favorite svg path {
+  fill: #ff8fb8;
+  stroke: #ff8fb8;
+}
+#tsSpectrum .waveview .desktools {
+  display: flex;
+  align-items: center;
+  gap: 17px;
+  justify-content: flex-start;
+}
+#tsSpectrum .waveview .desktools .ic {
+  width: 61px;
+  height: 61px;
+}
+#tsSpectrum .waveview .l-volume {
+  width: 230px;
+  justify-self: end;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+#tsSpectrum .waveview .l-volume input {
+  height: 48px;
+  touch-action: none;
+  flex: 1;
+  --blue: var(--ink);
+  --rule: var(--soft);
+}
+#tsSpectrum .waveview .l-volume .ic {
+  width: 42px;
+}
+#tsSpectrum .waveview .l-volume span {
+  width: 37px;
+  font-size: 21px;
+  color: var(--weak);
+  text-align: right;
+}
+#tsSpectrum .waveview .l-volume input::-webkit-slider-runnable-track {
+  height: 6px;
+}
+#tsSpectrum .waveview .l-volume input::-webkit-slider-thumb {
+  height: 18px;
+  width: 18px;
+  margin-top: -6px;
+}
+#tsSpectrum .waveview.tall .l-top {
+  inset: 42px 37px auto;
+  gap: 15px;
+}
+#tsSpectrum .waveview.tall .tapring {
+  top: 117px;
+  left: 108px;
+  width: 587px;
+  height: 525px;
+}
+#tsSpectrum .waveview.tall .l-detail {
+  top: 668px;
+  left: 50px;
+  right: 50px;
+  width: auto;
+  gap: 20px;
+  align-items: center;
+}
+#tsSpectrum .waveview.tall .l-detail .artist {
+  font-size: 25px;
+}
+#tsSpectrum .waveview.tall .l-detail .artist small {
+  font-size: 23px;
+}
+#tsSpectrum .waveview.tall .l-title {
+  font-size: 74px;
+  margin: 0;
+  text-align: center;
+}
+#tsSpectrum .waveview.tall .l-art {
+  width: 65px;
+  height: 65px;
+  border-radius: 12px;
+}
+#tsSpectrum .waveview.tall .l-word {
+  align-items: center;
+  font-size: 33px;
+  gap: 11px;
+}
+#tsSpectrum .waveview.tall .l-word small {
+  font-size: 25px;
+}
+#tsSpectrum .waveview.tall .foot {
+  inset: auto 50px 42px;
+  gap: 18px;
+}
+#tsSpectrum .waveview.tall .transport {
+  grid-template-columns: auto;
+  gap: 10px;
+  height: auto;
+  justify-content: stretch;
+}
+#tsSpectrum .waveview.tall .playgroup {
+  grid-row: 1;
+  grid-column: 1;
+  justify-content: center;
+  gap: 41px;
+}
+#tsSpectrum .waveview.tall .desktools {
+  grid-row: 2;
+  grid-column: 1;
+  gap: 32px;
+}
+#tsSpectrum .waveview.tall .l-volume {
+  grid-row: 2;
+  grid-column: 1;
+  width: 264px;
+  z-index: 1;
+}
+#tsSpectrum .waveview .art-title {
+  font-size: 36px;
+  font-weight: 550;
+}
+#tsSpectrum .waveview .bigclock {
+  font-family: 'Helvetica Neue', Arial, sans-serif;
+  letter-spacing: -0.062em;
+  font-size: 198px;
+  line-height: 1;
+  font-weight: 330;
+  white-space: nowrap;
+}
+#tsSpectrum .waveview .idle-meta {
+  bottom: 48px;
+  left: 67px;
+  right: 67px;
+}
+#tsSpectrum .waveview.tall .idle-meta {
+  left: 43px;
+  right: 43px;
+}
+#tsSpectrum .waveview .ghostbtn {
+  padding: 14px 24px;
+  border: 1.4px solid var(--rule);
+  border-radius: 45px;
+  background: var(--ghost);
+  font-size: 22px;
+}
+#tsSpectrum .waveview .lyricstage {
+  position: absolute;
+  inset: 118px 62px 246px;
+  display: flex;
+  flex-direction: column;
+  gap: 29px;
+  justify-content: center;
+  text-align: center;
+  align-items: center;
+}
+#tsSpectrum .waveview .lyricstage button {
+  font-size: 33px;
+  opacity: 0.69;
+  color: var(--weak);
+}
+#tsSpectrum .waveview .lyricstage button:first-child,
+#tsSpectrum .waveview .lyricstage button:last-child {
+  opacity: 0.42;
+}
+#tsSpectrum .waveview .lyricstage .read {
+  font-size: 55px;
+  font-weight: 600;
+  color: var(--ink);
+  opacity: 1;
+}
+#tsSpectrum .waveview.tall .lyricstage {
+  inset: 186px 33px 347px;
+  gap: 44px;
+}
+#tsSpectrum .waveview.tall .lyricstage .read {
+  font-size: 44px;
+}
+
+#tsSpectrum.sp-covered,
+#tsSpectrum .waveview:not([data-mode='home']) :is(.l-detail, .l-top [data-act='sources']),
+#tsSpectrum [data-mode='home'] .l-top [data-act='home'],
+#tsSpectrum .waveview:not([data-mode='glow']):not([data-mode='home']) .tapring,
+#tsSpectrum .waveview:not([data-mode='lines']) .lyricstage,
+#tsSpectrum .waveview:not([data-mode='adjust']) .sp-adjust,
+#tsSpectrum .waveview:not([data-mode='sources']) .sp-sources,
+#tsSpectrum .waveview:not([data-mode='apps']) .sp-apps,
+#tsSpectrum .waveview:not([data-mode='idle']) :is(.sp-idle, .sp-mini, .sp-messages),
+#tsSpectrum .waveview:not([data-mode='glow']) .foot .ghostbtn,
+#tsSpectrum :is([data-mode='sources'], [data-mode='apps'], [data-mode='adjust'], [data-mode='calendar']) .foot,
+#tsSpectrum :is([data-mode='idle'], [data-mode='glow']) :is(.trackline, .l-volume, .desktools) {
+  display: none;
+}
+#tsSpectrum .sp-space {
+  flex: 1;
+}
+#tsSpectrum .sp-logo {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+#tsSpectrum .sp-logo i {
+  display: block;
+  border-radius: 4px;
+  width: 5px;
+}
+#tsSpectrum .sp-source {
+  overflow: hidden;
+  white-space: nowrap;
+  max-width: 235px;
+  text-overflow: ellipsis;
+}
+#tsSpectrum .tall .sp-source {
+  max-width: 160px;
+}
+#tsSpectrum .tem b {
+  font-weight: 450;
+}
+#tsSpectrum .tem svg {
+  width: 37px;
+  height: 37px;
+}
+#tsSpectrum .tm {
+  padding: 0 7px 0 23px;
+  position: relative;
+  height: 60px;
+}
+#tsSpectrum .tm::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  width: 1px;
+  height: 26px;
+  background: var(--rule);
+}
+#tsSpectrum .sp-unread::after {
+  content: '';
+  position: absolute;
+  width: 12px;
+  height: 12px;
+  top: 4px;
+  right: 2px;
+  border-radius: 50%;
+  background: #ff739b;
+}
+#tsSpectrum .sp-meta {
+  gap: 18px;
+  max-width: 100%;
+  text-align: left;
+}
+#tsSpectrum .l-art {
+  object-fit: cover;
+}
+#tsSpectrum .artist {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+#tsSpectrum :is(.artist span, .artist small, .sp-mini b, .sp-mini span) {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 100%;
+}
+#tsSpectrum .artist span {
+  color: var(--strong);
+}
+#tsSpectrum .tall .artist {
+  flex-direction: row;
+  align-items: center;
+  gap: 16px;
+}
+#tsSpectrum .tall .artist small:not(:empty)::before {
+  content: '·　';
+}
+#tsSpectrum .l-title {
+  margin: 7px 0;
+}
+#tsSpectrum .l-word {
+  margin-top: 5px;
+  width: 100%;
+}
+#tsSpectrum :is(.l-word span, .l-word small, .lyricstage button) {
+  display: block;
+  max-width: 100%;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  text-align: inherit;
+}
+#tsSpectrum .l-word span,
+#tsSpectrum .l-word small {
+  min-height: 1.3em;
+}
+#tsSpectrum .l-word {
+  text-align: left;
+}
+#tsSpectrum .tall .l-word {
+  text-align: center;
+}
+#tsSpectrum .lyricstage button {
+  width: 100%;
+  min-height: 1.38em;
+  flex-shrink: 0;
+}
+#tsSpectrum .tall .lyricstage {
+  gap: 30px;
+}
+#tsSpectrum .lyricstage button:disabled {
+  cursor: default;
+}
+#tsSpectrum .l-volume input {
+  width: 0;
+  min-width: 0;
+  appearance: none;
+  -webkit-appearance: none;
+  margin: 0;
+  background: transparent;
+  cursor: pointer;
+}
+#tsSpectrum .l-volume input::-webkit-slider-runnable-track {
+  border-radius: 20px;
+  background: linear-gradient(to right, var(--ink) var(--fill, 0%), var(--soft) var(--fill, 0%));
+}
+#tsSpectrum .l-volume input::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  background: var(--ink);
+  border-radius: 50%;
+}
+#tsSpectrum .l-volume input::-moz-range-thumb {
+  background: var(--ink);
+  border: 0;
+  border-radius: 50%;
+}
+#tsSpectrum .l-volume input::-moz-range-track {
+  height: 6px;
+  background: var(--soft);
+}
+#tsSpectrum .trackline time {
+  min-width: 56px;
+  text-align: center;
+}
+#tsSpectrum .sp-volume-pop {
+  position: absolute;
+  bottom: 24%;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--ink);
+  color: var(--paper);
+  padding: 16px 34px;
+  border-radius: 30px;
+  pointer-events: none;
+}
+#tsSpectrum [data-mode='glow'] .tapring {
+  inset: 112px 12% 139px;
+  width: auto;
+  height: auto;
+}
+#tsSpectrum .sp-idle {
+  position: absolute;
+  inset: 119px 0 178px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 22px;
+}
+#tsSpectrum .sp-date {
+  font-size: 26px;
+  letter-spacing: 0.075em;
+}
+#tsSpectrum .tall .bigclock {
+  font-size: 182px;
+}
+#tsSpectrum :is([data-mode='glow'], [data-mode='idle']) .transport {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  position: relative;
+  height: 92px;
+}
+#tsSpectrum :is([data-mode='glow'], [data-mode='idle']) .playgroup {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  gap: 10px;
+}
+#tsSpectrum :is([data-mode='glow'], [data-mode='idle']) .l-main {
+  width: 66px;
+  height: 66px;
+}
+#tsSpectrum :is([data-mode='glow'], [data-mode='idle']) .playgroup svg {
+  width: 31px;
+}
+#tsSpectrum .foot .ghostbtn {
+  margin-left: auto;
+}
+#tsSpectrum .sp-mini {
+  flex-direction: column;
+  align-items: flex-start;
+  max-width: 35%;
+  font-size: 22px;
+  color: var(--weak);
+}
+#tsSpectrum .sp-mini b {
+  color: var(--ink);
+  font-size: 34px;
+}
+#tsSpectrum :is(.sp-messages, .sp-link) {
+  color: var(--blue);
+  font-size: 22px;
+}
+#tsSpectrum .tall:is([data-mode='glow'], [data-mode='idle']) .transport {
+  padding-top: 86px;
+  height: 182px;
+}
+#tsSpectrum .tall:is([data-mode='glow'], [data-mode='idle']) .playgroup {
+  top: 0;
+  gap: 42px;
+}
+#tsSpectrum .tall .sp-mini {
+  max-width: 60%;
+}
+#tsSpectrum h2 {
+  font-size: 45px;
+  letter-spacing: -0.025em;
+  font-weight: 600;
+  margin-bottom: 15px;
+}
+#tsSpectrum :is(.sp-adjust, .sp-apps, .sp-sources) {
+  position: absolute;
+  inset: 140px 80px 50px;
+}
+#tsSpectrum .sp-adjust {
+  display: grid;
+  grid-template-columns: 1fr 1.15fr;
+  gap: 60px;
+  align-items: center;
+}
+#tsSpectrum .sp-item {
+  width: 100%;
+  justify-content: space-between;
+  gap: 20px;
+  height: 90px;
+  border-bottom: 1px solid var(--rule);
+  font-size: 26px;
+}
+#tsSpectrum .sp-item span {
+  text-align: left;
+  flex: 1;
+}
+#tsSpectrum .sp-item i {
+  height: 37px;
+  width: 64px;
+  padding: 4px;
+  border-radius: 24px;
+  background: var(--rule);
+}
+#tsSpectrum .sp-item i::after {
+  content: '';
+  display: block;
+  width: 29px;
+  height: 29px;
+  border-radius: 50%;
+  background: var(--strong);
+}
+#tsSpectrum .sp-item[aria-checked='true'] i {
+  background: var(--blue);
+}
+#tsSpectrum .sp-item[aria-checked='true'] i::after {
+  background: var(--paper);
+  transform: translateX(27px);
+}
+#tsSpectrum .sp-adjust .l-volume {
+  width: 100%;
+  height: 85px;
+  gap: 17px;
+}
+#tsSpectrum .sp-adjust .l-volume input::-webkit-slider-thumb {
+  width: 25px;
+  height: 25px;
+  margin-top: -9px;
+}
+#tsSpectrum .sp-palettes {
+  display: flex;
+  justify-content: space-between;
+  padding: 34px 0;
+}
+#tsSpectrum .sp-palettes button {
+  width: 61px;
+  height: 61px;
+  border-radius: 100%;
+}
+#tsSpectrum .sp-palettes button[aria-pressed='true'] {
+  outline: 2px solid var(--strong);
+  outline-offset: 6px;
+}
+#tsSpectrum .sp-link {
+  width: 100%;
+  height: 83px;
+}
+#tsSpectrum .sp-sources {
+  top: 180px;
+}
+#tsSpectrum .sp-sources div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 14px 52px;
+  margin-top: 44px;
+}
+#tsSpectrum .sp-sources .sp-item {
+  border: none;
+  padding: 0 32px;
+  border-radius: 26px;
+  background: var(--ghost);
+  height: 108px;
+}
+#tsSpectrum .tall .sp-sources div,
+#tsSpectrum .tall .sp-adjust {
+  grid-template-columns: 1fr;
+  gap: 22px;
+}
+html[data-sp-pane='calendar'] .wrap #calCard {
+  display: flex;
+  position: fixed;
+  inset: 20% 12% 8%;
+  visibility: visible;
+  pointer-events: auto;
+  border: 1px solid var(--line);
+  padding: 30px 42px;
+}
+html[data-sp-pane='calendar'] .wrap #calCard .cal-head {
+  margin-bottom: 20px;
+}
+@media (orientation: portrait) {
+  html[data-sp-pane='calendar'] .wrap #calCard {
+    inset: 20% 5% 20%;
+    padding: 25px;
+  }
+}
+
+#tsSpectrum .waveview .sp-adjust .l-volume {
+  width: 100%;
+}
+#tsSpectrum .waveview.nite {
+  background: var(--bg);
+}
+#tsSpectrum .sp-apps {
+  inset: 125px 58px 30px;
+  display: flex;
+  flex-direction: column;
+}
+#tsSpectrum .sp-apps h2 {
+  display: none;
+}
+#tsSpectrum .sp-groups {
+  display: flex;
+  align-items: center;
+  gap: 42px;
+  border-bottom: 1px solid var(--rule);
+}
+#tsSpectrum .sp-groups button {
+  font-size: 23px;
+  letter-spacing: 0.025em;
+  padding: 12px 0 19px;
+  color: var(--weak);
+}
+#tsSpectrum .sp-groups [aria-pressed='true'] {
+  color: var(--strong);
+  background: linear-gradient(100deg, #59dbfe, #fb83c3) center bottom/100% 4px no-repeat;
+}
+#tsSpectrum .sp-grid {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  grid-auto-rows: 33.333%;
+  overflow: auto;
+  align-content: start;
+  padding-top: 6px;
+}
+#tsSpectrum .sp-tile {
+  flex-direction: column;
+  font-size: 23px;
+  gap: 15px;
+  letter-spacing: 0.025em;
+}
+#tsSpectrum .sp-tile span {
+  display: grid;
+  place-items: center;
+  border-radius: 28px;
+  position: relative;
+  width: 84px;
+  height: 84px;
+  background: var(--ghost);
+  color: var(--blue);
+}
+#tsSpectrum .sp-tile span svg {
+  width: 41px;
+  height: 41px;
+  stroke-width: 1.75;
+}
+#tsSpectrum .sp-tile em {
+  position: absolute;
+  top: -5px;
+  left: 72%;
+  background: var(--ink);
+  color: var(--paper);
+  font-size: 16px;
+  padding: 4px 10px;
+  font-style: normal;
+  border-radius: 22px;
+  white-space: nowrap;
+}
+#tsSpectrum .sp-tile:nth-child(3n + 2) span {
+  color: var(--red);
+}
+#tsSpectrum .sp-tile:nth-child(3n) span {
+  color: var(--ever);
+}
+#tsSpectrum .tall .sp-grid {
+  grid-template-columns: repeat(3, 1fr);
+  grid-auto-rows: 25%;
+  padding-top: 22px;
+}
+#tsSpectrum .tall .sp-apps {
+  inset: 145px 48px 70px;
+}
+#tsSpectrum .tall .sp-tile span {
+  width: 103px;
+  height: 103px;
+  border-radius: 32px;
+}
+#tsSpectrum .tall .sp-tile span svg {
+  width: 48px;
+  height: 48px;
+}
+#tsSpectrum .tall .sp-tile {
+  font-size: 26px;
+}
+#tsSpectrum .tall .sp-groups {
+  justify-content: space-between;
+  gap: 12px;
+}
+#tsSpectrum .sp-grid::-webkit-scrollbar {
+  display: none;
+}
+#tsSpectrum .l-top button {
+  min-height: 54px;
+}
+#tsSpectrum .tall .l-top {
+  gap: 12px;
+}
+#tsSpectrum .tall .l-top .l-logo {
+  gap: 12px;
+}
+html[data-home-theme='spectrum'] {
+  --bg: #0a0d20;
+  --card: #151a32;
+  --ctl: #202743;
+  --ctl2: #2a3356;
+  --line: #bdc6ff28;
+  --line2: #bac7ff49;
+  --inset: #10142b;
+  --t1: #f6f6ff;
+  --t2: #bec5e1;
+  --t3: #a0a8cc;
+  --t4: #a2a9ca;
+  --sp-glass: #c2d0ff0c;
+  --sp-accent: #86deff;
+  --sp-contrast: #0a1020;
+  --sp-back:
+    radial-gradient(ellipse at 96% 0%, #30183e 0%, transparent 61%),
+    radial-gradient(ellipse at 12% 98%, #11294d 0%, transparent 66%), #080a1a;
+  --sp-ribbon: linear-gradient(105deg, #48dfff, #5885ff 33%, #b084fa 66%, #fc8da7);
+  --xz: #bdaaff;
+  --mu: #89dfff;
+  --mu-soft: #182b49;
+  --mu-ink: #a1e5ff;
+  --mu-line: #548ba0;
+  --mu-line-dim: #30506d;
+  --fo: #ffaccd;
+  --fo-soft: #39203e;
+  --fo-ink: #ffb4db;
+  --ms: #ad9cff;
+  --ms-soft: #282348;
+  --ms-ink: #d4c6ff;
+  --sv: #86deff;
+  --sv-soft: #142940;
+  --sv-ink: #97e3ff;
+  --today: #88e0ff;
+  --run-bg: #0a0d20;
+  --toast-bg: #292945;
+  --toast-fg: #fafaff;
+}
+html[data-home-theme='spectrum'][data-theme='light'] {
+  --bg: #eef2ff;
+  --card: #f9faff;
+  --ctl: #e2e6fa;
+  --ctl2: #d8ddf4;
+  --line: #30467d26;
+  --line2: #30467d47;
+  --inset: #eceffd;
+  --t1: #131a38;
+  --t2: #35415f;
+  --t3: #526084;
+  --t4: #5e6a8a;
+  --sp-accent: #354fae;
+  --sp-glass: #ffffff90;
+  --sp-contrast: #fff;
+  --sp-back:
+    radial-gradient(ellipse at 6% 97%, #d3edff 0%, transparent 60%),
+    linear-gradient(115deg, #f4f9ff, #edeaff 59%, #fcedf8);
+  --xz: #6351c3;
+  --mu: #3854ac;
+  --mu-soft: #e1e9ff;
+  --mu-ink: #2349a6;
+  --mu-line: #697cbd;
+  --mu-line-dim: #c1ceed;
+  --fo: #a73371;
+  --fo-soft: #fae2f0;
+  --fo-ink: #8c275f;
+  --ms: #654bae;
+  --ms-soft: #ebe5ff;
+  --ms-ink: #5939a1;
+  --sv: #3551ae;
+  --sv-soft: #dce6ff;
+  --sv-ink: #2348a1;
+  --today: #3551ae;
+  --run-bg: #e8edff;
+  --toast-bg: #212742;
+  --toast-fg: #fff;
+}
+html[data-home-theme='spectrum'] body {
+  background: var(--sp-back);
+}
+html[data-home-theme='spectrum']
+  body
+  :is(#cpage, #wpage, #toolPage, #musePage, #tpage:not([data-view='night']), #modal.msg-page, .tp-run) {
+  background: var(--sp-back);
+  color: var(--t1);
+}
+html[data-home-theme='spectrum']
+  body
+  :is(.tp-head, .cp-head, .wp-head, .mp-head, .mp-top, .muse-head, .tl-head, .tl-subbar) {
+  background: transparent;
+  border-color: var(--line);
+}
+html[data-home-theme='spectrum']
+  body
+  :is(.tp-home, .wp-ref, .tp-mode, .cp-tabs, .wp-cities, .tl-subpill, .mp-tabs, .tp-tab, .tl-seg) {
+  border-radius: 40px;
+  background: var(--sp-glass);
+  color: var(--t2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+html[data-home-theme='spectrum']
+  body
+  :is(
+    .tp-card,
+    .wp-card,
+    .cp-empty,
+    .cp-hero,
+    .tl-card,
+    .mp-card,
+    .muse-card,
+    .mp-row,
+    .tl-fill,
+    .mp-list,
+    .mp-body,
+    .mlist,
+    .amb-card,
+    .mp-box,
+    .al-row,
+    .ck-row,
+    .al-card,
+    .msg-bubble,
+    .muse-bind,
+    .dc-kb-card,
+    #calCard
+  ) {
+  background: var(--sp-glass);
+  border-color: var(--line);
+  border-radius: 26px;
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+html[data-home-theme='spectrum'] body :is(.wp-hero, .cp-hero, .amb-preview, .tr-in, .muse-hero) {
+  background:
+    radial-gradient(ellipse at 78% 0%, #b266ff30, transparent 64%),
+    linear-gradient(110deg, #47ccf41f, transparent), var(--sp-glass);
+}
+html[data-home-theme='spectrum'] body :is(.wp-hero, .cp-hero) {
+  position: relative;
+  overflow: hidden;
+}
+html[data-home-theme='spectrum'] body :is(.wp-hero, .cp-hero)::after {
+  content: '';
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: var(--sp-ribbon);
+  pointer-events: none;
+}
+html[data-home-theme='spectrum'] body :is(.wp-dbar i, .tl-prog i) {
+  background: var(--sp-ribbon);
+}
+html[data-home-theme='spectrum']
+  body
+  :is(
+    .tp-tab,
+    .tp-md,
+    .wp-ctab,
+    .mp-tab,
+    .tl-seg-b,
+    .cp-tab,
+    .tl-subpill,
+    .tl-tab,
+    .cp-tpl-go,
+    .tp-pm,
+    .ta-sleep,
+    .amb-rec,
+    .ck-ttab,
+    .cd-pick
+  ) {
+  border-radius: 32px;
+}
+html[data-home-theme='spectrum']
+  body
+  :is(
+    .tp-tab,
+    .tp-md,
+    .wp-ctab,
+    .mp-tab,
+    .cp-tab,
+    .tl-seg-b,
+    .tl-subpill,
+    .tl-tab,
+    .ck-ttab,
+    .mp-mode,
+    .ta-sc,
+    .ta-pill,
+    .amb-card,
+    .amb-rec
+  ).on {
+  background: var(--sv-soft);
+  color: var(--sv-ink);
+  border-color: var(--sp-accent);
+  box-shadow: inset 0 0 0 1px var(--sp-accent);
+}
+html[data-home-theme='spectrum']
+  body
+  :is(.cp-add, .tp-go, .sp-go, .ta-play:not(.stop), .amb-play:not(.stop), .mp-add, .dc-go-btn) {
+  background: var(--t1);
+  color: var(--bg);
+  border-radius: 60px;
+  border-color: transparent;
+  box-shadow: none;
+}
+html[data-home-theme='spectrum'] body #modal:not(.msg-page) {
+  border-radius: 32px;
+  background: linear-gradient(125deg, #8c9afa13, transparent 62%), var(--card);
+  border: 1px solid var(--line);
+  color: var(--t1);
+  box-shadow: 0 28px 110px #04051949;
+}
+html[data-home-theme='spectrum'] body #shade {
+  background: #05071b99;
+}
+html[data-home-theme='spectrum']
+  body
+  :is(
+    .mp-input,
+    .mp-compose,
+    .mp-toolbar,
+    .mp-card,
+    .ck-card,
+    .pf-menu,
+    .pf-panel,
+    .muse-toolbar,
+    .muse-composer,
+    .tl-kb,
+    .calc-sheet,
+    .mp-bubble,
+    .mu-bubble
+  ) {
+  border-color: var(--line);
+  background: var(--card);
+  color: var(--t1);
+}
+html[data-home-theme='spectrum'] body :is(.pf-top, .pf-bottom) {
+  background: linear-gradient(135deg, #0a1025be, #241634be);
+  color: #fafaff;
+}
+html[data-home-theme='spectrum'] body #calcGrid {
+  --c-bg: var(--card);
+  --c-lcd-bg: var(--inset);
+  --c-border: var(--line);
+  --c-shadow: none;
+  --c-tape-bg: var(--sp-glass);
+  --c-item-bg: var(--ctl);
+  --c-item-act: var(--ctl2);
+  --c-ink: var(--t1);
+  --c-sub: var(--t2);
+  --c-chip-bg: var(--ctl);
+  --c-fn-bg: var(--sp-glass);
+  --c-fn-fg: var(--t2);
+  --c-fn-ring: var(--line);
+  --c-fn-press: var(--ctl2);
+  --c-num-bg: var(--ctl);
+  --c-num-fg: var(--t1);
+  --c-num-ring: var(--line);
+  --c-util-bg: var(--ms-soft);
+  --c-util-fg: var(--ms-ink);
+  --c-op-bg: var(--sv);
+  --c-op-fg: var(--bg);
+  --c-op-press: var(--sv-ink);
+  --c-op-wait-bg: var(--t1);
+  --c-op-wait-fg: var(--bg);
+  --c-acc: var(--sv);
+  --c-acc-fg: var(--sv-ink);
+  --c-acc-soft: var(--sv-soft);
+}
+html[data-home-theme='spectrum'] #calcGrid button {
+  border-radius: 24px;
+}
+html[data-home-theme='spectrum'] #calCard .day.today {
+  background: var(--sv);
+  color: var(--bg);
+}
+
+/* 光带只在信息层后方，保留天气图表的数据线色和相框原图。 */
+html[data-home-theme='spectrum'] body .wp-hero::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 4px;
+  height: 132px;
+  opacity: 0.34;
+  pointer-events: none;
+  background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 520 136' preserveAspectRatio='none'%3E%3Cdefs%3E%3ClinearGradient id='sky'%3E%3Cstop stop-color='%234fe3ff'/%3E%3Cstop offset='.42' stop-color='%236492ff'/%3E%3Cstop offset='.7' stop-color='%23df70ff'/%3E%3Cstop offset='1' stop-color='%23ffac87'/%3E%3C/linearGradient%3E%3C/defs%3E%3Cg fill='url(%23sky)'%3E%3Cpath d='M0 114C108 126 130 50 214 89S343 110 398 102S482 115 520 86Q497 132 401 110C335 95 270 160 185 96Q138 64 0 114'/%3E%3Cpath opacity='.65' d='M0 116Q42 92 120 115T265 101C298 81 329 48 363 76S456 136 520 114Q453 137 374 86C324 55 285 126 211 129S51 91 0 116'/%3E%3C/g%3E%3C/svg%3E")
+    center/100% 100% no-repeat;
+}
+html[data-home-theme='spectrum'] .wp-hero .wp-now {
+  position: relative;
+}
+html[data-home-theme='spectrum'] body #musePage {
+  --muse: var(--ms);
+  --muse2: var(--sv);
+  --muse-soft: var(--ms-soft);
+  --muse-line: var(--line2);
+}
+html[data-home-theme='spectrum']
+  body
+  #musePage
+  :is(.ms-side, .ms-empty, .ms-item:not(.user), .ms-compose, .ms-q, .ms-ref, .ms-call:not(.active)) {
+  background: var(--sp-glass);
+  border-color: var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+html[data-home-theme='spectrum'] body #musePage .ms-inp {
+  border-radius: 32px;
+  background: var(--inset);
+}
+html[data-home-theme='spectrum'] body #musePage :is(.ms-ref, .ms-call, .ms-send, .ms-q) {
+  border-radius: 32px;
+}
+html[data-home-theme='spectrum'] body #musePage .ms-orb-ring {
+  background: var(--sp-ribbon);
+}
+html[data-home-theme='spectrum'] body #photoFramePage .pf-btn {
+  border-radius: 34px;
+}
+html[data-home-theme='spectrum'] body #photoFramePage .pf-btn.on {
+  background: #244665;
+  color: #a6eaff;
+}
+html[data-home-theme='spectrum'] body #photoFramePage .pf-empty {
+  background:
+    radial-gradient(ellipse at 90% 0%, #351c43, transparent 64%),
+    radial-gradient(ellipse at 7% 90%, #10294b, transparent 66%), #07091c;
+}
+html[data-home-theme='spectrum'] body :is(.tl-tabs, .tp-mode, .cp-tabs, .wp-cities) {
+  box-shadow: none;
+  background: transparent;
+}
+html[data-home-theme='spectrum'] body :is(.tl-tabs, .tp-mode, .cp-tabs, .wp-cities) button.on {
+  border-radius: 0;
+  background: var(--sp-ribbon) center bottom/100% 4px no-repeat;
+  color: var(--t1);
+  box-shadow: none;
+  border-color: transparent;
+}
+html[data-home-theme='spectrum'] body :is(.tp-home, .wp-ref) {
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+  color: var(--t1);
+}
+html[data-home-theme='spectrum'] body :is(.mp-head, .tp-head, .wp-head, .cp-head, .ms-head) {
+  border-bottom: 1px solid var(--line);
+}
+@media (prefers-reduced-motion: reduce) {
+  #tsSpectrum * {
+    animation: none !important;
+    transition: none !important;
+  }
+}

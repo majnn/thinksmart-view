@@ -14,6 +14,10 @@ screen's dock and take no room; at least one button always stays.
 """
 from __future__ import annotations
 
+import json
+import os
+import stat
+import time
 from typing import Any
 
 DEFAULT_THEME_ID = 'classic'
@@ -81,9 +85,45 @@ HOME_THEMES_CATALOG: tuple[dict[str, Any], ...] = (
         },
         'dock_slots': _SHARED_DOCK_SLOTS,
     },
+    {
+        'id': 'spectrum',
+        'name': '光谱',
+        'en_name': 'Spectrum',
+        'version': '1.0',
+        'badge': '新主题',
+        'summary': '让桌面音响的光环跟着音乐起伏。点光环沉浸听歌，点歌名看逐句歌词，点时间变成桌钟。右上角打开全部应用。',
+        'tags': ('实时频谱', '六套光色', '全屏歌词', '沉浸桌钟', '横竖屏自适应'),
+        'preview_style': 'spectrum',
+        'capabilities': {'dock_order': True},
+        'dock_slots': tuple(dict(s, plugin_dep='qqmusic') if s['id'] == 'music' else s
+                            for s in _SHARED_DOCK_SLOTS),
+        'app_extras': ('weather', 'calendar'),
+    },
 )
 
 _THEME_MAP: dict[str, dict[str, Any]] = {t['id']: t for t in HOME_THEMES_CATALOG}
+
+
+_spectrum_cache = (0.0, False)
+
+
+def spectrum_active() -> bool:
+    """For standalone pages which do not receive the kiosk theme broadcast."""
+    global _spectrum_cache
+    now = time.monotonic()
+    if now < _spectrum_cache[0]:
+        return _spectrum_cache[1]
+    active = False
+    try:
+        fd = os.open('/var/lib/thinksmart-home/config.json', os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, 'rb') as cfg:
+            if stat.S_ISREG(os.fstat(fd).st_mode):
+                raw = json.loads(cfg.read(1024 * 1024))
+                active = isinstance(raw, dict) and raw.get('active_theme') == 'spectrum'
+    except (OSError, ValueError, RecursionError):
+        pass
+    _spectrum_cache = now + 1.5, active
+    return active
 
 
 def list_theme_ids() -> tuple[str, ...]:
@@ -270,6 +310,8 @@ def build_admin_themes_response(
             'is_default_order': cur_order == defaults,
             'dock_hidden': cur_hidden,
             'dock_slots': ordered_slots,
+            **({'app_extras': [pid for pid in tdef['app_extras'] if _plugin_on(plugin_flags, pid)]}
+               if 'app_extras' in tdef else {}),
             **({
                 'backdrop': normalize_backdrop(tid, st['themes'][tid].get('backdrop')),
                 'backdrops': [{'id': str(b['id']), 'title': str(b['title']), 'desc': str(b.get('desc') or '')} for b in tdef_bd],

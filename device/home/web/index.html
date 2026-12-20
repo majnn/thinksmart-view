@@ -2121,6 +2121,7 @@ body.paused .pf-page * { animation-play-state: paused !important; }
 }
 
 </style>
+<link rel="stylesheet" href="/spectrum.css">
 </head>
 <body class="dock-one">
 <svg width="0" height="0" style="position:absolute;overflow:hidden;pointer-events:none" aria-hidden="true">
@@ -2535,7 +2536,7 @@ function syncSaverHold() {
   const night = typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night';
   const photo = typeof pfOpen === 'function' && pfOpen();
   const photoHeld = visible && !document.hidden && photo;
-  const gallery = visible && !document.hidden && !photo && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()));
+  const gallery = visible && !document.hidden && !photo && ((typeof tsGalleryHoldsSaver === 'function' && tsGalleryHoldsSaver()) || (typeof tsBuddyHoldsSaver === 'function' && tsBuddyHoldsSaver()) || (typeof tsSpectrumHoldsSaver === 'function' && tsSpectrumHoldsSaver()));
   const sig = `${focus ? 1 : 0}|${night ? 1 : 0}|${photoHeld ? 1 : 0}|${gallery ? 1 : 0}`;
   if (sig === lastSaverHoldSig) return;
   lastSaverHoldSig = sig;
@@ -2580,6 +2581,11 @@ function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add
 /* ---------- clock ---------- */
 const WEEK = ['星期日', '星期一', '星期二', '星期三', '星期四', '星期五', '星期六'];
 let clockT = 0, lastClockMin = -1, lastDay = '', lastHH = '', lastMM = '', hhEl = null, mmEl = null;
+function refreshHomeThemes() {
+  if (typeof tsGalleryOnState === 'function') tsGalleryOnState();
+  if (typeof tsBuddyOnState === 'function') tsBuddyOnState();
+  if (typeof tsSpectrumOnState === 'function') tsSpectrumOnState();
+}
 function tickClock() {
   const d = new Date(), hh = pad(d.getHours()), mm = pad(d.getMinutes()), t = $('time');
   lastClockMin = Math.floor(d.getTime() / 60000);
@@ -2595,6 +2601,8 @@ function tickClock() {
   if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'night') renderNight();
   if (typeof tpOpen === 'function' && tpOpen() && $('tpage').dataset.view === 'setup' && $('tpage').dataset.mode === 'sleep') setText($('spEnd'), spSummary());
   renderSunBand();
+  if (st) renderUpNext();
+  refreshHomeThemes();
   const day = d.toDateString();
   if (day !== lastDay) {
     lastDay = day;
@@ -2741,6 +2749,7 @@ function loadCalendar() {            // start-up and day change: back to this mo
     tagItems = (t.tags || []).slice(0, 2);
     upComing = Array.isArray(t.coming) ? t.coming : [];
     renderUpNext();
+    refreshHomeThemes();
     (document.fonts ? document.fonts.ready : Promise.resolve()).then(fitTags);
   }).catch(() => {
     if (!calRetryT) calRetryT = setTimeout(() => { calRetryT = 0; loadCalendar(); }, 3000);
@@ -2950,6 +2959,7 @@ async function loadWeather(force = false) {
       etagCache.delete('/api/home/weather/detail?city=' + encodeURIComponent(hc));
     }
     setSunTimes(w);
+    refreshHomeThemes();
     if (!loadWeather._warmed && hc && !weatherCityMap.has(hc)) {
       loadWeather._warmed = true;
       setTimeout(() => { if (!weatherCityMap.has(hc)) fetchCityDetail(hc, false).catch(() => {}); }, 1200);
@@ -3391,6 +3401,7 @@ function applyHomeTheme(t) {
   lastHomeThemeSig = sig;
   homeThemeState = { active, dock_order: dockOrder, dock_hidden: dockHidden };
   document.documentElement.dataset.homeTheme = active;
+  post({ cmd:'homeTheme', spectrum:active === 'spectrum' });
   renderDock();
   if (typeof syncAlarmMsgBadge === 'function') syncAlarmMsgBadge();
   if (st && typeof applyStudyUi === 'function') applyStudyUi(!!(st.study && st.study.enabled));
@@ -3579,8 +3590,7 @@ function render() {
   if (tpOpen()) renderTpage();
   syncSecTimer();
   syncLrcTimer();
-  if (typeof tsGalleryOnState === 'function') tsGalleryOnState();
-  if (typeof tsBuddyOnState === 'function') tsBuddyOnState();
+  refreshHomeThemes();
 }
 
 /* ---------- music + live lyrics + ambient soundscapes ---------- */
@@ -3620,8 +3630,12 @@ function applyTheme(t) {
   try { localStorage.setItem('ts.theme', t); } catch (e) {}
   if ((isLight() ? 'light' : 'dark') === t) return;
   if (t === 'light') document.documentElement.setAttribute('data-theme', 'light'); else document.documentElement.removeAttribute('data-theme');
-  lastCover = null;
-  if (st) renderMusic(st.music);
+  if (st) {
+    const m = st.music;
+    if (m?.ambient) $('mCover').src = lastCover = ambCover();
+    else if (!lastCover) $('mCover').src = cover0();
+    refreshHomeThemes();
+  }
   renderSunBand();
 }
 // 浅色主题的时间区: the sun path. Sunrise / sunset come from the weather service (daily[0]); redrawn every minute.
@@ -3660,7 +3674,7 @@ function renderSunBand() {
   setAttr(done, 'd', `M370 59Q${(370 + 143 * t).toFixed(1)} ${(59 - 110 * t).toFixed(1)} ${x.toFixed(1)} ${y.toFixed(1)}`);
   for (const c of [sun, halo]) { setAttr(c, 'cx', x.toFixed(1)); setAttr(c, 'cy', y.toFixed(1)); }
 }
-let lastCover = null, lastPlaying = null, mBase = null, slBase = null, lastTitle = null, lastModeKey = '';
+let lastCover = null, lastPlaying = null, mBase = null, slBase = null, lastTrackKey = null, lastModeKey = '';
 let homeLyrics = [], lastLrcFetchKey = '', lrcFetchSeq = 0, lrcTimer = 0, lastLrcText = '';
 function safeCover(u) {
   if (typeof u !== 'string') return '';
@@ -3749,8 +3763,29 @@ function paintHomeLyric(overrideSec = null) {
     if (had) replay(box, 'swap');
   }
 }
+function classicMusicVisible() {
+  if (!visible || document.hidden) return false;
+  const cl = document.documentElement.classList;
+  return (homeThemeState.active === 'classic' || cl.contains('gal-ui') || cl.contains('bd-ui'))
+    && !$('modal').classList.contains('show') && !tpOpen() && !wpOpen() && !cpOpen()
+    && !(typeof pfOpen === 'function' && pfOpen());
+}
+let classicMusicShown = false;
+function syncMusicVisibility() {
+  const show = classicMusicVisible();
+  if (show === classicMusicShown) return;
+  classicMusicShown = show;
+  if (!show && mSeekDrag) cancelHomeScrub();
+  if (show && st) {
+    ensureHomeLyrics(st.music);
+    paintHomeLyric();
+    drawProg();
+  }
+  syncLrcTimer();
+  syncSecTimer();
+}
 function syncLrcTimer() {
-  const want = visible && mBase && mBase.playing && homeLyrics.length > 0 && !(st && st.music && (st.music.ambient || (st.music.track && st.music.track.is_live)));
+  const want = classicMusicVisible() && mBase && mBase.playing && homeLyrics.length > 0 && !(st && st.music && (st.music.ambient || (st.music.track && st.music.track.is_live)));
   if (want) { if (!lrcTimer) lrcTimer = setInterval(() => { if (!mSeekDrag) paintHomeLyric(); }, 350); }
   else if (lrcTimer) { clearInterval(lrcTimer); lrcTimer = 0; }
 }
@@ -3771,12 +3806,16 @@ function isCreditLyric(txt, sec, title) {
 }
 async function ensureHomeLyrics(m) {
   const t = m && m.track;
-  if (!t) {
-    if (lastLrcFetchKey !== '') { lastLrcFetchKey = ''; homeLyrics = []; paintHomeLyric(); syncLrcTimer(); }
-    return;
-  }
-  const key = `${m.lyrics_seq || 0}:${t.mid || ''}:${t.title || ''}`;
+  const key = t && !t.missing && !m.ambient ? JSON.stringify([homeTrackKey(m), m.lyrics_seq || 0]) : '';
   if (key === lastLrcFetchKey) return;
+  if (lastLrcFetchKey) {
+    lrcFetchSeq++;
+    lastLrcFetchKey = '';
+    homeLyrics = [];
+    lastLrcText = '';
+    syncLrcTimer();
+  }
+  if (!key || !(classicMusicVisible() || (typeof tsSpectrumNeedsLyrics === 'function' && tsSpectrumNeedsLyrics()))) return;
   lastLrcFetchKey = key;
   const mySeq = ++lrcFetchSeq;
   try {
@@ -3789,10 +3828,11 @@ async function ensureHomeLyrics(m) {
     const rawLrc = Array.isArray(res.data && res.data.lyrics) ? res.data.lyrics : [];
     const flt = rawLrc.filter(row => Array.isArray(row) && !isCreditLyric(row[1], Number(row[0]) || 0, t.title || ''));
     homeLyrics = flt.length ? flt : rawLrc;
+    if (typeof tsSpectrumProgress === 'function') tsSpectrumProgress();
     paintHomeLyric();
     syncLrcTimer();
   } catch (e) {
-    if (lastLrcFetchKey === key) lastLrcFetchKey = '';
+    if (mySeq === lrcFetchSeq && lastLrcFetchKey === key) lastLrcFetchKey = '';
   }
 }
 function paintMusicBar(e, d) {
@@ -3823,6 +3863,11 @@ function paintTrackStatus(m, playing, paused = m && m.paused) {
   setText(status, !song ? '' : playing ? '播放中' : paused ? '已暂停' : '');
   toggleCls(status, 'on', !!(song && playing));
 }
+function homeTrackKey(m) {
+  if (m?.ambient) return JSON.stringify(['ambient', m.ambient.preset, m.ambient.layer]);
+  const t = m?.track;
+  return t ? JSON.stringify([t.mid, t.radio_id, t.title, t.artist]) : '';
+}
 function renderMusic(m) {
   const t = m && m.track;
   const amb = m && m.ambient;
@@ -3832,11 +3877,18 @@ function renderMusic(m) {
   const pMeta = amb ? ambMeta(amb.preset) : null;
   const lMeta = (amb && amb.layer) ? ambMeta(amb.layer) : null;
   const title = amb ? `${(pMeta && pMeta.name) || amb.primary_name || amb.name || '自然声景'}${lMeta ? ' + ' + lMeta.short : ''}` : (t ? (t.title || '未知歌曲') : '想听点什么？');
-  const trackChanged = title !== lastTitle;
+  const key = homeTrackKey(m);
+  const trackChanged = key !== lastTrackKey;
   setText($('mTitle'), title);
   const artistInline = amb ? '声景' : (t && t.missing ? 'U盘已拔出' : (t && t.artist ? t.artist : ''));   // 2026-11-24 Claude
   setText($('mArtist'), artistInline);
-  if (trackChanged) { if (lastTitle !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); } lastTitle = title; mSeekHoldUntil = 0; }
+  if (trackChanged) {
+    if (lastTrackKey !== null) { replay($('mTitle'), 'swap'); if (artistInline) replay($('mArtist'), 'swap'); }
+    lastTrackKey = key;
+    if (mSeekDrag) cancelHomeScrub();
+    mSeekQueued = null;
+    mSeekHoldUntil = 0;
+  }
   setAttr($('mArt'), 'aria-label', m && m.sleep_session ? '打开睡眠页' : amb ? '打开声景设置' : t && t.radio_id ? '打开电台' : '打开音乐');
   for (const id of ['mPrev', 'mNext']) {
     const btn = $(id), unavailable = !t && !amb;
@@ -3846,12 +3898,12 @@ function renderMusic(m) {
   const showProg = !!(t && !amb && !t.is_live && !t.missing);
   const wasHidden = $('mProg').style.display === 'none';
   setDisp($('mProg'), showProg ? 'flex' : 'none');
-  if (showProg && (wasHidden || !mBarW)) syncBarWidth();
+  if (showProg && (wasHidden || !mBarW) && classicMusicVisible()) syncBarWidth();
   const playing = !!(amb || (m && m.playing));
   paintTrackStatus(m, playing);
   if (!showProg) {
     if (mSeekDrag) cancelHomeScrub();
-    if (!t) mBase = null;
+    mBase = null;
   } else if ((mSeekDrag || monoNow() < mSeekHoldUntil) && mBase && !trackChanged) {
     mBase.d = +m.duration || mBase.d || 0;
     mBase.playing = !!(m && m.playing);
@@ -3861,7 +3913,7 @@ function renderMusic(m) {
     drawProg();
   }
   ensureHomeLyrics(m);
-  paintHomeLyric();
+  if (classicMusicVisible()) paintHomeLyric();
   if (playing !== lastPlaying) { lastPlaying = playing; $('mPlayIco').innerHTML = playing ? PAUSE : PLAY; setAttr($('mPlay'), 'aria-label', playing ? '暂停' : '播放'); }
   const pm = (m && m.play_mode) || 'loop';
   const mm = MODE_META[pm] || MODE_META.loop;
@@ -3876,7 +3928,7 @@ function renderMusic(m) {
   syncSecTimer();
 }
 function drawProg() {
-  if (!mBase || mSeekDrag) return;
+  if (!mBase || mSeekDrag || !classicMusicVisible()) return;
   paintMusicBar(liveMusicSec(), mBase.d);
 }
 let secTimer = 0;
@@ -3911,7 +3963,8 @@ function tickSec() {
   }
 }
 function syncSecTimer() {
-  const want = visible && ((mBase && mBase.playing) || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
+  const songClock = mBase && mBase.playing && classicMusicVisible();
+  const want = visible && (songClock || !!slBase || !!sleepNow() || !!(st && st.study && st.study.focus && st.study.focus.phase) || !!(st && st.timer && st.timer.phase));
   if (want) { if (!secTimer) secTimer = setInterval(tickSec, 1000); }
   else if (secTimer) { clearInterval(secTimer); secTimer = 0; }
 }
@@ -3927,6 +3980,31 @@ $('mProg').addEventListener('click', e => e.stopPropagation());
 $('mProg').addEventListener('pointerdown', e => {
   if (e.target !== $('mBar') && !$('mBar').contains(e.target)) { e.stopPropagation(); mSeekGuardUntil = monoNow() + 450; }
 });
+function commitHomeSeek(sec) {
+  if (!mBase || !(mBase.d > 0) || !Number.isFinite(sec)) return;
+  sec = Math.max(0, Math.min(sec, mBase.d - 1));
+  mBase.e = sec;
+  mBase.at = monoNow();
+  mSeekHoldUntil = monoNow() + 1000;
+  if (classicMusicVisible()) { paintMusicBar(sec, mBase.d); paintHomeLyric(sec); }
+  mSeekQueued = sec;
+  if (mSeekBusy) return;
+  mSeekBusy = true;
+  (async () => {
+    try {
+      while (mSeekQueued !== null) {
+        const s = mSeekQueued; mSeekQueued = null;
+        invalidateStateEtag();
+        await api('/api/home/music', { action: 'seek', sec: s });
+      }
+      setTimeout(poll, 120);
+    } catch (e) {
+      mSeekHoldUntil = 0;
+      toast('进度调整失败，请稍后重试');
+      setTimeout(poll, 80);
+    } finally { mSeekBusy = false; }
+  })();
+}
 (() => {
   const bar = $('mBar');
   let mDownX = 0, mDownRelX = 0, mGrabDx = 0, mGrabNearThumb = false, mMovedPastDeadzone = false, mStartSec = 0;
@@ -4006,12 +4084,7 @@ $('mProg').addEventListener('pointerdown', e => {
     bar.classList.remove('dragging', 'cancel');
     mSeekGuardUntil = monoNow() + 450;
     if (shouldCommit && !noopThumbTap && mBase && mBase.d > 0) {
-      mBase.e = mSeekSec;
-      mBase.at = monoNow();
-      mSeekHoldUntil = monoNow() + 1000;
-      paintMusicBar(mSeekSec, mBase.d);
-      paintHomeLyric(mSeekSec);
-      commitSeek(mSeekSec);
+      commitHomeSeek(mSeekSec);
     } else {
       drawProg();
       paintHomeLyric();
@@ -4059,6 +4132,7 @@ function setMusicPlayingUi(next) {
   setAttr($('mPlay'), 'aria-label', next ? '暂停' : '播放');
   syncSecTimer();
   syncLrcTimer();
+  refreshHomeThemes();
 }
 async function musicAct(action) {
   invalidateStateEtag();
@@ -6486,6 +6560,7 @@ window.addEventListener('message', e => {
   if (typeof d.inboxAckFail === 'string' && scrPlayId === d.inboxAckFail) clearScrPlayUi();
   if (d.stopClip) { stopActiveScrClip(); if (abortScrRec) abortScrRec(); }
   if (d.goHome) {
+    if (typeof tsSpectrumGoHome === 'function') tsSpectrumGoHome();
     if ($('modal').classList.contains('show')) closeModal();
     if (wpOpen()) closeWeatherPage();
     if (tpOpen()) closeTimerPage();
@@ -7376,6 +7451,10 @@ function openCdEditModal(item = null, prefillIso = '') {
   refreshEditorUi();
 }
 
+const musicVisibilityObserver = new MutationObserver(syncMusicVisibility);
+for (const page of [document.documentElement, document.body, $('modal'), $('cpage'), $('wpage'), $('tpage'), $('photoFramePage')]) {
+  if (page) musicVisibilityObserver.observe(page, { attributes:true, attributeFilter:['class', 'data-home-theme'] });
+}
 playEnter('enter');
 document.body.classList.toggle('paused', !visible);
 armAmbient();
@@ -7538,7 +7617,7 @@ post({ ready: true });
     if (!rotated() || (e.button != null && e.button > 0)) return;
     const rawR = e.target, rEl = rawR && rawR.nodeType === 3 ? rawR.parentElement : rawR;
     const r = rEl && rEl.closest && rEl.closest('input[type="range"]');
-    if (!r || r.disabled) return;
+    if (!r || r.disabled || r.hasAttribute('data-own-scrub')) return;
     rng = { el: r, id: e.pointerId, moved: false, rect: r.getBoundingClientRect(), lastX: e.clientX };
     try { r.setPointerCapture(e.pointerId); } catch (_) {}
     setRange(r, e.clientX);
@@ -7672,7 +7751,7 @@ function pfBuildSlides(list, fitMode, orderMode) {
   if (fitMode !== 'collage') return src.map(p => ({ mode: fitMode, items: [p] }));
   return pfPairUp(src);
 }
-function pfPreload(url, timeoutMs = 18000, track = true) {
+function pfPreload(url, timeoutMs = 18000, track = true, signal = null) {
   return new Promise(resolve => {
     const img = new Image();
     let done = false;
@@ -7683,6 +7762,7 @@ function pfPreload(url, timeoutMs = 18000, track = true) {
       img.onload = null;
       img.onerror = null;
       if (track) pfInflightImgs.delete(abortFn);
+      if (signal) signal.removeEventListener('abort', abortFn);
       if (!ok) {
         try { img.src = ''; } catch (_) {}
         resolve({ ok: false, w: 0, h: 0, img: null, timedOut });
@@ -7693,6 +7773,10 @@ function pfPreload(url, timeoutMs = 18000, track = true) {
     const abortFn = () => finish(false, false);
     if (track) pfInflightImgs.add(abortFn);
     const tid = setTimeout(() => finish(false, true), timeoutMs);
+    if (signal) {
+      if (signal.aborted) { abortFn(); return; }
+      signal.addEventListener('abort', abortFn, { once:true });
+    }
     img.onload = () => finish(true, false);
     img.onerror = () => finish(false, false);
     img.src = url;
@@ -8489,6 +8573,7 @@ function handlePhotoStateSync(p) {
   });
 })();
 </script>
+<script src="/spectrum.js"></script>
 <script src="/gallery.js"></script>
 <script src="/buddy.js"></script>
 </body>

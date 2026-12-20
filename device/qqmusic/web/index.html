@@ -2279,6 +2279,48 @@ html[data-theme="light"] .song-artist.problem { color: #84510a; background: #fff
 .lib-empty-acts { display: flex; gap: 10px; flex-wrap: wrap; justify-content: center; margin-top: 4px; }
 
 </style>
+<style>
+/* 光谱 · 页面底色、前景层级与选中状态 */
+html[data-spectrum] {
+  --sp-back: radial-gradient(ellipse at 96% 0%,#30183e,transparent 61%),radial-gradient(ellipse at 12% 98%,#11294d,transparent 66%),#080a1a;
+  --sp-strip: linear-gradient(105deg,#48dfff,#5885ff 33%,#b084fa 66%,#fc8da7);
+  --sp-glass:#a7bbff10; --sp-tint:#1d3053; --sp-ink:#9de4ff;
+  --bg:#0a0d20; --card:#161a33; --ctl:#202743; --ctl2:#2a3356; --line:#bdc6ff28; --inset:#10142b;
+  --text:#f6f6ff; --muted:#b8c0dc; --dim:#9ea8c6; --accent:#86deff; --on-fill:#0a1020;
+}
+html[data-spectrum][data-theme=light] {
+  --sp-back:radial-gradient(ellipse at 6% 97%,#d3edff,transparent 60%),linear-gradient(115deg,#f4f9ff,#edeaff 59%,#fcedf8);
+  --sp-glass:#ffffff90; --sp-tint:#dce6ff; --sp-ink:#294aae;
+  --bg:#eef2ff; --card:#f9faff; --ctl:#e2e6fa; --ctl2:#d8ddf4; --line:#30467d26; --inset:#eceffd;
+  --text:#131a38; --muted:#35415f; --dim:#526084; --accent:#354fae; --on-fill:#fff;
+}
+html[data-spectrum] body { background:var(--sp-back); color:var(--text) }
+html[data-spectrum]:root {
+  --panel:var(--card); --panel-2:var(--ctl); --rail:var(--bg);
+  --green:var(--accent); --green-2:var(--sp-ink); --green-ink:var(--on-fill);
+}
+html[data-spectrum] body :is(.rail,.np,.lyrics-box,.right-pane,.lyrics-stage) { background:transparent; border-color:var(--line) }
+html[data-spectrum] body .np { background:radial-gradient(ellipse at 45% 18%,#886eff27,transparent 65%) }
+html[data-spectrum] body :is(.tab-btn,.home-btn,.chip,.rail-acc-btn,.btn-ghost,.btn-green,.search-input,.btn-voice){border-radius:24px}
+html[data-spectrum] body :is(.tab-btn.active,.rail-acc-btn.active,.song-row.playing,.chip.active,.pl-card.active .pl-cover,.sug-badge,.radio-chip.active) {background:var(--sp-tint); color:var(--sp-ink); border-color:var(--line); box-shadow:none}
+html[data-spectrum] body .song-row {border-radius:20px; border-color:var(--line)}
+html[data-spectrum] body :is(.lrc-line.active,.song-row.playing .row-name,.pl-card.active .pl-name,.np-state-tag.playing) {color:var(--accent)}
+html[data-spectrum] body :is(.disc-cover,.pl-cover) {border-radius:12%;box-shadow:0 6px 22px #0507151c}
+html[data-spectrum] body .song-name {letter-spacing:-.02em}
+html[data-spectrum] body .bottom-bar {background:linear-gradient(100deg,var(--sp-glass),transparent),var(--inset);border-top:1px solid var(--line)}
+html[data-spectrum] body :is(.prog-fill,.vol-fill) {background:var(--sp-strip)}
+html[data-spectrum] body :is(.btn-green,.play-btn,.ctrl-btn.main,.play-main) {background:var(--text);color:var(--bg);box-shadow:none}
+html[data-spectrum] body :is(.hero,.acc-card,.rc-card,.queue-box,.search-box,.lib-card,.qr-card,.sleep-menu,.modal) {background:var(--card);color:var(--text);border-color:var(--line);border-radius:24px}
+html[data-spectrum] body :is(.np-state-tag,.q-badge,.row-thumb,.tag,.chip:not(.active),.sug-row,.btn-ghost) {background:var(--sp-glass);border-color:var(--line);color:var(--muted)}
+html[data-spectrum] body :is(.np-head,.song-artist,.mode-btn,.sleep-btn,.vol-btn){background:var(--sp-glass);border:1px solid var(--line);box-shadow:none}
+html[data-spectrum] body :is(.mode-btn,.sleep-btn,.vol-btn){border-radius:40px}
+html[data-spectrum] body .lyrics-stage::before, html[data-spectrum] body .lyrics-stage::after{background:none}
+html[data-spectrum] body .lyrics-stage{-webkit-mask-image:linear-gradient(to bottom,transparent,black 13%,black 86%,transparent);mask-image:linear-gradient(to bottom,transparent,black 13%,black 86%,transparent)}
+html[data-spectrum] body .lrc-line.active{color:var(--text);text-shadow:none}
+html[data-spectrum] body .prog-thumb{background:var(--text);box-shadow:0 0 10px #96eaff6b}
+html[data-spectrum] body .np .np-state-tag.playing{color:var(--sp-ink);background:var(--sp-tint)}
+html[data-spectrum] body .q-badge{color:var(--sp-ink);border-color:var(--line)}
+</style>
 </head>
 <body>
 
@@ -7002,7 +7044,13 @@ window.addEventListener('message', e => {
       subVisible = e.data.visible;
       syncMusicVisibility();
     }
-    if (e.data.cmd === 'openFav') {
+    if (typeof e.data.spectrum === 'boolean') document.documentElement.toggleAttribute('data-spectrum', e.data.spectrum);
+    if (['openQueue', 'openMine', 'openSearch'].includes(e.data.cmd)) {
+      const dest = {openQueue:'queue', openMine:'mine', openSearch:'search'}[e.data.cmd];
+      ackedOpenCmdTab = dest;
+      if (state && state.open_ui_seq) window.__lastOpenUiTabSeq = state.open_ui_seq;
+      if (currentTab !== dest) switchTab(dest);
+    } else if (e.data.cmd === 'openFav') {
       ackedOpenCmdTab = 'fav';
       if (state && state.open_ui_seq) window.__lastOpenUiTabSeq = state.open_ui_seq;
       openFavPlaylist();
