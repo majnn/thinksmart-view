@@ -464,6 +464,7 @@ def airplay_status_sync(force: bool = False) -> dict:
     rt, env = _user_bus_env()
     can_cache = subprocess.run is _ORIG_SUBPROCESS_RUN
     now_m = time.monotonic()
+    query_ok = True
     if not force and can_cache and _AIRPLAY_MEMO['at'] > 0.0 and (now_m - _AIRPLAY_MEMO['at']) < 5.0:
         available = _AIRPLAY_MEMO['available']
         active = _AIRPLAY_MEMO['active']
@@ -472,6 +473,7 @@ def airplay_status_sync(force: bool = False) -> dict:
         available = os.path.isfile('/usr/local/bin/uxplay') or os.path.isfile('/usr/bin/uxplay')
         active = False
         unit_enabled = False
+        query_ok = False
         try:
             r_show = subprocess.run(
                 ['systemctl', '--user', 'show', '-p', 'ActiveState', '-p', 'UnitFileState', AIRPLAY_UNIT],
@@ -480,7 +482,8 @@ def airplay_status_sync(force: bool = False) -> dict:
             props = dict(ln.split('=', 1) for ln in (r_show.stdout or '').splitlines() if '=' in ln)
             if r_show.returncode == 0 and 'ActiveState' in props and 'UnitFileState' in props:
                 active = props['ActiveState'] == 'active'
-                unit_enabled = active or (props['UnitFileState'] not in ('disabled', 'masked', 'not-found', ''))
+                unit_enabled = active or (props['UnitFileState'] not in ('disabled', 'masked', 'masked-runtime', 'not-found', ''))
+                query_ok = True
             else:
                 r_act = subprocess.run(
                     ['systemctl', '--user', 'is-active', AIRPLAY_UNIT],
@@ -492,10 +495,11 @@ def airplay_status_sync(force: bool = False) -> dict:
                     capture_output=True, text=True, timeout=3, env=env,
                 )
                 en_txt = (r_en.stdout or '').strip()
-                unit_enabled = active or (bool(en_txt) and en_txt not in ('disabled', 'masked', 'not-found'))
+                unit_enabled = active or (bool(en_txt) and en_txt not in ('disabled', 'masked', 'masked-runtime', 'not-found'))
+                query_ok = True
         except (OSError, subprocess.SubprocessError):
-            pass
-        if can_cache:
+            query_ok = False
+        if can_cache and query_ok:
             _AIRPLAY_MEMO['at'] = time.monotonic()
             _AIRPLAY_MEMO['available'] = available
             _AIRPLAY_MEMO['active'] = active
@@ -503,9 +507,10 @@ def airplay_status_sync(force: bool = False) -> dict:
     mirroring = os.path.exists(os.path.join(rt, 'uxplay-mirroring-active'))
     streaming = os.path.exists(os.path.join(rt, 'uxplay-audio-active'))
     return {
-        'ok': True,
+        'ok': bool(query_ok or not available),
         'available': available,
-        'enabled': active,
+        'enabled': unit_enabled,
+        'running': active,
         'unit_enabled': unit_enabled,
         'mirroring': active and mirroring,
         'streaming': active and streaming,

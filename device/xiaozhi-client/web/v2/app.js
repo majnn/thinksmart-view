@@ -1609,6 +1609,7 @@ function renderAirplay() {
   const devName = ap.name || 'ThinkSmart';
   if (!ap.available) noteEl.textContent = '未检测到投屏组件（uxplay）';
   else if (!on) noteEl.textContent = '已关闭 · 打开后苹果设备可无线投屏画面或隔空播放音频';
+  else if (ap.running === false) noteEl.textContent = '已开启 · 投屏服务正在启动…';
   else if (ap.mirroring) noteEl.textContent = `正在投屏画面 · 设备名「${devName}」`;
   else if (ap.streaming) noteEl.textContent = `正在隔空播放音频 · 设备名「${devName}」`;
   else noteEl.textContent = `已开启 · iPhone / iPad 控制中心点「屏幕镜像」选「${devName}」即可连接`;

@@ -199,6 +199,35 @@ class Events:
             q.put_nowait((event, data))
 
 
+AIRPLAY_PREF_V = 2
+
+
+def legacy_airplay_want(legacy_pref, plugins_path=None) -> bool:
+    """One-time reading of an AirPlay choice saved without the marker: off only if the old plugin center said off too."""
+    if legacy_pref is True:
+        return True
+    try:
+        p = Path(plugins_path) if plugins_path else Path(os.environ.get('THINKSMART_PLUGINS_FILE') or '/etc/thinksmart-plugins.json')
+        with open(p, 'r', encoding='utf-8') as fh:
+            raw = json.load(fh)
+        flags = raw.get('plugins') if isinstance(raw, dict) else None
+        if isinstance(flags, dict) and flags.get('airplay') is False:
+            return False
+    except (OSError, ValueError):
+        pass
+    return True
+
+
+async def remember_airplay_pref(cli, en_now: bool) -> None:
+    """Persist an AirPlay choice made by the new switch (or the one-time migration) with the marker."""
+    cli._airplay_pref = en_now
+    cli._airplay_pref_explicit = True
+    if isinstance(getattr(cli, 'cfg', None), dict):
+        cli.cfg['airplay'] = en_now
+        cli.cfg['airplay_pref_v'] = AIRPLAY_PREF_V
+    await asyncio.to_thread(lambda: config.save(airplay=en_now, airplay_pref_v=AIRPLAY_PREF_V))
+
+
 class Client:
     _NATIVE_SPEAKER_HOLD = True
 
@@ -346,6 +375,7 @@ class Client:
         self.alarm_tone = cfg.get('alarm_tone') if cfg.get('alarm_tone') in alarms.TONES else alarms.DEFAULT_TONE
         self.bt = bt.Bluetooth(self.audio.background, self.events.publish, cfg.get('bluetooth') is not False)
         self._airplay_pref = cfg.get('airplay') if isinstance(cfg.get('airplay'), bool) else None
+        self._airplay_pref_explicit = cfg.get('airplay_pref_v') == AIRPLAY_PREF_V and isinstance(cfg.get('airplay'), bool)
         self.airplay_state = None
         self.airplay_lock = asyncio.Lock()
         self._plugins_watch_sig = None
@@ -2772,9 +2802,20 @@ class Client:
     async def _init_airplay(self):
         from . import plugins
         st = await self.refresh_airplay()
-        pref = plugins.is_plugin_enabled('airplay') if plugins.has_profile() else getattr(self, '_airplay_pref', None)
-        if isinstance(pref, bool) and st.get('available') and bool(st.get('enabled')) != pref:
-            await self.set_airplay(pref)
+        if not (st.get('ok') and st.get('available')):
+            return
+        if plugins.has_profile():
+            want = bool(plugins.is_plugin_enabled('airplay'))
+            if bool(st.get('enabled')) != want or (want and st.get('running') is False):
+                await self.set_airplay(want)
+            return
+        pref = getattr(self, '_airplay_pref', None)
+        explicit = bool(getattr(self, '_airplay_pref_explicit', False)) and isinstance(pref, bool)
+        want = pref if explicit else legacy_airplay_want(pref)
+        if bool(st.get('enabled')) != want or (want and st.get('running') is False):
+            await self.set_airplay(want)
+        elif not explicit:
+            await remember_airplay_pref(self, want)
 
     async def refresh_airplay(self, force=False):
         from . import net_ctl
@@ -2801,8 +2842,7 @@ class Client:
                 st = await asyncio.get_running_loop().run_in_executor(None, net_ctl.set_airplay_sync, bool(enabled))
             self.airplay_state = st
             if st.get('ok'):
-                self._airplay_pref = bool(st.get('enabled'))
-                await asyncio.to_thread(lambda: config.save(airplay=bool(st.get('enabled'))))
+                await remember_airplay_pref(self, bool(st.get('enabled')))
             self.events.publish('airplay', st)
             return st
 
