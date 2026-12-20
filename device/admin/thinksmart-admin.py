@@ -5699,28 +5699,31 @@ class Admin:
                             ag_d['last_model'] = {}
                             write_private_json(ag_p, ag_d)
 
-                if tut_vals is not None:
+                if tut_vals is not None and TUTOR_STATE.is_dir():
                     t_fast, t_deep, t_bak, mob_url, c_rot, c_zoom, c_bri = tut_vals
-                    with state_file_lock(TUTOR_STATE / 'prefs.json'):
-                        prefs = read_json(TUTOR_STATE / 'prefs.json', {})
-                        if not isinstance(prefs, dict):
-                            prefs = {}
-                        prefs['tutor_models'] = {'fast': t_fast, 'deep': t_deep, 'backup': t_bak}
-                        if mob_url:
-                            prefs['mobile_entry_url'] = mob_url
-                        elif 'mobile_entry_url' in tut:
-                            prefs.pop('mobile_entry_url', None)
-                        prev_cam = (prefs.get('cam_rotate'), prefs.get('cam_zoom'), prefs.get('cam_bright'))
-                        if c_rot is not None:
-                            prefs['cam_rotate'] = c_rot
-                        if c_zoom is not None:
-                            prefs['cam_zoom'] = c_zoom
-                        if c_bri is not None:
-                            prefs['cam_bright'] = c_bri
-                        next_cam = (prefs.get('cam_rotate'), prefs.get('cam_zoom'), prefs.get('cam_bright'))
-                        if next_cam != prev_cam:
-                            tut_cam_push = (c_rot, c_zoom, c_bri)
-                        write_private_json(TUTOR_STATE / 'prefs.json', prefs)
+                    try:
+                        with state_file_lock(TUTOR_STATE / 'prefs.json'):
+                            prefs = read_json(TUTOR_STATE / 'prefs.json', {})
+                            if not isinstance(prefs, dict):
+                                prefs = {}
+                            prefs['tutor_models'] = {'fast': t_fast, 'deep': t_deep, 'backup': t_bak}
+                            if mob_url:
+                                prefs['mobile_entry_url'] = mob_url
+                            elif 'mobile_entry_url' in tut:
+                                prefs.pop('mobile_entry_url', None)
+                            prev_cam = (prefs.get('cam_rotate'), prefs.get('cam_zoom'), prefs.get('cam_bright'))
+                            if c_rot is not None:
+                                prefs['cam_rotate'] = c_rot
+                            if c_zoom is not None:
+                                prefs['cam_zoom'] = c_zoom
+                            if c_bri is not None:
+                                prefs['cam_bright'] = c_bri
+                            next_cam = (prefs.get('cam_rotate'), prefs.get('cam_zoom'), prefs.get('cam_bright'))
+                            if next_cam != prev_cam:
+                                tut_cam_push = (c_rot, c_zoom, c_bri)
+                            write_private_json(TUTOR_STATE / 'prefs.json', prefs)
+                    except OSError as e:
+                        log.debug('skipping tutor prefs sync (unavailable/read-only): %s', e)
 
         await asyncio.get_running_loop().run_in_executor(None, _write)
         if tut_cam_push is not None:
@@ -6165,24 +6168,27 @@ class Admin:
                     merged_after, _ = load_hub_configs()
                     reload_secs.extend(_voice_reload_sections(merged, merged_after))
                     tts_cache_stale = 'TTS' in reload_secs
-                if sync_study_tts is not None:
-                    with state_file_lock(STUDY_STATE / 'config.json'):
-                        scfg = read_json(STUDY_STATE / 'config.json', {})
-                        if not isinstance(scfg, dict):
-                            scfg = {}
-                        prev_st_tts = (str(scfg.get('tts_url') or ''), str(scfg.get('voice') or 'xiaohe'))
-                        scfg['tts_url'], scfg['voice'] = sync_study_tts
-                        write_private_json(STUDY_STATE / 'config.json', scfg)
-                    if prev_st_tts != sync_study_tts:
-                        _clear_study_voice_cache()
-                    study_num_payload = {
-                        'auto_off_hours': max(0, min(12, int(scfg.get('auto_off_hours') if scfg.get('auto_off_hours') is not None else 3))),
-                        'interval': max(30, min(600, int(scfg.get('interval') or 60))),
-                        'cooldown': max(60, min(3600, int(scfg.get('cooldown') or 300))),
-                        'min_gap': max(30, min(1800, int(scfg.get('min_gap') or 90))),
-                        'burst_frames': max(1, min(4, int(scfg.get('burst_frames') or 3))),
-                        'burst_gap': _clamp_burst_gap(scfg.get('burst_gap'), 4),
-                    }
+                if sync_study_tts is not None and STUDY_STATE.is_dir():
+                    try:
+                        with state_file_lock(STUDY_STATE / 'config.json'):
+                            scfg = read_json(STUDY_STATE / 'config.json', {})
+                            if not isinstance(scfg, dict):
+                                scfg = {}
+                            prev_st_tts = (str(scfg.get('tts_url') or ''), str(scfg.get('voice') or 'xiaohe'))
+                            scfg['tts_url'], scfg['voice'] = sync_study_tts
+                            write_private_json(STUDY_STATE / 'config.json', scfg)
+                        if prev_st_tts != sync_study_tts:
+                            _clear_study_voice_cache()
+                        study_num_payload = {
+                            'auto_off_hours': max(0, min(12, int(scfg.get('auto_off_hours') if scfg.get('auto_off_hours') is not None else 3))),
+                            'interval': max(30, min(600, int(scfg.get('interval') or 60))),
+                            'cooldown': max(60, min(3600, int(scfg.get('cooldown') or 300))),
+                            'min_gap': max(30, min(1800, int(scfg.get('min_gap') or 90))),
+                            'burst_frames': max(1, min(4, int(scfg.get('burst_frames') or 3))),
+                            'burst_gap': _clamp_burst_gap(scfg.get('burst_gap'), 4),
+                        }
+                    except OSError as e:
+                        log.debug('skipping study tts sync (unavailable/read-only): %s', e)
                 if wk_patch:
                     cur_cc = read_json(CLIENT_CFG, {})
                     if not isinstance(cur_cc, dict):
