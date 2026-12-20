@@ -1521,7 +1521,7 @@ class Weather:
             with contextlib.suppress(Exception):
                 aq = await self._get(session, host, key, '/v7/air/now', {'location': loc['id']})
                 a = aq.get('now') or {}
-                if a.get('aqi'):
+                if a.get('aqi') not in (None, ''):
                     air = {'aqi': s(a.get('aqi'), 5), 'category': s(a.get('category'), 8)}
         self.loc = loc
         return {'ok': True, 'city': loc['name'], 'cities': weather_cities(), 'updated': int(time.time()),
@@ -1665,7 +1665,7 @@ class Weather:
             with contextlib.suppress(Exception):
                 aq2 = await self._get(session, host, key, '/v7/air/now', {'location': loc['id']})
                 a = aq2.get('now') or {}
-                if a.get('aqi'):
+                if a.get('aqi') not in (None, ''):
                     air_short = {'aqi': s(a.get('aqi'), 5), 'category': s(a.get('category'), 8)}
                     pols = []
                     for k_code, lbl, unit in (('pm2p5', 'PM2.5', 'μg/m³'), ('pm10', 'PM10', 'μg/m³'),

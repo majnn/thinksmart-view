@@ -3108,7 +3108,8 @@ class QQMusicEngine:
             if not isinstance(data, dict):
                 return
             q = data.get('queue')
-            if data.get('playing') and isinstance(q, list) and q:
+            queue_only = data.get('queue_only') is True and data.get('playing') is False
+            if (data.get('playing') or queue_only) and isinstance(q, list) and q:
                 cleaned_q = []
                 old_positions = []
                 for old_position, x in enumerate(q[:200]):
@@ -3163,8 +3164,11 @@ class QQMusicEngine:
                     self.elapsed_base = eb_val if math.isfinite(eb_val) and eb_val >= 0.0 else 0.0
                     lyr = data.get('lyrics')
                     self.lyrics = [x for x in lyr[:300] if isinstance(x, dict)] if isinstance(lyr, list) else []
-                    self.playing = True
-                    self.paused = True
+                    if queue_only:
+                        self.elapsed_base = 0.0
+                        self.lyrics = []
+                    self.playing = not queue_only
+                    self.paused = not queue_only
         except Exception as e:
             log.warning('Failed to load session: %s', e)
 
@@ -3210,7 +3214,7 @@ class QQMusicEngine:
         with _SESSION_LOCK:
             self._save_session_locked()
 
-    def _save_session_locked(self):
+    def _save_session_locked(self, *, keep_stopped_queue: bool = False):
         try:
             flush_rp = False
             with self._lock:
@@ -3219,9 +3223,11 @@ class QQMusicEngine:
                 if self._snapshot_radio_progress_locked() or self._radio_prog_dirty:
                     flush_rp = True
                 playing = bool(self.playing and self.queue)
+                queue_only = keep_stopped_queue and not playing and bool(self.queue)
                 data = {
                     'playing': playing,
-                    'index': self.index if playing else 0,
+                    **({'queue_only': True} if queue_only else {}),
+                    'index': self.index if playing or queue_only else 0,
                     'elapsed_base': round(self.elapsed_base, 1) if playing else 0.0,
                     'lyrics': list(self.lyrics[:300]) if playing else [],
                     'queue': [
@@ -3249,7 +3255,7 @@ class QQMusicEngine:
                             'desc': x.get('desc', ''),
                             **({'_ep_idx': x['_ep_idx']} if isinstance(x.get('_ep_idx'), int) and not isinstance(x.get('_ep_idx'), bool) and x['_ep_idx'] >= 0 else {}),
                         }
-                        for x in (self.queue[:200] if playing else [])
+                        for x in (self.queue[:200] if playing or queue_only else [])
                     ],
                 }
             SESSION_PATH.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
@@ -8690,7 +8696,7 @@ async def main():
         if st_wake_restore is not None:
             _write_sleep_state(st_wake_restore)
         with _SESSION_LOCK:
-            engine._save_session_locked()
+            engine._save_session_locked(keep_stopped_queue=True)
             with engine._lock:
                 engine._shutting_down = True
                 engine.playing = False

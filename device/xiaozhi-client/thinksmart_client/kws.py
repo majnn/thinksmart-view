@@ -17,6 +17,7 @@ log = logging.getLogger(__name__)
 _MODEL_TOKENS: dict[str, frozenset[str]] = {}
 _LOCAL_RECOGNIZERS: dict[str, tuple[threading.Lock, object]] = {}
 _LOCAL_REC_LOCK = threading.Lock()
+_LOCAL_WARM_LOCK = threading.Lock()
 _LOCAL_REC_WARMING: set[str] = set()
 _HPF_ALPHA = 0.985
 _HPF_BLK = 64
@@ -173,19 +174,26 @@ def _get_local_recognizer(model_dir: str):
 def _warmup_local_recognizer(model_dir: str):
     if model_dir in _LOCAL_RECOGNIZERS or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return
-    with _LOCAL_REC_LOCK:
+    with _LOCAL_WARM_LOCK:
         if model_dir in _LOCAL_RECOGNIZERS or model_dir in _LOCAL_REC_WARMING:
             return
         _LOCAL_REC_WARMING.add(model_dir)
+
+    def _clear_warming():
+        with _LOCAL_WARM_LOCK:
+            _LOCAL_REC_WARMING.discard(model_dir)
 
     def _run():
         try:
             _get_local_recognizer(model_dir)
         finally:
-            with _LOCAL_REC_LOCK:
-                _LOCAL_REC_WARMING.discard(model_dir)
+            _clear_warming()
 
-    threading.Thread(target=_run, name='kws-local-ver-init', daemon=True).start()
+    try:
+        threading.Thread(target=_run, name='kws-local-ver-init', daemon=False).start()
+    except (RuntimeError, OSError) as exc:
+        _clear_warming()
+        log.warning('Wake verifier warmup unavailable, will load on demand: %s', exc)
 
 
 def _tokens_to_syllables(tokens) -> list[tuple[str, str, str, int]]:
