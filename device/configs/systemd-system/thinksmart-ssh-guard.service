@@ -1,0 +1,30 @@
+[Unit]
+# Do not duplicate the original 8-inch installation.
+ConditionPathExists=!/etc/systemd/system/timers.target.wants/view8-ssh-guard.timer
+Description=Check local SSH greeting and recover a persistently stalled listener
+ConditionPathExists=!/etc/ssh/sshd_not_to_be_run
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 -B -I -S /usr/local/sbin/thinksmart-ssh-guard
+TimeoutStartSec=260
+StateDirectory=thinksmart-ssh-guard
+StateDirectoryMode=0700
+RuntimeDirectory=thinksmart-ssh-guard
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+UMask=0077
+Nice=10
+MemoryMax=48M
+TasksMax=12
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX AF_NETLINK
+LockPersonality=yes
+RestrictSUIDSGID=yes

@@ -76,7 +76,12 @@ root = pathlib.Path(sys.argv[1])
 py_files = [
     p for p in sorted(root.rglob("*.py"))
     if ".venv" not in p.parts and "__pycache__" not in p.parts
-] + [root / "system/sbin/thinksmart-backup", root / "system/sbin/thinksmart-usb-watchdog"]
+] + [
+    root / "system/sbin/thinksmart-airplay-discovery",
+    root / "system/sbin/thinksmart-backup",
+    root / "system/sbin/thinksmart-ssh-guard",
+    root / "system/sbin/thinksmart-usb-watchdog",
+]
 checked = 0
 for p in py_files:
     if p.is_file():
@@ -131,8 +136,8 @@ install -d -m 0755 \
 RUNTIME_DIR="$SCRIPT_DIR/runtime"
 if [ -d "$RUNTIME_DIR" ]; then
   MISSING_APT=()
-  for pkg in python3-dbus python3-gi uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
-    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+  for pkg in python3-dbus python3-gi avahi-daemon uxplay gstreamer1.0-gl gstreamer1.0-plugins-bad python3-qrcode qrencode; do
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]; then
       MISSING_APT+=("$pkg")
     fi
   done
@@ -189,7 +194,7 @@ else
   )
   MISSING_ONLINE=()
   for pkg in "${ONLINE_APT[@]}"; do
-    if ! dpkg -s "$pkg" >/dev/null 2>&1; then
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" != installed ]; then
       MISSING_ONLINE+=("$pkg")
     fi
   done

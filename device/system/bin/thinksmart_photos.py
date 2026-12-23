@@ -815,13 +815,24 @@ def _read_index_unlocked(root: Path) -> dict[str, Any]:
         if ip.is_symlink():
             raise OSError('symlink index refused')
         raw = json.loads(ip.read_text(encoding='utf-8'))
-    except (FileNotFoundError, ValueError, OSError):
+    except FileNotFoundError:
         raw = {}
+    except (ValueError, OSError) as exc:
+        LOG.warning('Photo index cannot be read: %s', exc)
+        return {**_normalize_index({}), '_unread': 'broken' if isinstance(exc, ValueError) else 'busy'}
     return _normalize_index(raw)
 
 
 def _write_index_unlocked(root: Path, data: dict[str, Any]) -> None:
     _ensure_dirs(root)
+    # The library could not be read a moment ago, so `data` started empty. Saving it would wipe the record of every
+    # photo, and the NAS sync saves without anyone asking. A file that only could not be opened is left as it is;
+    # a broken one is put aside first and stays there.
+    unread = data.pop('_unread', '')
+    if unread == 'busy':
+        raise PhotoError('照片库现在读不出来，这次先不改动，请稍后再试', 503)
+    if unread:
+        os.replace(root / 'index.json', root / f'index.broken-{int(time.time())}.json')
     data['rev'] = max(1, int(data.get('rev') or 1)) + 1
     payload = json.dumps(data, ensure_ascii=False, indent=2)
     fd, tmp_name = tempfile.mkstemp(dir=root, prefix='.index.', suffix='.tmp')
@@ -994,6 +1005,7 @@ def list_playback(home_state: Path | None = None, *, album_override: str = '') -
         'ok': True,
         'rev': data['rev'],
         'total_visible': len(visible),
+        'favorite_count': sum(1 for p in visible if p.get('favorite')),
         'photos': slim_photos,
         'albums': albums,
         'settings': settings,

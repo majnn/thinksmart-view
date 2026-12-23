@@ -1,0 +1,217 @@
+#!/usr/bin/python3
+"""Bounded recovery for an unresponsive local SSH listener on ThinkSmart View."""
+
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+STATE = Path('/var/lib/thinksmart-ssh-guard')
+RUNTIME = Path('/run/thinksmart-ssh-guard')
+UNIT = 'ssh.service'
+CTL = '/usr/bin/systemctl'
+SSHD = '/usr/sbin/sshd'
+LIMIT = 6 * 3600
+BAD = {'silent', 'refused'}
+
+
+def probe():
+    # Read the complete greeting so close does not reset an unread TCP stream. No login or credentials.
+    try:
+        with socket.create_connection(('127.0.0.1', 22), timeout=3) as sock:
+            end = time.monotonic() + 5
+            banner = b''
+            while b'\n' not in banner and len(banner) < 255:
+                remaining = end - time.monotonic()
+                if remaining <= 0:
+                    return 'partial' if banner else 'silent'
+                sock.settimeout(remaining)
+                try:
+                    buf = sock.recv(255 - len(banner))
+                except TimeoutError:
+                    return 'partial' if banner else 'silent'
+                if not buf:
+                    return 'closed'
+                banner += buf
+            if not banner.endswith(b'\n'):
+                return 'partial'
+            return 'ok' if banner.startswith(b'SSH-2.0-') else 'other'
+    except ConnectionRefusedError:
+        return 'refused'
+    except OSError:
+        return 'network_error'
+
+
+def command(*args, timeout=8):
+    res = subprocess.run(
+        args,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.DEVNULL,
+        text=True,
+        timeout=timeout,
+    )
+    if res.returncode:
+        raise RuntimeError('command failed')
+    return res.stdout.strip()
+
+
+def properties(unit, fields):
+    lines = command(CTL, 'show', unit, '--property=' + ','.join(fields))
+    return dict(s.split('=', 1) for s in lines.splitlines() if '=' in s)
+
+
+def standard_socket():
+    # A socket unit may expose multiple Listen entries. Preserve all of them.
+    lines = command(CTL, 'show', 'ssh.socket', '--property=ActiveState,Accept,Listen').splitlines()
+    endpoints = {'Listen=0.0.0.0:22 (Stream)', 'Listen=127.0.0.1:22 (Stream)'}
+    return 'ActiveState=active' in lines and 'Accept=no' in lines and not endpoints.isdisjoint(lines)
+
+
+def listener():
+    props = properties(
+        UNIT,
+        [
+            'ActiveState',
+            'SubState',
+            'UnitFileState',
+            'MainPID',
+            'KillMode',
+            'ExecMainStartTimestampMonotonic',
+            'Job',
+        ],
+    )
+    expected = dict(
+        ActiveState='active', SubState='running', UnitFileState='enabled', KillMode='process', Job=''
+    )
+    if any(props.get(k) != v for k, v in expected.items()):
+        return None
+    pid = int(props['MainPID'])
+    started = int(props['ExecMainStartTimestampMonotonic'])
+    if pid <= 1 or started <= 0 or time.monotonic() - started / 1e6 < 180:
+        return None
+    if os.readlink(f'/proc/{pid}/exe') != SSHD:
+        return None
+    return pid, started
+
+
+def save(path, obj):
+    tmp = path.with_suffix('.tmp')
+    tmp.write_text(json.dumps(obj, separators=(',', ':')) + '\n')
+    os.replace(tmp, path)
+
+
+def record(kind, outcome, **extra):
+    row = dict(time=int(time.time()), uptime=int(time.monotonic()), event=kind, probe=outcome, **extra)
+    save(RUNTIME / 'last.json', row)
+    if kind == 'healthy':
+        return
+    dest = STATE / 'events.json'
+    events = json.loads(dest.read_text()) if dest.exists() else []
+    save(dest, events[-47:] + [row])
+    print(json.dumps(row), flush=True)
+
+
+def snapshot(pid):
+    # Keep diagnosis independent of journal rotation. No peer addresses, command lines or keys.
+    data = dict(pid=pid, tunnel_marker=Path('/run/thinksmart-intercom-tunnel.up').exists())
+    with open('/proc/meminfo') as f:
+        for line in f:
+            if line.startswith(('MemAvailable:', 'SwapFree:')):
+                data[line.split(':')[0]] = int(line.split()[1])
+    data['load1'] = os.getloadavg()[0]
+    proc = Path('/proc') / str(pid)
+    data['fds'] = len(list((proc / 'fd').iterdir()))
+    data['wait'] = (proc / 'wchan').read_text().strip()[:48]
+    data['state'] = (proc / 'stat').read_text().split()[2]
+    tcp = {}
+    for name in ('tcp', 'tcp6'):
+        table = Path('/proc/net') / name
+        if not table.exists():
+            continue
+        for line in table.read_text().splitlines()[1:]:
+            cols = line.split()
+            if cols[1].endswith(':0016'):
+                key = cols[3]
+                tcp[key] = tcp.get(key, 0) + 1
+                if key == '0A':
+                    data[name + '_queue'] = int(cols[4].split(':')[1], 16)
+    data['tcp_states'] = tcp
+    return data
+
+
+def allowed(history, now):
+    return len(history) < 2 and (not history or now - history[-1] >= 1800)
+
+
+def check():
+    original = listener()
+    if not original or not standard_socket():
+        save(RUNTIME / 'last.json', dict(time=int(time.time()), event='skipped'))
+        return
+    first = probe()
+    if first == 'ok':
+        record('healthy', first)
+        return
+    info = snapshot(original[0])
+    record('observed', first, **info)
+    if first not in BAD:
+        return
+    throttle = RUNTIME / 'budget.json'
+    now = int(time.monotonic())
+    history = json.loads(throttle.read_text()) if throttle.exists() else []
+    history = [t for t in history if now - t < LIMIT]
+    if not allowed(history, now):
+        record('rate_limited', first)
+        return
+    for _ in range(2):
+        time.sleep(20)
+        if listener() != original:
+            record('changed', first)
+            return
+        result = probe()
+        if result != first:
+            record('recovered' if result == 'ok' else 'inconsistent', result)
+            return
+    info = snapshot(original[0])
+    # Do not recycle a healthy listener during saturation, shutdown, maintenance or a config error.
+    if (
+        info['MemAvailable'] < 65536
+        or info['state'] in ('D', 'Z', 'T', 't')
+        or info['load1'] > 2 * (os.cpu_count() or 1)
+        or Path('/etc/ssh/sshd_not_to_be_run').exists()
+        or Path('/run/systemd/shutdown/scheduled').exists()
+        or command(CTL, 'is-system-running') != 'running'
+        or not standard_socket()
+    ):
+        record('deferred', first, **info)
+        return
+    try:
+        command(SSHD, '-t')
+    except (RuntimeError, OSError, subprocess.TimeoutExpired):
+        record('invalid_config', first)
+        return
+    final = probe()
+    if final != first or listener() != original:
+        record('cancelled', final)
+        return
+    save(throttle, history + [int(time.monotonic())])
+    record('attempt', final, **info)
+    command(CTL, '--job-mode=fail', 'try-restart', UNIT, timeout=110)
+    after = probe()
+    record('restored' if after == 'ok' else 'still_unhealthy', after)
+
+
+if __name__ == '__main__':
+    os.umask(0o077)
+    try:
+        check()
+    except Exception as exc:
+        # Fail closed. Never include environment, daemon diagnostics or raw addresses.
+        record('guard_error', type(exc).__name__)
+        sys.exit(1)

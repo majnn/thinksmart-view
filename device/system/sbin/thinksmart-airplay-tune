@@ -117,10 +117,14 @@ tune_turbo() {
 
 case "$ACTION" in
   init)  tune_init ;;
+  discovery)
+    [ "$#" -eq 1 ] || exit 2
+    exec /usr/bin/python3 -B -I /usr/local/sbin/thinksmart-airplay-discovery
+    ;;
   turbo) tune_turbo "${2:-}" "${3:-0}" ;;
   boost) tune_boost "${2:-}" ;;
   *)
-    echo "Usage: $0 {init|turbo {on|off} [uxplay_pid]|boost <pid>}" >&2
+    echo "Usage: $0 {init|discovery|turbo {on|off} [uxplay_pid]|boost <pid>}" >&2
     exit 2
     ;;
 esac

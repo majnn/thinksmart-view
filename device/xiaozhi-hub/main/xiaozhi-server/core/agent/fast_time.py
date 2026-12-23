@@ -21,6 +21,7 @@ from typing import TYPE_CHECKING
 import urllib.request
 import uuid
 
+from core.agent import spoken_queries
 from core.utils import turn_gen
 
 if TYPE_CHECKING:
@@ -142,7 +143,9 @@ _TIMER_LEFT_CORE = re.compile(
 _FOCUS_LEFT_CORE = re.compile(
     r"^(?:现在|当前)?(?:的)?(?:专注计时|专注|番茄钟)(?:还剩|还有|剩)(?:多久|多少时间|多长时间|几分钟|多少秒)$"
 )
-_TIMER_ELAPSED_CORE = re.compile(r"^(倒计时|计时器|秒表)(?:走了|过了|跑了)(?:多久|多少时间|多长时间)$")
+_TIMER_ELAPSED_CORE = re.compile(
+    r"^(倒计时|计时器|秒表)(?:已经)?(?:走了|过了|跑了)(?:多久|多少时间|多长时间)了?$"
+)
 _TIMER_STATUS_CORE = re.compile(r"^(?:倒计时|计时器)(?:状态|进度)(?:怎么样)?$")
 _NEXT_ALARM_CORE = re.compile(
     r"^(?:(?:我)?(?:现在|当前|目前)?(?:设了|定了|设置了|有)(?:几个|多少个|哪些|什么)闹钟|"
@@ -283,6 +286,20 @@ def classify(text: str, now: datetime | None = None) -> str | None:
     if not core:
         return None
 
+    kind = _classify_core(core, cur_now)
+    if kind is not None:
+        return kind
+
+    # 只在原规则未命中时尝试口语变体。保留原文供播报、说话人识别和失败回退。
+    spoken = spoken_queries.normalize(core)
+    if spoken != core:
+        kind = _classify_core(spoken, cur_now)
+        if kind is not None:
+            return kind
+    return spoken_queries.match(spoken)
+
+
+def _classify_core(core: str, cur_now: datetime) -> str | None:
     if m := _WEATHER_EXTREME_CORE.match(core):
         return "weather_high" if m[1] == "最高" else "weather_low"
     if m := _DAY_ALARM_CORE.match(core):

@@ -60,6 +60,12 @@ for _bin_dir in ('/usr/local/bin', str(Path(__file__).resolve().parent.parent / 
         sys.path.insert(0, _bin_dir)
 
 try:
+    from thinksmart_chat import prepare_chat
+except Exception:
+    def prepare_chat(body: dict) -> dict:
+        return body
+
+try:
     from thinksmart_http import etag_matches
 except Exception:
     def etag_matches(value, current: str) -> bool:
@@ -1487,12 +1493,12 @@ def clash_body_ok(method: str, tail: str, body: bytes) -> bool:
 
 
 # ============================== 接口与模型配置辅助 ==============================
-# 2026-11 最新各厂商主力模型与本机网关实测可用模型预设（支持一键点选，也可点「拉取接口可用模型」实时读取）
+# 各家常用的模型，点一下就填上；接口里到底有哪些，点「拉取可用模型」现查
 LLM_VENDORS = (
     {'id': 'deepseek', 'label': 'DeepSeek', 'entry': 'DeepSeekLLM', 'base_url': 'https://api.deepseek.com',
-     'models': ['deepseek-v4.1-flash-sg', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner', 'workbuddy-ai/deepseek-v4.1-flash-sg']},
+     'models': ['deepseek-v4.1-flash-sg', 'deepseek-flash', 'deepseek-v4-flash', 'deepseek-chat', 'deepseek-reasoner']},
     {'id': 'openai', 'label': 'OpenAI / 兼容网关', 'entry': 'OpenAILLM', 'base_url': 'https://api.openai.com/v1',
-     'models': ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-luna', 'codex/gpt-6.2-sol', 'codex/gpt-6.1-terra', 'codex/gpt-6.1-sol']},
+     'models': ['gpt-6.2-astra', 'gpt-6.2-sol', 'gpt-6.1-terra', 'gpt-6.1-sol', 'gpt-6-luna']},
     {'id': 'claude', 'label': 'Claude', 'entry': 'ClaudeAPI', 'base_url': 'https://api.anthropic.com/v1/',
      'models': ['claude-sonnet-5-5', 'claude-haiku-5-5', 'claude-opus-5-5', 'claude-fable-5-2']},
     {'id': 'gemini', 'label': 'Gemini', 'entry': 'GeminiAPI', 'base_url': 'https://generativelanguage.googleapis.com/v1beta/openai/',
@@ -1508,7 +1514,7 @@ LLM_VENDORS = (
     {'id': 'grok', 'label': 'xAI Grok', 'entry': 'GrokLLM', 'base_url': 'https://api.x.ai/v1',
      'models': ['grok-4.20', 'grok-4-fast', 'grok-4', 'grok-3-mini']},
     {'id': 'custom', 'label': '自定义 OpenAI 兼容', 'entry': 'CustomOpenAILLM', 'base_url': '',
-     'models': ['group/fastest-first'], 'hint': '支持任意 OpenAI 兼容接口（如中转站、本机 Ollama http://192.168.x.x:11434/v1 等），可点「拉取接口可用模型」自动读取'},
+     'models': [], 'hint': '支持任意 OpenAI 兼容接口（如中转站、本机 Ollama http://192.168.x.x:11434/v1 等），可点「拉取可用模型」自动读取'},
 )
 VENDOR_BY_ID = {v['id']: v for v in LLM_VENDORS}
 VENDOR_BY_ENTRY = {v['entry']: v for v in LLM_VENDORS}
@@ -1571,6 +1577,11 @@ SHERPA_LOCAL_MODELS = (
     {'dir': 'models/SenseVoiceSmall', 'type': 'sense_voice', 'label': 'SenseVoiceSmall 多语种（中英日韩粤）'},
 )
 SHERPA_MODEL_BY_DIR = {m['dir']: m for m in SHERPA_LOCAL_MODELS}
+SHERPA_MODEL_FILES = {   # 和小智 sherpa_onnx_local.py 要找的文件一致
+    'transducer': ('encoder*.onnx', 'decoder*.onnx', 'joiner*.onnx', 'tokens.txt'),
+    'sense_voice': ('model.int8.onnx', 'tokens.txt'),
+    'paraformer': ('model.int8.onnx', 'tokens.txt'),
+}
 
 EDGE_VOICES = (
     {'value': 'zh-CN-XiaoxiaoNeural', 'name': '晓晓 · 温暖女声（普通话）'},
@@ -4100,20 +4111,38 @@ class Admin:
 
     @staticmethod
     def _resolve_sherpa_dir(shp_a: dict) -> tuple[str, Path]:
-        cands = []
-        if shp_a.get('model_dir'):
-            cands.append(str(shp_a.get('model_dir')))
-        cands.extend([
-            'models/sherpa-onnx-x-asr-zipformer-transducer-zh-en-punct-int8-2026-06-03',
-            'models/SenseVoiceSmall',
-            'models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17',
-        ])
-        for rel in cands:
-            p = Path(rel) if os.path.isabs(rel) else (HUB_DIR / rel)
-            if p.is_dir():
-                return rel, p
-        first = cands[0]
-        return first, (Path(first) if os.path.isabs(first) else (HUB_DIR / first))
+        """小智用的是哪个模型文件夹：写了就是它（没装也照实说，不拿别的顶替）；没写才找装好的"""
+        at = lambda rel: Path(rel) if os.path.isabs(rel) else (HUB_DIR / rel)
+        rel = str(shp_a.get('model_dir') or '').strip()
+        if not rel:
+            cands = ([m['dir'] for m in SHERPA_LOCAL_MODELS]
+                     + ['models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17'])
+            rel = next((c for c in cands if Admin._sherpa_ready(at(c))), cands[0])
+        return rel, at(rel)
+
+    def _sherpa_missing(self, shc: dict) -> bool:
+        """正要换成本机离线识别，可模型没装：换过去小智就听不见了。本来就在用的不拦（可能正在补装）"""
+        merged, _custom = load_hub_configs()
+        sel = merged.get('selected_module') if isinstance(merged.get('selected_module'), dict) else {}
+        if str(sel.get('ASR') or 'SherpaXASR') == 'SherpaXASR':
+            return False
+        shp = (merged.get('ASR') or {}).get('SherpaXASR')
+        shp = shp if isinstance(shp, dict) else {}
+        known = SHERPA_MODEL_BY_DIR.get(str(shc.get('model_dir') or '').strip())
+        if known:
+            shp = {'model_dir': known['dir'], 'model_type': known['type']}
+        return not self._sherpa_ready(self._resolve_sherpa_dir(shp)[1], str(shp.get('model_type') or ''))
+
+    @staticmethod
+    def _sherpa_ready(p: Path, mtype: str = '') -> bool:
+        """模型装好了没有：光有文件夹不算（小智自带一个空壳 SenseVoiceSmall），要用的文件都在才算"""
+        if not mtype:
+            low = p.name.lower()
+            mtype = 'transducer' if 'transducer' in low or 'zipformer' in low else 'sense_voice'
+        try:
+            return p.is_dir() and all(any(p.glob(n)) for n in SHERPA_MODEL_FILES.get(mtype, ('*.onnx',)))
+        except OSError:
+            return False
 
     def _read_settings_sync(self, probe_info: dict) -> dict:
         with self.cfg_lock:
@@ -4185,7 +4214,7 @@ class Admin:
             cn_models = _normalize_call_models(cn_cfg.get('models'))
             call_names_out = {
                 'enabled': bool(cn_cfg.get('enabled', True)),
-                'reply': str(cn_cfg.get('reply') or '我在，请说')[:40],
+                'reply': str(cn_cfg.get('reply') or '我在')[:40],
                 'models': cn_models,
                 'models_text': _format_call_models_text(cn_models),
                 'preset_text': _format_call_models_text(dict(CALL_NAME_PRESETS)),
@@ -4395,7 +4424,7 @@ class Admin:
                 shp_hw_score = 1.5
             shp_mtype = str(shp_a.get('model_type') or ('transducer' if 'transducer' in shp_dir_rel.lower() or 'zipformer' in shp_dir_rel.lower() else 'sense_voice'))
             shp_models_out = [
-                {**m, 'installed': (HUB_DIR / m['dir']).is_dir()}
+                {**m, 'installed': self._sherpa_ready(HUB_DIR / m['dir'], m['type'])}
                 for m in SHERPA_LOCAL_MODELS
             ]
             kws_paths = _int_or(ccfg.get('kws_paths'), 8, 4, 16)
@@ -4448,7 +4477,7 @@ class Admin:
                 },
                 'asr': {
                     'selected': sel_asr,
-                    'sherpa_ready': shp_dir_p.is_dir(),
+                    'sherpa_ready': self._sherpa_ready(shp_dir_p, shp_mtype),
                     'doubao_resources': list(DOUBAO_ASR_RESOURCES),
                     'mac': {
                         'base_url': clean_text_val(mac_a.get('base_url')),
@@ -5554,7 +5583,7 @@ class Admin:
         cn_patch = None
         if isinstance(d.get('call_names'), dict):
             cn_in = d['call_names']
-            cn_rep = str(cn_in.get('reply') or '我在，请说').strip()[:40] or '我在，请说'
+            cn_rep = str(cn_in.get('reply') or '').strip()[:40] or '我在'
             cn_models = _parse_call_models_input(cn_in['models']) if 'models' in cn_in else None
             cn_patch = (bool(cn_in.get('enabled', True)), cn_rep, cn_models)
 
@@ -5784,6 +5813,8 @@ class Admin:
         asr_sel = str(asr_in.get('selected') or '').strip() if 'selected' in asr_in else None
         if asr_sel is not None and asr_sel not in ('MacASR', 'SherpaXASR', 'DoubaoStreamASRV2'):
             raise ApiError('不支持这个语音识别方案')
+        if asr_sel == 'SherpaXASR' and await asyncio.to_thread(self._sherpa_missing, asr_in.get('sherpa') if isinstance(asr_in.get('sherpa'), dict) else {}):
+            raise ApiError('这台大屏上还没有离线识别模型，先用另外两种识别方式')
 
         ops = [
             {'op': 'set', 'path': ['selected_module', section], 'value': selected}
@@ -6329,7 +6360,10 @@ class Admin:
             with self.cfg_lock:
                 merged, _ = load_hub_configs()
                 fc = ((merged.get('Intent') or {}).get('function_call') or {})
-                cur_funcs = [str(f).strip() for f in (fc.get('functions') or ['get_weather', 'get_news_from_newsnow', 'play_music', 'web_search', 'change_role']) if str(f).strip() in INTENT_PLUGIN_IDS]
+                all_funcs = [str(f).strip() for f in (fc.get('functions') or ['get_weather', 'get_news_from_newsnow', 'play_music', 'web_search', 'change_role'])]
+                cur_funcs = [f for f in all_funcs if f in INTENT_PLUGIN_IDS]
+                own_funcs = [f for f in dict.fromkeys(all_funcs) if f not in INTENT_PLUGIN_IDS and re.fullmatch(r'[A-Za-z_]\w{0,63}', f)
+                             and (HUB_DIR / 'plugins_func' / 'functions' / f'{f}.py').is_file()]
                 if raw_plugs is not None:
                     chosen = [str(p).strip() for p in raw_plugs if str(p).strip() in INTENT_PLUGIN_IDS]
                     if 'enabled' in ws:
@@ -6349,7 +6383,7 @@ class Admin:
                     {'op': 'set', 'path': ['plugins', 'get_weather', 'location'], 'value': city},
                     {'op': 'set', 'path': ['plugins', 'get_weather', 'default_location'], 'value': city},
                     {'op': 'set', 'path': ['Intent', 'function_call', 'type'], 'value': 'function_call'},
-                    {'op': 'set', 'path': ['Intent', 'function_call', 'functions'], 'value': cur_funcs},
+                    {'op': 'set', 'path': ['Intent', 'function_call', 'functions'], 'value': cur_funcs + own_funcs},
                     {'op': 'del', 'path': ['plugins', 'web_search', 'provider']},
                     {'op': 'del', 'path': ['plugins', 'web_search', 'max_results']},
                     {'op': 'set', 'path': ['plugins', 'web_search', 'base_url'], 'value': ws_url},
@@ -7084,11 +7118,12 @@ class Admin:
             await asyncio.sleep(0.4)
             return jok(note='已触发小智语音网关平滑重启（约 15 秒完成模型热身）', **(await self._full_settings()))
 
+        has_disp = 'auto_brightness' in d or 'brightness' in d
         auto_b = bool(d.get('auto_brightness', True))
         try:
             b_lvl = max(0, min(100, int(d.get('brightness', 100))))
-            vol = max(0, min(100, int(d.get('volume', 60))))
-            avol = max(0, min(100, int(d.get('alarm_volume', 70))))
+            vol = max(0, min(100, int(d['volume']))) if d.get('volume') is not None else None
+            avol = max(0, min(100, int(d['alarm_volume']))) if d.get('alarm_volume') is not None else None
         except (TypeError, ValueError):
             raise ApiError('亮度与音量必须是 0~100 的整数')
         atone = str(d.get('alarm_tone') or 'coffee').strip()
@@ -7107,17 +7142,23 @@ class Admin:
 
         prev_cc = await asyncio.get_running_loop().run_in_executor(None, read_json, CLIENT_CFG, {})
         prev_bt = bool(prev_cc.get('bluetooth', True)) if isinstance(prev_cc, dict) else True
+        prev_vol = prev_cc.get('volume') if isinstance(prev_cc, dict) and isinstance(prev_cc.get('volume'), int) and not isinstance(prev_cc.get('volume'), bool) else None
 
         # 1) Push display first (:8092 requires single-key body + Origin; manual level internally syncs :8090/api/brightness)
-        disp_ok, ack_disp, disp_warn = await self._push_display(auto_b, None if auto_b else b_lvl)
+        ack_disp, disp_warn = None, ''
+        if has_disp:
+            _, ack_disp, disp_warn = await self._push_display(auto_b, None if auto_b else b_lvl)
 
         # 2) Push client endpoints sequentially on loopback (<10ms total, avoiding concurrent config.json writes)
-        cli_steps = [
-            ('/api/volume', {'volume': vol}, 2.5),
-            ('/api/alarm-volume', {'volume': avol}, 2.5),
+        cli_steps = []
+        if vol is not None and (prev_vol is None or prev_vol != vol or d.get('force_volume')):
+            cli_steps.append(('/api/volume', {'volume': vol}, 2.5))
+        if avol is not None:
+            cli_steps.append(('/api/alarm-volume', {'volume': avol}, 2.5))
+        cli_steps.extend([
             ('/api/alarm-tone', {'tone': atone}, 2.5),
             ('/api/screen-off', screen_off_val, 2.5),
-        ]
+        ])
         if bt_en != prev_bt or d.get('force_bluetooth'):
             cli_steps.append(('/api/bluetooth', {'enabled': bt_en}, 5.0))
 
@@ -7134,12 +7175,13 @@ class Admin:
         def _write():
             with self.cfg_lock:
                 patch = {
-                    'alarm_volume': avol,
                     'alarm_tone': atone,
                     'screen_off': screen_off_val,
                     'bluetooth': bt_en,
                 }
-                if not auto_b:
+                if avol is not None:
+                    patch['alarm_volume'] = avol
+                if has_disp and not auto_b:
                     patch['brightness'] = b_lvl
                 write_client_cfg_patch(patch)
 
@@ -7208,25 +7250,25 @@ class Admin:
                     timeout=aiohttp.ClientTimeout(total=12, sock_connect=5),
                     allow_redirects=False,
                 ) as r:
-                    raw = await read_resp_bounded(r, 524288)
+                    raw = await read_resp_bounded(r, 4 << 20)      # 大的聚合网关有几百个模型，每个还带一段说明
                     ms = round((time.monotonic() - t0) * 1000)
                     if r.status != 200:
                         msg_s = _redact_err(raw.decode('utf-8', errors='replace'), ak)
                         raise ApiError(f'拉取模型列表返回 HTTP {r.status}：{msg_s[:120]}', 502)
                     j = json.loads(raw.decode('utf-8'))
                     items = j.get('data') if isinstance(j.get('data'), list) else (j.get('models') if isinstance(j.get('models'), list) else [])
-                    out_models = []
+                    out_models = {}
                     for it in items:
                         mid = str(it.get('id') or it.get('name') or '').strip() if isinstance(it, dict) else str(it or '').strip()
                         if mid.startswith('models/'):
                             mid = mid[7:]
-                        if mid and len(mid) <= 120 and not any(ch.isspace() for ch in mid) and mid not in out_models:
-                            out_models.append(mid)
-                            if len(out_models) >= 120:
+                        if mid and len(mid) <= 120 and not any(ch.isspace() for ch in mid):
+                            out_models[mid] = 1
+                            if len(out_models) >= 1000:        # 页面能搜，多给一些，别让人搜不到
                                 break
                     if not out_models:
                         raise ApiError('该接口未返回可用模型列表（可直接在上方手动输入模型名称）', 502)
-                    return jok(ms=ms, models=out_models, message=f'已从接口拉取 {len(out_models)} 个可用模型（{ms} ms），点击胶囊即可选用')
+                    return jok(ms=ms, models=list(out_models), message=f'找到 {len(out_models)} 个模型，点一个就选上')
             except ApiError:
                 raise
             except Exception as e:
@@ -7280,7 +7322,7 @@ class Admin:
             try:
                 async with self.sess.post(
                     chat_url,
-                    json=req_body,
+                    json=prepare_chat(req_body),
                     headers=hdrs,
                     proxy=_clash_proxy_for_url(chat_url),
                     timeout=aiohttp.ClientTimeout(total=22, sock_connect=6),
@@ -7703,6 +7745,7 @@ class Admin:
             sel = str(d.get('selected') or 'SherpaXASR').strip()
             if sel == 'SherpaXASR':
                 req_md = str(d.get('model_dir') or '').strip()
+                shp_a = ((merged.get('ASR') or {}).get('SherpaXASR')) or {}
                 if req_md:
                     if len(req_md) > 200 or '\\' in req_md or '\x00' in req_md or os.path.isabs(req_md) or '..' in Path(req_md).parts:
                         raise ApiError('本机离线模型路径格式不对')
@@ -7713,11 +7756,12 @@ class Admin:
                     except OSError:
                         raise ApiError('本机离线模型路径不可访问')
                 else:
-                    shp_a = ((merged.get('ASR') or {}).get('SherpaXASR')) or {}
-                    _rel, p = self._resolve_sherpa_dir(shp_a)
-                if p.is_dir():
-                    return jok(ms=1, message=f'本机离线识别模型就绪（{p.name}）')
-                raise ApiError(f'未找到本机离线模型目录：{p.name}', 404)
+                    req_md, p = self._resolve_sherpa_dir(shp_a)
+                known = SHERPA_MODEL_BY_DIR.get(req_md)
+                mtype = known['type'] if known else (str(shp_a.get('model_type') or '') if req_md == shp_a.get('model_dir') else '')
+                if self._sherpa_ready(p, mtype):
+                    return jok(ms=1, message=f'能用（{p.name}）')
+                raise ApiError(f'这台大屏上还没有这个离线模型：{p.name}', 404)
             if sel == 'MacASR':
                 mac_c = ((merged.get('ASR') or {}).get('MacASR')) or {}
                 saved_u = normalize_mac_asr_url(clean_text_val(mac_c.get('base_url'))) if clean_text_val(mac_c.get('base_url')) else ''

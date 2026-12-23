@@ -4230,7 +4230,9 @@ def make_app(inbox=None, countdowns=None):
     inbox_memo = {}
     msgs_memo = {}
     photo_sum_memo = {'sig': None, 'val': {'count': 0, 'rev': 1, 'fit_mode': 'collage', 'interval': 15, 'active_album': ''}}
-    photo_cmd_box = {'seq': 0, 'action': '', 'album': '', 'at': 0.0}
+    # The sequence starts at the clock: when it began at 0 after a restart of this service, the pages on the
+    # screen (which remember the last number they obeyed) ignored the next commands.
+    photo_cmd_box = {'seq': int(time.time()), 'action': '', 'album': '', 'at': float('-inf')}
 
     def etag_matches(inm: str | None, etag: str) -> bool:
         if not inm or not etag:
@@ -5262,9 +5264,11 @@ def make_app(inbox=None, countdowns=None):
         ph_seq = int(photo_cmd_box['seq']) if ph_on else 0
         ph_act = str(photo_cmd_box['action']) if ph_on else ''
         ph_fresh = bool(ph_on and ph_seq > 0 and (time.monotonic() - photo_cmd_box['at']) < 15.0)
+        ph_alb = str(photo_cmd_box['album']) if ph_fresh else ''
+        ph_rev = int((await _photos_summary_fast_async()).get('rev') or 0) if ph_on else 0
         tw = _tutor_wake_token()
-        return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, tw),
-                          lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'tutor_wake': tw})(inbox.unread()), 4)
+        return _memo_resp(request, inbox_memo, (inbox.version, cd_seq, cd_fresh, cd_cseq, cd_cfresh, ph_seq, ph_act, ph_fresh, ph_alb, ph_rev, tw),
+                          lambda: (lambda u: {'count': len(u), 'unread': u[:5], 'cd_open_seq': cd_seq, 'cd_open_fresh': cd_fresh, 'cd_close_seq': cd_cseq, 'cd_close_fresh': cd_cfresh, 'photo_cmd_seq': ph_seq, 'photo_cmd_action': ph_act, 'photo_cmd_fresh': ph_fresh, 'photo_cmd_album': ph_alb, 'photo_rev': ph_rev, 'tutor_wake': tw})(inbox.unread()), 4)
 
     async def post_ack(request):
         body = await body_of(request)
@@ -6439,6 +6443,12 @@ def make_app(inbox=None, countdowns=None):
                     return web.json_response({'ok': False, 'text': f'没有找到叫「{alb_q}」的相册，目前有：{avail}。'})
                 chosen_album = match['id']
                 chosen_label = match['name']
+            # Do not switch to an empty album: the choice is saved, the frame and the screensaver would stay without photos.
+            if chosen_album and vis_cnt > 0:
+                n_in = int(lib.get('favorite_count') or 0) if chosen_album == '__fav__' else int(match.get('count') or 0)
+                if n_in <= 0:
+                    return web.json_response({'ok': False, 'text': '还没有收藏的照片。看照片时点一下屏幕，再点收藏就有了。' if chosen_album == '__fav__'
+                                              else f'「{chosen_label}」里还没有照片，先不切换。'})
             try:
                 await _io(lambda: _ts_photos.update_settings({'active_album': chosen_album}, home_state=STATE))
             except _ts_photos.PhotoError as e:
@@ -6446,6 +6456,8 @@ def make_app(inbox=None, countdowns=None):
 
         if act not in ('open', 'close', 'next', 'prev', 'pause', 'resume', 'album'):
             return web.json_response({'ok': False, 'text': f'不支持的相框操作：{raw_act}'}, status=400)
+        if act in ('next', 'prev') and len(lib.get('photos') or []) < 2:
+            return web.json_response({'ok': False, 'text': '现在放的相册里只有一张照片，没有可以换的。' if lib.get('photos') else '现在放的相册里还没有照片。'})
 
         photo_cmd_box['seq'] += 1
         photo_cmd_box['action'] = 'open' if act == 'album' else act

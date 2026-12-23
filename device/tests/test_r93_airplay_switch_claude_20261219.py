@@ -272,6 +272,11 @@ class TestWrapperH265AndOptions(unittest.TestCase):
         with mock.patch.object(self.ap, 'uxplay_supported_options', return_value=o174):
             on, off = self.ap.build_cmd(True), self.ap.build_cmd(False)
         self.assertEqual(on[-1], '-h265')
+        for cmd in (on, off):
+            pipeline = cmd[cmd.index('-vc') + 1]
+            self.assertIn('videocrop name=autocrop', pipeline)
+            self.assertIn('pixel-aspect-ratio=1/1', pipeline)
+            self.assertNotIn('name=autopar', pipeline)
         self.assertIn('thread-type=frame', on[on.index('-vd') + 1])
         self.assertNotIn('-h265', off)
         self.assertIn('thread-type=slice', off[off.index('-vd') + 1])

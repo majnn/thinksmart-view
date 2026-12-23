@@ -392,6 +392,13 @@ details.trash[open] > summary .chev { transform: rotate(90deg); }
   border: none; background: none; color: var(--muted); border-radius: 10px; display: grid; place-items: center;
 }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* 挑模型：先露 12 个，全部展开时自己滚动，不把下面的设置顶走 */
+.m-pick .search { display: block; margin-top: 8px; }
+.m-pick .chips { margin-top: 8px; }
+.m-pick button.chip:not(.on):hover { background: var(--surface-2); border-color: var(--dim); color: var(--text); }      /* 主题色只留给选中的 */
+.m-pick .chips.tall { max-height: 320px; overflow-y: auto; overscroll-behavior: contain; padding: 10px; border: 1px solid var(--line); border-radius: 14px; }
+.m-more { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
+.m-more:not(:has(> :not([hidden]))) { display: none; }
 .chip {
   display: inline-flex; align-items: center; gap: 5px; min-height: 34px; padding: 0 12px; border-radius: 999px;
   border: 1px solid var(--line); background: var(--surface-2); color: var(--muted); font-size: 13px; font-weight: 400;
@@ -884,7 +891,14 @@ html[data-spectrum] body :is(.nav-item.on,.seg button.on,.tabs .on,.btn.tint,.ch
                     <button class="chip" type="button" id="btnFetchModels"><svg class="i s"><use href="#i-refresh"/></svg>拉取可用模型</button>
                   </div>
                   <input class="inp" type="text" id="llmModel" placeholder="例如 gpt-6.2-sol / deepseek-v4.1-flash-sg" spellcheck="false">
-                  <div class="chips" id="llmModelChips"></div>
+                  <div class="m-pick" id="llmPick" hidden>
+                    <label class="search" hidden><svg class="i s"><use href="#i-search"/></svg><input class="inp" type="search" id="llmFind" placeholder="搜模型名，比如 flash" aria-label="搜模型名" enterkeyhint="search" autocomplete="off" spellcheck="false"></label>
+                    <div class="chips"></div>
+                    <div class="m-more">
+                      <button class="btn sm" type="button" data-mact="open" hidden></button>
+                      <button class="btn sm" type="button" data-mact="other" hidden></button>
+                    </div>
+                  </div>
                 </div>
               </div>
               <div class="field" style="margin-top:12px">
@@ -3523,6 +3537,7 @@ const cfgUi = {
   llmDrafts: {},
   fetchedModels: {},
   tutorFetched: [],
+  pick: { llmPick: { q: '', open: false, other: false } },
   clearSecrets: {},
   secretMeta: {},
   memDevice: 'default',
@@ -3697,7 +3712,7 @@ function setCfgDirty(g, on) {
 }
 (() => {
   const view = document.querySelector('[data-view="cfg"]');
-  const notSetting = new Set(['ttsPvText', 'qwAddCityInp', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp']);
+  const notSetting = new Set(['llmFind', 'ttsPvText', 'qwAddCityInp', 'clashDnsHost', 'clashLogLevel', 'clashFindProc', 'clashTcpConc', 'clashUniDelay', 'clashSniffing', 'clashIpv6', 'callLearnTarget', 'focusMinInp', 'focusBreakInp', 'qqSleepSoundSel', 'qqSleepDurSel', 'backupFileInp']);
   const noDirtyBtns = new Set(['btnFetchModels', 'btnFetchTutorModels', 'btnCopyStudySec', 'btnClearMissedAlarms', 'btnCallLearn', 'btnStopCallLearn', 'btnRefreshAsrRecent', 'btnPreviewPrompt', 'btnPullHubTts', 'btnStudyCheckNow', 'btnPreviewAlarmTone', 'btnOpenAlarmMsgTab', 'btnOpenCallTab', 'btnJumpBackupCard', 'btnOpenSongsTab', 'btnOpenStudyTab', 'btnOpenTutorTab', 'btnOpenCdTab', 'btnJumpChatHist', 'btnExportSanitized', 'btnExportFull', 'btnImportBackup', 'btnRebootDevice', 'btnReloadChatHist', 'btnClearModelChat', 'btnStartFocus', 'btnStopFocus', 'btnStartQqSleep', 'btnExtendQqSleep', 'btnDimQqSleep', 'btnStopQqSleep', 'btnAbortVoice', 'btnStopDeskTimer', 'btnWakeScreen']);
   const onEdit = e => {
     const t = e.target;
@@ -3707,7 +3722,7 @@ function setCfgDirty(g, on) {
   view.addEventListener('change', onEdit);
   view.addEventListener('click', e => {
     const b = e.target.closest && e.target.closest('.v-card, button.chip, [data-rmcity]');
-    if (!b || noDirtyBtns.has(b.id) || b.hasAttribute('data-chmodel') || b.hasAttribute('data-nwch') || b.hasAttribute('data-btdis') || b.hasAttribute('data-btrm') || b.hasAttribute('data-rmalarm') || b.hasAttribute('data-addhw') || b.hasAttribute('data-addcorr') || b.hasAttribute('data-addcallalias')) return;
+    if (!b || noDirtyBtns.has(b.id) || b.hasAttribute('data-mact') || b.hasAttribute('data-chmodel') || b.hasAttribute('data-nwch') || b.hasAttribute('data-btdis') || b.hasAttribute('data-btrm') || b.hasAttribute('data-rmalarm') || b.hasAttribute('data-addhw') || b.hasAttribute('data-addcorr') || b.hasAttribute('data-addcallalias')) return;
     if (b.matches && b.matches('button.chip') && !b.hasAttribute('data-clrsec') && !['btnGenStudySec', 'btnFillCnPresets', 'btnAsrPromptDef'].includes(b.id) && b.classList.contains('on')) return;
     if (b.classList.contains('v-card') && cfgState) {
       if (b.dataset.vid && cfgState.llm) {
@@ -3742,18 +3757,77 @@ function saveLlmDraft() {
   }
 }
 
-function renderLlmModelChips(vid, curModel) {
-  const vs = (cfgState && cfgState.llm && cfgState.llm.vendors) || [];
-  const v = vs.find(x => x.id === vid);
-  const baseList = v && Array.isArray(v.models) ? v.models : [];
-  const fetched = cfgUi.fetchedModels[vid] || [];
-  const merged = [];
-  for (const m of [...fetched, ...baseList]) {
-    if (m && !merged.includes(m)) merged.push(m);
+/* 2026-12-22 Claude r102：挑模型。接口常给上百个名字：先露 12 个，多了能搜，
+   语音、画图这类不能对话的默认不列；正在用的那个总看得见 */
+const MODEL_SHOW = 12;
+const NOT_CHAT = new RegExp([
+  'tts|asr(?![a-z])|whisper|transcri|translat|speech|voice|realtime|paraformer|sambert|lyria',                              // 说话、听写、翻译
+  'imagen|dall-?e|nano-?banana|seedream|seedance|seededit|cogview|cogvideo|stable-?diffusion|midjourney|kolors|3d(?![a-z\\d])',   // 画图、视频
+  'embed|rerank|minilm|moderation|guard|ocr(?![a-z])',                                                                       // 检索、审核、认字
+  'robotics|computer-use|ui-tars|deep-research|babbage|davinci|turbo-instruct',                                              // 机器人、操作电脑、老接口
+  '(?:^|[^a-z])(?:stt|audio|live|music|suno|images?|imagine|video|sora|veo|kling|vidu|hailuo|flux|sdxl|sd3|mj|wanx?|[ti]2[iv]|mt|bge|gte|m3e|clip|aqa)(?![a-z])',   // 这些要整个词才算
+].join('|'), 'i');
+/* 没拉过就列常用的。拉到了就只列接口里真有的：各家常用的排前面，其余按名字排；mine 是存着的那个，接口里没有也留着 */
+function modelNames(got, usual, mine) {
+  if (!got.length) return usual;
+  const has = new Set(got), top = [...usual, ...((cfgState && cfgState.llm && cfgState.llm.vendors) || []).flatMap(v => v.models || [])].filter(m => has.has(m));
+  const rest = [...got].sort(new Intl.Collator('en', { numeric: true, sensitivity: 'base' }).compare);
+  return [...new Set([...top, ...rest, ...mine])].filter(Boolean);
+}
+/* st：q 搜的字，open 展开了，other 不能对话的也列。搜的时候不管大小写和横杠，gpt4o 也能找到 gpt-4o */
+function pickModels(names, cur, st) {
+  const flat = s => s.toLowerCase().replace(/[^\p{L}\d]/gu, '');
+  const words = st.q.split(/\s+/).map(flat);
+  const hit = names.filter(m => words.every(w => flat(m).includes(w)));
+  const chat = hit.filter(m => m === cur || !NOT_CHAT.test(m));
+  const all = st.other ? hit : chat, fold = all.length > MODEL_SHOW;
+  let list = all;
+  if (fold && !st.open) {
+    list = all.slice(0, MODEL_SHOW);
+    if (all.includes(cur) && !list.includes(cur)) list = [cur, ...list.slice(0, -1)];
   }
-  $('llmModelChips').innerHTML = merged.map(m =>
-    `<button type="button" class="chip${m === curModel ? ' on' : ''}" data-mchip="${esc(m)}">${esc(m)}</button>`
-  ).join('');
+  return { list, total: all.length, fold, other: hit.length - chat.length };
+}
+const MODEL_PICKS = {
+  llmPick: {
+    inp: () => $('llmModel'),
+    names: () => {
+      const v = ((cfgState && cfgState.llm && cfgState.llm.vendors) || []).find(x => x.id === cfgUi.vendor) || {};
+      return modelNames(cfgUi.fetchedModels[cfgUi.vendor] || [], v.models || [], [v.model]);
+    },
+  },
+};
+function drawModels(id) {
+  const p = MODEL_PICKS[id], st = cfgUi.pick[id], box = $(id);
+  if (!p || !box) return;
+  const at = q => box.querySelector(q);
+  const names = p.names(), cur = p.inp().value.trim(), r = pickModels(names, cur, st);
+  box.hidden = !names.length;
+  at('.search').hidden = names.length <= MODEL_SHOW;
+  at('.chips').classList.toggle('tall', r.fold && st.open);
+  at('.chips').innerHTML = r.list.map(m => `<button type="button" class="chip${m === cur ? ' on' : ''}" data-mdl="${esc(m)}">${esc(m)}</button>`).join('') ||
+    `<span class="muted small">${r.other ? '没有能对话的' : '没找到，也可以直接填名字'}</span>`;
+  const open = at('[data-mact="open"]'), other = at('[data-mact="other"]');
+  open.hidden = !r.fold;
+  open.textContent = st.open ? '收起' : `展开全部（${r.total}）`;
+  open.setAttribute('aria-expanded', String(st.open));
+  other.hidden = !r.other;
+  other.textContent = `${st.other ? '隐藏' : '显示'}语音、画图等 ${r.other} 个`;
+}
+function resetModels(id) {
+  Object.assign(cfgUi.pick[id], { q: '', open: false, other: false });
+  const inp = $(id)?.querySelector('input');
+  if (inp) inp.value = '';
+}
+for (const id of Object.keys(MODEL_PICKS)) {
+  $(id)?.addEventListener('input', e => { cfgUi.pick[id].q = e.target.value; drawModels(id); });
+  $(id)?.addEventListener('click', e => {
+    const act = e.target.closest('[data-mact]'), b = e.target.closest('[data-mdl]');
+    if (act) { cfgUi.pick[id][act.dataset.mact] = !cfgUi.pick[id][act.dataset.mact]; drawModels(id); }
+    if (!b) return;
+    MODEL_PICKS[id].inp().value = b.dataset.mdl;
+    $(id).querySelectorAll('[data-mdl]').forEach(x => x.classList.toggle('on', x === b));      // 不重画，点的时候按钮不会跑
+  });
 }
 
 function renderLlmVendorFields(vid) {
@@ -3765,6 +3839,7 @@ function renderLlmVendorFields(vid) {
   const vs = cfgState.llm.vendors || [];
   const v = vs.find(x => x.id === vid) || vs[0];
   if (!v) return;
+  if (cfgUi.vendor !== v.id) resetModels('llmPick');
   cfgUi.vendor = v.id;
   $('btnSaveVendorOnly').hidden = (v.id === actDef);
   $('btnSaveLlm').innerHTML = v.id === actDef
@@ -3786,7 +3861,7 @@ function renderLlmVendorFields(vid) {
       $('llmApiKey').value = draft.api_key;
     }
   }
-  renderLlmModelChips(v.id, curModel);
+  drawModels('llmPick');
   const h = $('llmVendorHint');
   h.hidden = !v.hint;
   h.textContent = v.hint || '';
@@ -3799,16 +3874,7 @@ $('llmVendorGrid').addEventListener('click', e => {
     renderLlmVendorFields(b.dataset.vid);
   }
 });
-$('llmModelChips').addEventListener('click', e => {
-  const b = e.target.closest('[data-mchip]');
-  if (!b) return;
-  $('llmModel').value = b.dataset.mchip;
-  $('llmModelChips').querySelectorAll('[data-mchip]').forEach(x => x.classList.toggle('on', x === b));
-});
-$('llmModel').addEventListener('input', () => {
-  const curVal = $('llmModel').value.trim();
-  $('llmModelChips').querySelectorAll('[data-mchip]').forEach(x => x.classList.toggle('on', x.dataset.mchip === curVal));
-});
+$('llmModel').addEventListener('input', () => drawModels('llmPick'));
 
 ['tutFast', 'tutDeep', 'tutBackup'].forEach(id => {
   $(id).addEventListener('focus', () => { cfgUi.tutTarget = id; renderTutorPresetChips(); });
@@ -3892,17 +3958,17 @@ $('btnFetchTutorModels').addEventListener('click', async e => {
 });
 
 $('btnFetchModels').addEventListener('click', async e => {
-  const btn = e.currentTarget;
+  const btn = e.currentTarget, vid = cfgUi.vendor;
   const j = await runLiveTest(btn, 'resTestLlm', {
     kind: 'llm_models',
-    vendor: cfgUi.vendor,
+    vendor: vid,
     base_url: $('llmBaseUrl').value.trim(),
     api_key: $('llmApiKey').value.trim(),
     clear_api_key: !!cfgUi.clearSecrets.llmApiKey,
   });
   if (j && Array.isArray(j.models) && j.models.length) {
-    cfgUi.fetchedModels[cfgUi.vendor] = j.models;
-    renderLlmModelChips(cfgUi.vendor, $('llmModel').value.trim());
+    cfgUi.fetchedModels[vid] = j.models;       // 等的时候可能换了一家
+    if (vid === cfgUi.vendor) { resetModels('llmPick'); drawModels('llmPick'); }
   }
 });
 

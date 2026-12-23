@@ -1,0 +1,13 @@
+[Unit]
+# Do not duplicate the original 8-inch installation.
+ConditionPathExists=!/etc/systemd/system/timers.target.wants/view8-ssh-guard.timer
+Description=Check the local SSH listener on this View
+
+[Timer]
+OnBootSec=4min
+OnUnitInactiveSec=3min
+AccuracySec=10s
+Persistent=false
+
+[Install]
+WantedBy=timers.target

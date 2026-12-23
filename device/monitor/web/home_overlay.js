@@ -276,33 +276,40 @@
   #tsSaverLayer.night .ts-sv-photo::after{content:"";position:absolute;inset:0;z-index:6;pointer-events:none;background:rgba(0,0,0,.44)}
   #tsSaverLayer.blank-dim .ts-sv-photo{opacity:.42}
   #tsSaverLayer.blank-dim.night-dim .ts-sv-photo{opacity:.28}
-  .ts-svp-layer{position:absolute;inset:0;opacity:0;transition:opacity .85s ease;overflow:hidden;display:flex;align-items:center;justify-content:center}
+  .ts-svp-layer{position:absolute;inset:0;opacity:0;transition:opacity 1.2s ease;overflow:hidden;display:flex;align-items:center;justify-content:center}
   #tsSaverLayer.blank-dim .ts-svp-layer{transition:none}
   .ts-svp-layer.active{opacity:1;z-index:2}
-  .ts-svp-layer.leaving{opacity:0;z-index:1}
-  .ts-svp-bg{position:absolute;inset:0}
+  .ts-svp-layer.leaving{opacity:1;z-index:1;transition:none}      /* 旧照片垫着不动，新照片盖上去，中间不会暗一下 */
+  /* 2026-12-22 Claude r101：磨砂玻璃底，和全屏相框一样（tsFrost 用小画布画的，不用模糊滤镜） */
+  .ts-svp-bg{position:absolute;inset:0;overflow:hidden}
+  .ts-svp-bg canvas{display:block;width:100%;height:100%}
+  .ts-svp-bg::after{content:"";position:absolute;inset:0;background:var(--svp-grain,none),radial-gradient(ellipse at 50% 50%,rgba(0,0,0,.08) 0%,rgba(0,0,0,.38) 100%)}
   .ts-svp-single{position:relative;z-index:2;width:100%;height:100%;display:flex;align-items:center;justify-content:center;overflow:hidden}
-  .ts-svp-single img{max-width:100%;max-height:100%;object-fit:contain;display:block;border-radius:6px;box-shadow:0 12px 32px rgba(0,0,0,.48)}
-  .ts-svp-single.cover img{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;border-radius:0;box-shadow:none}
-  .ts-svp-pair{position:relative;z-index:2;width:100%;height:100%;padding:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:16px}
+  .ts-svp-single img{max-width:100%;max-height:100%;object-fit:contain;display:block;box-shadow:0 0 0 1px rgba(255,255,255,.1),0 0 56px rgba(0,0,0,.46)}
+  .ts-svp-single.cover img{width:100%;height:100%;max-width:none;max-height:none;object-fit:cover;box-shadow:none}
+  .ts-svp-pair{position:relative;z-index:2;width:100%;height:100%;padding:18px;display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);grid-template-rows:minmax(0,1fr);gap:18px}
   .ts-svp-pair.vertical{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr) minmax(0,1fr)}
-  .ts-svp-slot{position:relative;min-width:0;min-height:0;border-radius:16px;overflow:hidden;background:rgba(12,15,22,.6);box-shadow:0 12px 28px rgba(0,0,0,.45);border:1px solid rgba(255,255,255,.09)}
+  .ts-svp-slot{position:relative;min-width:0;min-height:0;border-radius:18px;overflow:hidden;background:rgba(12,15,22,.4);box-shadow:0 0 0 1px rgba(255,255,255,.18),0 10px 34px rgba(0,0,0,.4)}
   .ts-svp-slot img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block}
   @keyframes tsSvpKb{0%{transform:scale(1)}100%{transform:scale(1.05)}}
   #tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.active img,#tsSaverLayer.on .ts-sv-photo.kb .ts-svp-layer.leaving img{animation:tsSvpKb var(--svp-kb-d,18s) ease-out forwards}
   #tsSaverLayer:not(.on) .ts-sv-photo img,#tsSaverLayer.blank-dim .ts-sv-photo img{animation:none!important}
-  .ts-svp-scrim{position:absolute;left:0;right:0;bottom:0;height:210px;z-index:4;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.58) 100%)}
-  .ts-svp-hud{position:absolute;left:32px;right:32px;bottom:26px;z-index:5;display:flex;align-items:flex-end;justify-content:space-between;gap:18px;pointer-events:none;transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:transform .65s ease}
-  .ts-svp-cl{display:flex;flex-direction:column;gap:4px;text-shadow:0 2px 14px rgba(0,0,0,.78)}
-  .ts-svp-t{font-size:66px;line-height:70px;font-weight:700;letter-spacing:-1px;font-variant-numeric:tabular-nums;color:#fff}
-  .ts-svp-m{display:flex;align-items:center;gap:14px;font-size:20px;line-height:26px;color:rgba(255,255,255,.88)}
-  .ts-svp-cr{max-width:520px;display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right;text-shadow:0 2px 12px rgba(0,0,0,.78)}
-  .ts-svp-cap{font-size:24px;line-height:32px;font-weight:700;color:#fff}
-  .ts-svp-sub{font-size:20px;line-height:26px;color:rgba(255,255,255,.86);padding:4px 14px;border-radius:999px;background:rgba(0,0,0,.44);border:1px solid rgba(255,255,255,.16)}
+  .ts-svp-scrim{position:absolute;left:0;right:0;bottom:0;height:260px;z-index:4;pointer-events:none;background:linear-gradient(180deg,rgba(0,0,0,0) 0%,rgba(0,0,0,.2) 45%,rgba(0,0,0,.58) 100%)}
+  .ts-svp-hud{position:absolute;left:36px;right:36px;bottom:30px;z-index:5;display:flex;align-items:flex-end;justify-content:space-between;gap:24px;pointer-events:none;transform:translate3d(var(--sv-dx,0px),var(--sv-dy,0px),0);transition:transform .65s ease}
+  .ts-svp-cl{display:flex;flex-direction:column;gap:2px;text-shadow:0 2px 16px rgba(0,0,0,.6)}
+  .ts-svp-t{font-size:84px;line-height:88px;font-weight:400;letter-spacing:-2px;font-variant-numeric:tabular-nums;color:#fff}
+  .ts-svp-m{display:flex;align-items:center;gap:12px;font-size:21px;line-height:28px;color:rgba(255,255,255,.92);white-space:nowrap}
+  .ts-svp-t:empty,.ts-svp-m span:empty,.ts-svp-cap:empty,.ts-svp-nt:empty{display:none}
+  .ts-svp-m span:not(:empty)+span:not(:empty)::before{content:"";display:inline-block;width:5px;height:5px;margin:0 12px 0 0;border-radius:50%;background:currentColor;opacity:.7;vertical-align:middle}
+  .ts-svp-cr{max-width:560px;min-width:0;display:flex;flex-direction:column;align-items:flex-end;gap:6px;text-align:right;text-shadow:0 2px 12px rgba(0,0,0,.72)}
+  .ts-svp-mem{height:40px;padding:0 18px;border-radius:999px;background:rgba(236,72,153,.88);color:#fff;font-size:20px;line-height:40px;font-weight:700;white-space:nowrap;text-shadow:none;margin-bottom:2px}
+  .ts-svp-cap{font-size:24px;line-height:32px;font-weight:700;color:#fff;overflow-wrap:anywhere}
+  .ts-svp-sub{font-size:20px;line-height:28px;color:rgba(255,255,255,.88)}
+  .ts-svp-mem[hidden],.ts-svp-sub[hidden]{display:none}
   .ts-svp-nt{display:flex;align-items:center;gap:14px;font-size:20px;line-height:26px;color:var(--sv-acc)}
-  html.ts-portrait .ts-svp-hud{left:22px;right:22px;bottom:22px;flex-direction:column;align-items:flex-start;gap:10px}
+  html.ts-portrait .ts-svp-hud{left:28px;right:28px;bottom:30px;flex-direction:column;align-items:flex-start;gap:14px}
   html.ts-portrait .ts-svp-cr{align-items:flex-start;text-align:left;max-width:100%}
-  html.ts-portrait .ts-svp-t{font-size:56px;line-height:60px}
+  html.ts-portrait .ts-svp-t{font-size:76px;line-height:80px}
   html.ts-portrait #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{flex-direction:column;gap:26px}
   #tsSaverLayer[data-style="photo"]:not(.has-photos) .ts-sv-flip{display:flex;justify-content:space-between}
   html.ts-portrait #tsSaverLayer{inset:auto;left:0;top:0;width:100vh;height:100vw;transform-origin:0 0;transform:translateX(100vw) rotate(90deg)}
@@ -678,7 +685,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
         const cdSeq = Number(j?.cd_open_seq) || 0;
         if (lastCdOpenSeq === null) {
           lastCdOpenSeq = cdSeq;
-        } else if (cdSeq > lastCdOpenSeq) {
+        } else if (cdSeq !== lastCdOpenSeq) {      // 主页服务重启后从头数，编号会变小，也算新的
           lastCdOpenSeq = cdSeq;
           if (isXZ && j?.cd_open_fresh && !document.body.classList.contains('ringing')) {
             closeBrightness(false);
@@ -693,7 +700,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
         const cdCloseSeq = Number(j?.cd_close_seq) || 0;
         if (lastCdCloseSeq === null) {
           lastCdCloseSeq = cdCloseSeq;
-        } else if (cdCloseSeq > lastCdCloseSeq) {
+        } else if (cdCloseSeq !== lastCdCloseSeq) {
           lastCdCloseSeq = cdCloseSeq;
           if (isXZ && j?.cd_close_fresh && !document.body.classList.contains('ringing')) {
             closeBrightness(false);
@@ -708,7 +715,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
         const phSeq = Number(j?.photo_cmd_seq) || 0;
         if (lastPhotoCmdSeq === null) {
           lastPhotoCmdSeq = phSeq;
-        } else if (phSeq > lastPhotoCmdSeq) {
+        } else if (phSeq !== lastPhotoCmdSeq) {
           lastPhotoCmdSeq = phSeq;
           const phAct = String(j?.photo_cmd_action || '');
           if (isXZ && pluginOn('photos') && j?.photo_cmd_fresh && !document.body.classList.contains('ringing')) {
@@ -719,16 +726,14 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
               if (typeof vcDismissCard === 'function') vcDismissCard();
               if (subOpen) closeSub(true);
               else showHome();
-              if (phAct === 'open') {
-                const sendOpenPh = () => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', openPhotos: true }, HOME); } catch (e) {} };
-                sendOpenPh();
-                if (!homeOk) setTimeout(sendOpenPh, 140);
-              }
-            } else if (phAct === 'close' || phAct === 'pause' || phAct === 'resume') {
-              try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', photoCmd: phAct }, HOME); } catch (e) {}
             }
+            // 转给主页去做，不用等它自己轮询到（慢 2～3 秒）；带上序号，主页对同一条指令只做一次
+            const sendPh = () => { try { homeFrameRef?.contentWindow?.postMessage({ ts: 'home', photoCmd: phAct, photoSeq: phSeq, photoAlbum: String(j?.photo_cmd_album || '') }, HOME); } catch (e) {} };
+            sendPh();
+            if (!homeOk) setTimeout(sendPh, 140);
           }
         }
+        if (typeof window.__tsSaverPhotoRev === 'function') window.__tsSaverPhotoRev(Number(j?.photo_rev) || 0);
         const nextTotal = Number(j?.count) || 0;
         if (nextTotal === 0 && unreadTotal === 0 && unreadCache.length === 0 && shownMsg === null) return;
         unreadCache = Array.isArray(j?.unread) ? j.unread.slice() : [];
@@ -1395,7 +1400,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
               if (forceCheck && seq > 0 && j?.open_ui_fresh && !document.body.classList.contains('ringing')) {
                 openSub(MON + '/', j.open_ui_cmd || 'overview');
               }
-            } else if (seq > lastSrvOpenSeq) {
+            } else if (seq !== lastSrvOpenSeq) {      // 监控服务重启后也从头数
               lastSrvOpenSeq = seq;
               if (j?.open_ui_fresh && !document.body.classList.contains('ringing')) {
                 openSub(MON + '/', j.open_ui_cmd || 'overview');
@@ -2807,7 +2812,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     + `</div>`
     + `<div class="ts-sv-photo kb" id="tsSvPhoto"><div class="ts-svp-layer" id="tsSvpA"></div><div class="ts-svp-layer" id="tsSvpB"></div><div class="ts-svp-scrim"></div>`
     + `<div class="ts-svp-hud" id="tsSvpHud"><div class="ts-svp-cl" id="tsSvpCl"><div class="ts-svp-t" id="tsSvpTime">--:--</div><div class="ts-svp-m"><span id="tsSvpDate"></span><span id="tsSvpWx"></span></div></div>`
-    + `<div class="ts-svp-cr"><div class="ts-svp-nt" id="tsSvpNt"></div><div class="ts-svp-cap" id="tsSvpCap"></div><div class="ts-svp-sub" id="tsSvpSub" hidden></div></div></div></div>`
+    + `<div class="ts-svp-cr"><div class="ts-svp-nt" id="tsSvpNt"></div><div class="ts-svp-mem" id="tsSvpMem" hidden></div><div class="ts-svp-cap" id="tsSvpCap"></div><div class="ts-svp-sub" id="tsSvpSub" hidden></div></div></div></div>`
     + `<div class="ts-sv-pill" id="tsSvPill"></div>`;
   document.body.appendChild(svEl);
 
@@ -2830,10 +2835,88 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
   const SV_LABELS = { classic: '大时钟', flip: '翻页时钟', photo: '电子相框', black: '纯黑' };
   const svPhotoBox = $('tsSvPhoto'), svpA = $('tsSvpA'), svpB = $('tsSvpB'), svpHud = $('tsSvpHud');
   const svpCl = $('tsSvpCl'), svpTime = $('tsSvpTime'), svpDate = $('tsSvpDate'), svpWx = $('tsSvpWx');
-  const svpNt = $('tsSvpNt'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
+  const svpNt = $('tsSvpNt'), svpMem = $('tsSvpMem'), svpCap = $('tsSvpCap'), svpSub = $('tsSvpSub');
   let svpPhotos = [], svpAlbums = [], svpSlides = [], svpIdx = 0, svpSlot = 0, svpTimer = 0, svpClearT = 0, svpExitClearT = 0, svpMetaT = 0, svpGen = 0, svpFetchGen = 0, svpStep = 0, svpActive = false, svpRetryAfter = 0;
+  let svpReady = new Map();
   let svpLoading = false, svpFetching = false, svpLoadStartedAt = 0, svpLastAdvanceAt = 0, svpLoadedAt = 0, svpRev = 0, svpNeedRelayout = false;
   let svpCfg = { interval: 15, order: 'shuffle', fit_mode: 'collage', show_clock: true, show_weather: true, show_caption: true, ken_burns: true };
+  /* tsFrost 开始 —— 磨砂玻璃底。主页 index.html（全屏相框、画报主题）和 home_overlay.js（屏保相框）里是同一段，改一处要两处一起改，测试会比对 */
+  // 照片缩到 80×50，先加一点浓度，再和错开几格的自己各取一半、来回叠 12 遍，得到一层匀净的柔光，拉满全屏就是磨砂。
+  // 不读像素（别的端口来的照片也能画），不用 CSS 模糊滤镜。两张照片时各铺一半，中间自然混在一起。
+  // willReadFrequently 是让 WebKit 用内存里的小画布：交给显卡反而慢。10 寸屏实测一张约 20 毫秒，都在淡入开始之前。
+  // 最后一步用高质量放大到 320×200：只放大到 160×100 能省 12 毫秒，但细看有横纹。
+  const tsFrostTmp = [];
+  let tsFrostGrain = '';
+  function tsFrostPad(i, w, h) {
+    const c = tsFrostTmp[i] || (tsFrostTmp[i] = document.createElement('canvas'));
+    if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+    const x = c.getContext('2d', { willReadFrequently: true });
+    x.globalAlpha = 1;
+    x.globalCompositeOperation = 'source-over';
+    x.imageSmoothingEnabled = true;
+    return x;
+  }
+  function tsFrost(imgs, sw, sh) {
+    try {
+      const list = (imgs || []).filter(im => im && im.naturalWidth && im.naturalHeight), n = list.length;
+      if (!n || !sw || !sh) return null;
+      const land = sw >= sh, W = land ? 80 : 50, H = land ? 50 : 80;
+      const big = tsFrostPad(0, W * 4, H * 4), mid = tsFrostPad(1, W * 2, H * 2);
+      list.forEach((im, i) => {
+        const bw = land ? W * 4 / n : W * 4, bh = land ? H * 4 : H * 4 / n;
+        const s = Math.max(bw / im.naturalWidth, bh / im.naturalHeight), cw = bw / s, ch = bh / s;
+        big.drawImage(im, (im.naturalWidth - cw) / 2, (im.naturalHeight - ch) / 2, cw, ch, land ? bw * i : 0, land ? 0 : bh * i, bw, bh);
+      });
+      mid.drawImage(big.canvas, 0, 0, W * 2, H * 2);
+      let a = tsFrostPad(2, W, H), b = tsFrostPad(3, W, H);
+      a.drawImage(mid.canvas, 0, 0, W, H);
+      b.drawImage(a.canvas, 0, 0);
+      a.globalCompositeOperation = 'overlay';
+      a.globalAlpha = .3;
+      a.drawImage(b.canvas, 0, 0);
+      a.globalCompositeOperation = 'source-over';
+      for (const d of [1, -1, 2, -2, 3, -3]) {
+        for (const [dx, dy] of [[d, 0], [0, d]]) {
+          b.globalAlpha = 1; b.drawImage(a.canvas, 0, 0);
+          b.globalAlpha = .5; b.drawImage(a.canvas, dx, dy);
+          [a, b] = [b, a];
+        }
+      }
+      const out = document.createElement('canvas');
+      out.width = W * 4; out.height = H * 4;
+      const o = out.getContext('2d', { willReadFrequently: true });
+      o.imageSmoothingEnabled = true;
+      o.imageSmoothingQuality = 'high';
+      o.drawImage(a.canvas, 0, 0, W * 4, H * 4);
+      return out;
+    } catch (_) {
+      return null;
+    }
+  }
+  // 磨砂的细颗粒：画一小块随机灰点平铺，顺带盖住深色渐变里的色带。只画一次
+  function tsFrostGrainUrl() {
+    if (tsFrostGrain) return tsFrostGrain;
+    try {
+      const c = document.createElement('canvas');
+      c.width = c.height = 128;
+      const x = c.getContext('2d'), d = x.createImageData(128, 128);
+      for (let i = 0; i < d.data.length; i += 4) {
+        d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() < .5 ? 0 : 255;
+        d.data[i + 3] = Math.random() * 15;
+      }
+      x.putImageData(d, 0, 0);
+      tsFrostGrain = `url(${c.toDataURL('image/png')})`;
+    } catch (_) {
+      tsFrostGrain = 'none';
+    }
+    return tsFrostGrain;
+  }
+  function tsFrostFree() {
+    for (const c of tsFrostTmp) if (c) { c.width = 0; c.height = 0; }
+  }
+  /* tsFrost 结束 */
+  const svpSeen = new Set();      // 这一轮放过的照片：屏保常常放几张就被点掉，下次接着放没放过的，不会老是那几张
+  let svpShownIds = [];           // 正在屏幕上的照片
   const svpInflightImgs = new Set();
   const svpAbortInflight = () => {
     for (const abort of Array.from(svpInflightImgs)) { try { abort(); } catch (_) {} }
@@ -2853,8 +2936,8 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       clearTimeout(tid);
       im.onload = null; im.onerror = null;
       if (track) svpInflightImgs.delete(abortFn);
-      if (!ok) { try { im.src = ''; } catch (_) {} res({ ok: false, w: 0, h: 0 }); }
-      else res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0 });
+      if (!ok) { try { im.src = ''; } catch (_) {} res({ ok: false, w: 0, h: 0, img: null }); }
+      else res({ ok: true, w: im.naturalWidth || 0, h: im.naturalHeight || 0, img: im });
     };
     const abortFn = () => fin(false);
     if (track) svpInflightImgs.add(abortFn);
@@ -2865,7 +2948,10 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
   });
   const svpClearLayer = el => {
     if (!el) return;
-    try { el.querySelectorAll('img').forEach(im => { im.onload = null; im.onerror = null; im.removeAttribute('src'); }); } catch (_) {}
+    try {
+      el.querySelectorAll('canvas').forEach(c => { c.width = 0; c.height = 0; });
+      el.querySelectorAll('img').forEach(im => { im.onload = null; im.onerror = null; im.removeAttribute('src'); });
+    } catch (_) {}
     el.innerHTML = '';
     el.className = 'ts-svp-layer';
   };
@@ -2944,6 +3030,8 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
           if (m.taken_at && !p.taken_at) p.taken_at = m.taken_at;
         }
         if (oriChanged) svpRebuildFutureSlides();
+        const cur = svpShownIds.map(id => svpPhotos.find(p => p.id === id)).filter(Boolean);
+        if (cur.some(p => d.meta[p.id])) svpRenderMeta(cur);
       }
       const remFollow = typeof followUpsLeft === 'number' ? followUpsLeft : (followUpsLeft ? 2 : 0);
       if (remFollow > 0 && svpActive && saverShown && svPhase === 'saver' && d && Number(d.unknown_count) > 0 && !svpMetaT) {
@@ -2959,10 +3047,44 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     for (let i = out.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [out[i], out[j]] = [out[j], out[i]]; }
     return out;
   }
-  function svpBuildSlides() {
-    const src = svpCfg.order === 'shuffle' ? svpShuffle(svpPhotos) : svpPhotos.slice();
+  // 那年今日：拍摄日期是往年的今天，返回几年前，否则 0（和全屏相框同一个算法）
+  function svpMemYears(p) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String((p && p.taken_at) || '')), now = new Date();
+    if (!m || +m[2] !== now.getMonth() + 1 || +m[3] !== now.getDate()) return 0;
+    return Math.max(0, now.getFullYear() - (+m[1]));
+  }
+  const svpTaken = t => {
+    const m = /^(\d{4})-(\d{2})(?:-(\d{2}))?/.exec(String(t || ''));
+    return m ? `${+m[1]}年${+m[2]}月${m[3] ? +m[3] + '日' : ''}` : '';
+  };
+  // keep：正在屏幕上的照片，转屏或换了照片清单时先接着放它
+  function svpBuildSlides(keep = []) {
+    const first = svpPhotos.filter(p => keep.includes(p.id)), rest = svpPhotos.filter(p => !keep.includes(p.id));
+    let fresh = rest.filter(p => !svpSeen.has(p.id)), done = rest.filter(p => svpSeen.has(p.id));
+    if (!fresh.length) { svpSeen.clear(); keep.forEach(id => svpSeen.add(id)); fresh = done; done = []; }      // 都放过一遍了，重新来一轮
+    if (svpCfg.order === 'shuffle') {
+      fresh = svpShuffle(fresh); done = svpShuffle(done);
+      const mem = fresh.filter(p => svpMemYears(p) > 0);
+      if (mem.length) fresh = mem.concat(fresh.filter(p => !svpMemYears(p)));
+    }
+    const src = first.concat(fresh, done);
     if (svpCfg.fit_mode !== 'collage') return src.map(p => ({ mode: svpCfg.fit_mode, items: [p] }));
     return svpPairList(src);
+  }
+  // 大屏的浏览器为了省内存关了缓存，取回来的照片没人拿着就丢：下一组先取好攥着，轮到它直接放上去，不用再取一遍、再解一遍
+  function svpHoldNext() {
+    const keep = new Map(), nxt = svpSlides[svpIdx + 1];
+    for (const p of (nxt ? nxt.items : [])) {
+      const u = svpUrl(p);
+      keep.set(u, svpReady.get(u) || svpPreload(u, 12000, false));
+    }
+    svpReady = keep;
+  }
+  async function svpTake(u) {
+    const held = svpReady.get(u);
+    svpReady.delete(u);
+    const r = held && await held;
+    return r && r.ok && r.img ? r : svpPreload(u, 18000, true);
   }
   function svpStop(clearDom = false) {
     clearTimeout(svpTimer); svpTimer = 0;
@@ -2973,20 +3095,36 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     svpAbortInflight();
     if (clearDom) {
       svpSlides = []; svpLastAdvanceAt = 0; svpNeedRelayout = false;
+      svpShownIds = [];
+      svpReady.clear();
       svpClearLayer(svpA); svpClearLayer(svpB);
+      tsFrostFree();
     } else {
       for (const lay of [svpA, svpB]) { if (lay && lay.classList.contains('leaving')) svpClearLayer(lay); }
     }
   }
   function svpUpdateHud(d) {
     if (!svpTime) return;
-    svpTime.textContent = `${svPad(d.getHours())}:${svPad(d.getMinutes())}`;
-    svpDate.textContent = `${d.getMonth() + 1}月${d.getDate()}日 ${SV_WEEK[d.getDay()]}`;
-    const now = d.getTime() / 1000;
+    const clk = !!svpCfg.show_clock, now = d.getTime() / 1000;
+    svpTime.textContent = clk ? `${svPad(d.getHours())}:${svPad(d.getMinutes())}` : '';
+    svpDate.textContent = clk ? `${d.getMonth() + 1}月${d.getDate()}日 ${SV_WEEK[d.getDay()]}` : '';
     const t = svMeta.wxTemp, wxOk = svpCfg.show_weather && pluginOn('weather') && (svMeta.wxText || t) && !(svMeta.wxAt && now - svMeta.wxAt > 10800);
     svpWx.textContent = wxOk ? `${svWxName(svMeta.wxText || '')}${t ? ' ' + t + '°' : ''}`.trim() : '';
-    if (svpCl) svpCl.style.display = svpCfg.show_clock ? '' : 'none';
+    if (svpCl) svpCl.style.display = clk || svpWx.textContent ? '' : 'none';
     if (svpNt && svF4) svpNt.innerHTML = svF4.innerHTML;
+  }
+  function svpRenderMeta(items) {
+    if (!svpCap || !svpSub) return;
+    const on = !!svpCfg.show_caption && items.length > 0, one = svpCfg.active_album && svpCfg.active_album !== '__fav__';
+    const caps = on ? Array.from(new Set(items.map(p => (p.caption || '').trim()).filter(Boolean))) : [];
+    const days = on ? Array.from(new Set(items.map(p => svpTaken(p.taken_at)).filter(Boolean))) : [];
+    const mem = on ? Math.max(0, ...items.map(svpMemYears)) : 0;
+    const alb = on && !one && svpAlbums.filter(a => a.count > 0).length > 1 ? svpAlbums.find(a => a.id === items[0].album) : null;      // 只有一个相册在放时不用报它的名字
+    svpCap.textContent = caps.join(' / ');
+    const sub = [days.join(' / '), (alb && alb.name) || ''].filter(Boolean).join(' · ');
+    svpSub.hidden = !sub;
+    svpSub.textContent = sub;
+    if (svpMem) { svpMem.hidden = !mem; svpMem.textContent = mem ? `那年今日 · ${mem} 年前` : ''; }
   }
   async function svpShow(index, skipTry = 0) {
     clearTimeout(svpTimer); svpTimer = 0;
@@ -2995,8 +3133,10 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       if (!svpSlides.length) svEl.classList.remove('has-photos');
       return;
     }
-    if (index >= svpSlides.length && svpPhotos.length > 1 && (svpCfg.fit_mode === 'collage' || svpCfg.order === 'shuffle')) {
-      svpSlides = svpBuildSlides(); index = 0;
+    if (index >= svpSlides.length && svpPhotos.length > 1) {
+      svpSlides = svpBuildSlides();
+      if (svpSlides.length > 1 && svpSlides[0].items.some(p => svpShownIds.includes(p.id))) svpSlides.push(svpSlides.shift());      // 新一轮别又从刚放的那张开始
+      index = 0;
     }
     if (svPhotoBox) svPhotoBox.classList.toggle('kb', !!svpCfg.ken_burns);
     svpIdx = ((index % svpSlides.length) + svpSlides.length) % svpSlides.length;
@@ -3005,7 +3145,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     svpLoading = true; svpLoadStartedAt = Date.now();
     try {
       const urls = sl.items.map(p => svpUrl(p));
-      const resList = await Promise.all(urls.map(u => svpPreload(u, 18000, true)));
+      const resList = await Promise.all(urls.map(svpTake));
       if (gen !== svpGen || !saverShown || svStyleNow() !== 'photo' || svPhase !== 'saver' || svEl.classList.contains('blank-dim')) return;
       let learnedOri = false;
       resList.forEach((lr, i) => {
@@ -3019,6 +3159,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       if (learnedOri) svpRebuildFutureSlides();
       const okPairs = sl.items.map((p, i) => ({ p, u: urls[i], res: resList[i], ok: !!(resList[i] && resList[i].ok) })).filter(x => x.ok);
       if (!okPairs.length) {
+        sl.items.forEach(p => svpSeen.add(p.id));      // 打不开的也算放过，别每次都从它开始
         if (svpSlides.length > 1 && skipTry < Math.min(4, svpSlides.length - 1)) return svpShow(svpIdx + 1, skipTry + 1);
         svpActive = false; svpRetryAfter = Date.now() + 30000; svEl.classList.remove('has-photos');
         if (saverShown && svStyleNow() === 'photo' && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
@@ -3038,14 +3179,22 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
         const crop = (pw > 0 && ph > 0) ? 1 - Math.min((pw / ph) / (sw / sh), (sw / sh) / (pw / ph)) : 1;
         kind = crop <= 0.07 ? 'cover' : 'blur';
       }
+      const frost = kind === 'cover' ? null : tsFrost((kind === 'pair' ? okPairs : okPairs.slice(0, 1)).map(x => x.res.img), sw, sh);
       svpClearLayer(inEl);
       if (kind === 'pair') {
         inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div>`
-          + `<div class="ts-svp-pair${sl.vertical ? ' vertical' : ''}"><div class="ts-svp-slot"><img src="${nEsc(okPairs[0].u)}" alt=""></div><div class="ts-svp-slot"><img src="${nEsc(okPairs[1].u)}" alt=""></div></div>`;
+          + `<div class="ts-svp-pair${sl.vertical ? ' vertical' : ''}"><div class="ts-svp-slot"></div><div class="ts-svp-slot"></div></div>`;
       } else if (kind === 'cover') {
-        inEl.innerHTML = `<div class="ts-svp-single cover" style="background:${nEsc(bgc)}"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
+        inEl.innerHTML = `<div class="ts-svp-single cover" style="background:${nEsc(bgc)}"></div>`;
       } else {
-        inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div><div class="ts-svp-single"><img src="${nEsc(okPairs[0].u)}" alt=""></div>`;
+        inEl.innerHTML = `<div class="ts-svp-bg" style="${svpBgCss(bgc)}"></div><div class="ts-svp-single"></div>`;
+      }
+      inEl.querySelectorAll('.ts-svp-slot, .ts-svp-single').forEach((box, i) => { okPairs[i].res.img.alt = ''; box.appendChild(okPairs[i].res.img); });
+      resList.forEach(r => { if (r) r.img = null; });
+      const bgEl = frost && inEl.querySelector('.ts-svp-bg');
+      if (bgEl) {
+        bgEl.style.setProperty('--svp-grain', tsFrostGrainUrl());
+        bgEl.appendChild(frost);
       }
       const kbDur = Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) + 3;
       inEl.className = 'ts-svp-layer';
@@ -3054,29 +3203,15 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       inEl.classList.add('active');
       outEl.className = 'ts-svp-layer leaving';
       clearTimeout(svpClearT);
-      svpClearT = setTimeout(() => { svpClearT = 0; if (outEl && !outEl.classList.contains('active')) svpClearLayer(outEl); }, 950);
+      svpClearT = setTimeout(() => { svpClearT = 0; if (outEl && !outEl.classList.contains('active')) svpClearLayer(outEl); }, 1350);
       svpSlot = ns; svpLastAdvanceAt = Date.now();
-      if (svpCap && svpSub) {
-        if (svpCfg.show_caption) {
-          const shownItems = okPairs.map(x => x.p);
-          const caps = Array.from(new Set(shownItems.map(p => (p.caption || '').trim()).filter(Boolean)));
-          const dates = shownItems.map(p => (p.taken_at || '').trim()).filter(Boolean);
-          const alb = svpAlbums.find(a => a.id === shownItems[0].album);
-          const parts = [];
-          if (dates.length) parts.push(dates[0].replace(/^(\d{4})-(\d{2}).*/, '$1年$2月'));
-          if (alb && alb.name) parts.push(alb.name);
-          if (shownItems.length === 2) parts.push('双拼');
-          svpCap.textContent = caps.join(' · ');
-          const subTxt = parts.join(' · ');
-          svpSub.hidden = !subTxt;
-          svpSub.textContent = subTxt;
-        } else { svpCap.textContent = ''; svpSub.hidden = true; }
-      }
+      const shown = kind === 'pair' ? okPairs.map(x => x.p) : [okPairs[0].p];
+      svpShownIds = shown.map(p => p.id);
+      svpShownIds.forEach(id => svpSeen.add(id));
+      svpRenderMeta(shown);
       svpStep++;
-      if (svpSlides.length > 1) {
-        if (svpStep === 1 || svpStep % 2 === 0) svpPrefetch(svpIdx + 1, false, 2);
-        svpSlides[(svpIdx + 1) % svpSlides.length].items.forEach(p => { if (!p.remote) svpPreload(svpUrl(p), 12000, false); });
-      }
+      if (svpSlides.length > 1 && (svpStep === 1 || svpStep % 2 === 0)) svpPrefetch(svpIdx + 1, false, 2);
+      svpHoldNext();
       if (svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
         svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
       }
@@ -3086,7 +3221,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     if (!pluginOn('photos')) { svpStop(true); svEl.classList.remove('has-photos'); return; }
     if (!forceReload && svpActive && svpSlides.length) {
       svpUpdateHud(new Date());
-      if (svpNeedRelayout) { svpNeedRelayout = false; svpSlides = svpBuildSlides(); svpShow(0); return; }
+      if (svpNeedRelayout) { svpNeedRelayout = false; svpSlides = svpBuildSlides(svpShownIds); svpShow(0); return; }
       if (!svpTimer && !svpLoading && !svpFetching && svpSlides.length > 1 && svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
         svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
       }
@@ -3127,15 +3262,19 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       const newRev = Number(d.rev) || 0;
       if (newRev && newRev !== svpRev) {
         svpRev = newRev;
-        const curPid = svpSlides[svpIdx]?.items?.[0]?.id || '';
+        const oldFit = svpCfg.fit_mode;
         svpPhotos = Array.isArray(d.photos) ? d.photos : [];
         svpAlbums = Array.isArray(d.albums) ? d.albums : [];
         if (d.settings && typeof d.settings === 'object') svpCfg = Object.assign(svpCfg, d.settings);
-        svpSlides = svpBuildSlides();
+        svpSlides = svpBuildSlides(svpShownIds);
         if (!svpSlides.length) { svpStop(true); svEl.classList.remove('has-photos'); svpRetryAfter = Date.now() + 30000; return; }
-        const kept = curPid ? svpSlides.findIndex(sl => sl.items && sl.items.some(x => x.id === curPid)) : -1;
-        svpIdx = kept >= 0 ? kept : 0;
-        if (svpPhotos.some(p => p.remote)) svpPrefetch(svpIdx, false, 2);
+        svpIdx = 0;
+        if (svpPhotos.some(p => p.remote)) svpPrefetch(0, false, 2);
+        // 正在放的照片被删掉、藏起来，或者换了摆法：现在就换，不等下一张
+        if (svpCfg.fit_mode !== oldFit || !svpShownIds.every(id => svpPhotos.some(p => p.id === id))) return svpShow(0);
+        svpRenderMeta(svpShownIds.map(id => svpPhotos.find(p => p.id === id)));
+        svpUpdateHud(new Date());
+        svpHoldNext();
         if (svpSlides.length > 1 && !svpTimer && !svpLoading && svPhase === 'saver' && !svEl.classList.contains('blank-dim') && !document.hidden) {
           svpTimer = setTimeout(() => { svpTimer = 0; svpShow(svpIdx + 1); }, Math.max(5, Math.min(300, Number(svpCfg.interval) || 15)) * 1000);
         }
@@ -3350,6 +3489,9 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     svPrevPhase = svPhase;
     if (wasShown !== want || phaseChangedBlank) apply();
     if (prevPhase === 'blank' && svPhase !== 'blank') {
+      if (homeOk && svPhase === 'awake') {
+        try { frame.contentWindow?.postMessage({ ts: 'home', screenWake: true }, HOME); } catch (e) {}
+      }
       if (typeof triggerInboxPoll === 'function') triggerInboxPoll();
     }
   }
@@ -3369,7 +3511,25 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
   }
   window.__tsSyncScreensaver = syncScreensaver;
   window.__tsWakeSaver = wakeScreensaverUi;
-  window.__tsSaverTurn = () => { if (saverShown) { if (svpActive) svpNeedRelayout = true; svRenderClock(true); } };
+  window.__tsSaverTurn = () => {
+    if (!saverShown) return;
+    if (svStyleNow() === 'photo' && svpPhotos.length && !svpFetching) {
+      if (svPhase === 'saver' && !svEl.classList.contains('blank-dim')) {
+        svpNeedRelayout = false;
+        svpActive = true;
+        svpSlides = svpBuildSlides(svpShownIds);
+        svpShow(0);
+        svRenderClock(false);
+      } else {
+        svpNeedRelayout = true;
+        svRenderClock(false);
+      }
+    } else {
+      svRenderClock(true);
+    }
+  };      // 横竖屏转过来了，换另一套数字
+  // 照片库一变（后台传了、删了、藏了照片）就换清单，不用等五分钟一次的检查
+  window.__tsSaverPhotoRev = rev => { if (rev && svpActive && !svpFetching && rev !== svpRev) svpCheckRevRefresh(); };
   window.__tsSaverFoot = () => { if (saverShown && svStyleNow() !== 'black') { const d = new Date(); svRenderFoot(d); if (svStyleNow() === 'photo') svpUpdateHud(d); svScheduleTick(); } };
   window.__tsSaverMeta = m => {
     if (!m || typeof m !== 'object') return;

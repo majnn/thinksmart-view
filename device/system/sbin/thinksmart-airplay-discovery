@@ -1,0 +1,108 @@
+#!/usr/bin/python3 -IB
+"""Repair the two Avahi publishing prerequisites when the AirPlay receiver starts."""
+from __future__ import annotations
+
+import os
+import re
+import stat
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+CONF = Path('/etc/avahi/avahi-daemon.conf')
+SERVICE = 'avahi-daemon.service'
+SOCKET = 'avahi-daemon.socket'
+_BLOCK = re.compile(
+    rb'^([ \t]*disable-(?:user-service-)?publishing[ \t]*=[ \t]*)(?:yes|true|1|on)(?=[ \t]*(?:[#;\r\n]|$))',
+    re.IGNORECASE,
+)
+
+
+def publishing_config(data: bytes) -> bytes:
+    """Preserve comments, unrelated sections, interface restrictions and line endings."""
+    result = []
+    in_publish = False
+    for line in data.splitlines(keepends=True):
+        if line.lstrip().startswith(b'['):
+            in_publish = line.lstrip().lower().startswith(b'[publish]')
+        result.append(_BLOCK.sub(rb'\g<1>no', line) if in_publish else line)
+    return b''.join(result)
+
+
+def _write(data, info):
+    fd, tmp = tempfile.mkstemp(dir=CONF.parent, prefix='.thinksmart-avahi-')
+    try:
+        with os.fdopen(fd, 'wb') as f:
+            f.write(data)
+            os.fchown(fd, info.st_uid, info.st_gid)
+            os.fchmod(fd, stat.S_IMODE(info.st_mode))
+            f.flush()
+            os.fsync(fd)
+        os.replace(tmp, CONF)
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+
+def _ctl(*args):
+    return subprocess.run(
+        ['/usr/bin/systemctl', *args], check=True, timeout=8, text=True,
+        env={'PATH': '/usr/sbin:/usr/bin:/sbin:/bin', 'LC_ALL': 'C'},
+        capture_output=True,
+    ).stdout
+
+
+def ensure_discovery():
+    raw = _ctl('show', '-p', 'Id,LoadState,ActiveState,UnitFileState', SERVICE, SOCKET)
+    units = {}
+    for block in raw.strip().split('\n\n'):
+        props = dict(line.split('=', 1) for line in block.splitlines() if '=' in line)
+        units[props.get('Id')] = props
+    for unit in (SERVICE, SOCKET):
+        if units.get(unit, {}).get('LoadState') not in ('loaded', 'masked'):
+            raise RuntimeError(f'{unit} unavailable; check the avahi-daemon package')
+    info = CONF.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_size > 256 * 1024:
+        raise RuntimeError('unexpected Avahi configuration file')
+    original = CONF.read_bytes()
+    updated = publishing_config(original)
+    masked = [u for u in (SERVICE, SOCKET) if units[u]['LoadState'] == 'masked'
+              or units[u].get('UnitFileState', '').startswith('masked')]
+    if masked:
+        _ctl('unmask', *masked)
+        _ctl('--runtime', 'unmask', *masked)
+    enable = [u for u in (SERVICE, SOCKET) if units[u].get('UnitFileState') != 'enabled']
+    if enable:
+        _ctl('enable', *enable)
+    changed = updated != original
+    if changed:
+        # Keep the initial file for manual rollback. Never overwrite an existing backup.
+        try:
+            os.link(CONF, CONF.with_name(CONF.name + '.before-thinksmart'), follow_symlinks=False)
+        except FileExistsError:
+            pass
+        _write(updated, info)
+    active = all(units[u].get('ActiveState') == 'active' for u in (SERVICE, SOCKET))
+    try:
+        if changed and units[SERVICE].get('ActiveState') == 'active':
+            _ctl('restart', SERVICE)
+        elif not active or masked:
+            _ctl('start', SOCKET, SERVICE)
+        if changed or masked or enable or not active:
+            _ctl('is-active', '--quiet', SERVICE)
+            print('Avahi discovery restored')
+    except (OSError, subprocess.SubprocessError):
+        if changed and CONF.read_bytes() == updated:
+            _write(original, info)
+            if active:
+                _ctl('start', SERVICE)
+        raise
+
+
+if __name__ == '__main__':
+    if len(sys.argv) != 1:
+        sys.exit(2)
+    try:
+        ensure_discovery()
+    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        sys.exit(f'AirPlay discovery unavailable: {exc}')
