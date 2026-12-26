@@ -16,6 +16,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import signal
 import socket
 import stat
@@ -741,29 +742,66 @@ def h265_mode() -> bool:
     forced = _read_client_cfg().get("airplay_h265")
     if isinstance(forced, bool):
         return forced
+    return _read_state().get("h265") is True
+
+
+def _read_state() -> dict:
     try:
         with open(AIRPLAY_STATE_PATH, "r", encoding="utf-8") as fh:
             st = json.load(fh)
-        return isinstance(st, dict) and st.get("h265") is True
+        return st if isinstance(st, dict) else {}
     except Exception:
-        return False
+        return {}
 
 
-def remember_h265() -> bool:
+def _save_state(**changes: object) -> bool:
     try:
         AIRPLAY_STATE_PATH.parent.mkdir(parents=True, exist_ok=True)
         tmp = AIRPLAY_STATE_PATH.with_name(AIRPLAY_STATE_PATH.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as fh:
-            json.dump({"h265": True, "since": int(time.time())}, fh)
+            json.dump({**_read_state(), **changes}, fh)
         os.replace(tmp, AIRPLAY_STATE_PATH)
         return True
     except Exception as exc:
-        log(f"could not save the H.265 switch: {exc}")
+        log(f"could not save the AirPlay state: {exc}")
         return False
+
+
+def remember_h265() -> bool:
+    return _save_state(h265=True, since=int(time.time()))
 
 
 def needs_h265(line: str) -> bool:
     return any(h in line for h in H265_HINTS)
+
+
+# 2026-12-26 Claude（r141）：连接时要先报一个屏幕大小。报 1280x1280，手机竖着投才有足够的高度；Mac 却照这个大小
+# 建一块方形的显示器，投到 1280x800 的屏上四周都是黑边。所以上一次来投屏的是 Mac 就报 1280x800，否则照旧。
+PHONE_SIZE, MAC_SIZE = "1280x1280@60", "1280x800@60"
+_SENDER_RE = re.compile(r"connection request from .*\(([^()]*)\) with deviceID")
+
+
+def sender_is_mac(line: str) -> bool | None:
+    """True for a Mac, False for an iPhone or iPad, None for any other line or device."""
+    m = _SENDER_RE.search(line)
+    if not m:
+        return None
+    if "Mac" in m.group(1):
+        return True
+    return False if m.group(1).startswith(("iPhone", "iPad", "iPod")) else None
+
+
+def ask_to_connect_again() -> None:
+    """A line on the screen: the Mac was just cut off on purpose."""
+    def _worker() -> None:
+        try:
+            req = urllib.request.Request("http://127.0.0.1:8090/api/airplay", data=b'{"reconnect":true}',
+                                         headers={"Content-Type": "application/json"}, method="POST")
+            with _NO_PROXY_OPENER.open(req, timeout=2) as r:
+                r.read(64)
+        except Exception:
+            pass
+    threading.Thread(target=_worker, daemon=True).start()
 
 
 # 2026-12-19 Claude：/usr/local/bin/uxplay（1.74）缺失时会退回 apt 装的 /usr/bin/uxplay 1.68，
@@ -819,7 +857,7 @@ def drop_unsupported_options(cmd: list[str], supported: frozenset[str] | None) -
     return out
 
 
-def build_cmd(h265: bool = False) -> list[str]:
+def build_cmd(h265: bool = False, for_mac: bool = False) -> list[str]:
     mac = get_deterministic_mac()
     name = get_airplay_name()
     # H.265 只能软解：单 slice 的流按 slice 分线程等于单线程，竖屏 592x1280 实测约 18 帧/秒；
@@ -832,7 +870,7 @@ def build_cmd(h265: bool = False) -> list[str]:
         "-nh",
         "-m", mac,
         "-srgb", "no",
-        "-s", "1280x1280@60",
+        "-s", MAC_SIZE if for_mac else PHONE_SIZE,
         "-fps", "30",
         "-vsync", "40",
         "-vp", "h264parse config-interval=-1",
@@ -968,6 +1006,7 @@ def main() -> int:
     log(f"deterministic AirPlay MAC: {cmd[cmd.index('-m') + 1]}")
     expected_restart = False
     h265_runtime = False
+    mac_size = _read_state().get("mac") is True
     check_discovery = True
     next_discovery_check = 0.0
 
@@ -1000,7 +1039,7 @@ def main() -> int:
             _yield_flag_path().unlink(missing_ok=True)
             cfg_h265 = _read_client_cfg().get("airplay_h265")
             h265_forced = isinstance(cfg_h265, bool)
-            cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode()))
+            cmd = build_cmd(cfg_h265 if h265_forced else (h265_runtime or h265_mode()), mac_size)
             h265_on = "-h265" in cmd
             supported = uxplay_supported_options(UXPLAY_BIN)
             can_h265 = not h265_forced and (supported is None or "-h265" in supported)
@@ -1023,6 +1062,7 @@ def main() -> int:
             boost_process_priority(proc.pid)
             mirror_active = False
             audio_active = False
+            from_mac: bool | None = None
             last_meta = {}
 
             assert proc.stdout is not None
@@ -1033,6 +1073,10 @@ def main() -> int:
                         print(line, flush=True)
                     if discovery_failed(line):
                         check_discovery = True
+
+                    kind = sender_is_mac(line)
+                    if kind is not None:
+                        from_mac = kind
 
                     if not h265_on and can_h265 and needs_h265(line):
                         expected_restart = True
@@ -1106,6 +1150,19 @@ def main() -> int:
                             expected_restart = True
                             stop_proc(proc)
                             break
+                        if from_mac is not None and from_mac != mac_size:
+                            mac_size = from_mac
+                            _save_state(mac=from_mac)
+                            if from_mac:
+                                expected_restart = True
+                                log(f"a Mac is mirroring -> restarting uxplay with -s {MAC_SIZE}; it has to connect again")
+                                if audio_active:
+                                    audio_active = False
+                                    set_audio_active(False)
+                                stop_proc(proc)
+                                ask_to_connect_again()
+                                break
+                            log(f"a phone is mirroring at the Mac's size -> {PHONE_SIZE} from the next connection on")
                         mirror_active = True
                         enter_mirror_turbo(proc.pid)
 

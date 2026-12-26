@@ -256,7 +256,7 @@ footer b { color: var(--t2); font-weight: 700; }
   flex: 1;
   overflow-y: auto;
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 12px;
   align-content: start;
   padding-right: 4px;
@@ -274,6 +274,7 @@ footer b { color: var(--t2); font-weight: 700; }
 }
 .net.cur { border-color: var(--ok); background: var(--ok-soft); }
 .net .name { flex: 1; font-size: 20px; font-weight: 700; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.net .band { flex: none; font-size: 15px; color: var(--t3); }
 .net .meta { font-size: 15px; font-weight: 700; color: var(--ok-ink); }
 .net .meta.saved { color: var(--t3); }
 .bars { display: flex; align-items: flex-end; gap: 3px; height: 22px; flex: none; }
@@ -373,7 +374,7 @@ html.ts-portrait main {
   gap: 16px;
 }
 html.ts-portrait .clock-t { font-size: 120px; line-height: 120px; }
-html.ts-portrait .nets { grid-template-columns: 1fr; }
+html.ts-portrait .nets { grid-template-columns: minmax(0, 1fr); }
 html.ts-portrait .tskb-dock {
   left: 0;
   top: 0;
@@ -666,6 +667,7 @@ function renderNets(error) {
     b.type = 'button';
     b.className = 'net' + (n.active ? ' cur' : '');
     b.innerHTML = `${bars(n.signal)}<span class="name">${esc(n.ssid)}</span>` +
+      (n.band ? `<span class="band">${esc(n.band)}</span>` : '') +
       (n.active ? '<span class="meta">已连接</span>' : n.saved ? '<span class="meta saved">已保存</span>' : '') +
       (n.secure ? LOCK : '');
     b.addEventListener('click', () => join(n, false));

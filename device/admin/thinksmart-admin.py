@@ -521,6 +521,10 @@ class Limiter:
         if len(self.keys) > 500:
             self.keys = dict(list(self.keys.items())[-200:])
 
+    def holding(self) -> bool:
+        """10 分钟内有人输错过密码：这时不能休眠，一睡就忘了错过几次，限速等于提前解除（r109）。"""
+        return bool(self.glob) and time.time() - self.glob[-1] < self.WINDOW
+
     def ok(self, key: str):
         self.keys.pop(key, None)
 
@@ -6803,6 +6807,18 @@ class Admin:
                     await resp.read()
         return disp_ok, ack_disp, disp_warn
 
+    async def get_screen_log(self, _request):
+        """亮屏记录，新的在前：屏幕什么时候亮、什么时候灭、是谁弄的（管屏幕的 idle-blanker 记的）。"""
+        def _read():
+            rows = []
+            with contextlib.suppress(OSError):
+                for line in (MONITOR_STATE / 'screen-log.jsonl').read_text('utf-8', 'replace').splitlines():
+                    with contextlib.suppress(ValueError, TypeError, KeyError):
+                        d = json.loads(line)
+                        rows.append({'t': int(d['t']), 's': str(d['s'])[:8], 'by': str(d.get('by') or '')[:24]})
+            return rows[-600:][::-1]
+        return jok(items=await asyncio.get_running_loop().run_in_executor(None, _read))
+
     async def save_settings_device(self, request):
         d = await json_body(request, 16384)
         action = str(d.get('action') or '').strip()
@@ -9081,6 +9097,7 @@ def make_app(admin: Admin) -> web.Application:
     r.add_post('/admin/api/settings/voice', admin.save_settings_voice)
     r.add_post('/admin/api/settings/apis', admin.save_settings_apis)
     r.add_post('/admin/api/settings/extra', admin.save_settings_extra)
+    r.add_get('/admin/api/screen-log', admin.get_screen_log)
     r.add_post('/admin/api/settings/device', admin.save_settings_device)
     r.add_post('/admin/api/settings/test', admin.test_settings)
     r.add_get('/admin/api/backup/info', admin.backup_info_ep)
@@ -9194,6 +9211,7 @@ def _admin_busy(admin: Admin) -> bool:
         or bool(admin.open_clash_reqs)
         or sum(admin.inflight_bytes.values()) > 0
         or bool(admin.job and admin.job.state == 'running')
+        or admin.limiter.holding()
     )
 
 

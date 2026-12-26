@@ -34,7 +34,7 @@ case "${1:-status}" in
               set_key ROTATION "$2"; echo "rotation set: $2 (kiosk-mode restart to apply)";;
     restart)  need_root
               pkill -CONT -u ubuntu -f '(^|/)WebKit(Web|Network)Process( |$)' 2>/dev/null || true
-              pkill -CONT -u ubuntu -f '^/usr/bin/python3( -B)? /usr/local/bin/thinksmart-kiosk\.py$' 2>/dev/null || true
+              pkill -CONT -u ubuntu -f '^/usr/bin/python3( -B)?( /usr/local/bin/thinksmart_run\.py)? /usr/local/bin/thinksmart-kiosk\.py$' 2>/dev/null || true
               systemctl restart thinksmart-kiosk.service;;
     status)   systemctl is-active thinksmart-kiosk.service || true; [ -f "$CONF" ] && grep -E "^(URL|ROTATION|GPU)=" "$CONF" || true;;
     *)        echo "usage: kiosk-mode status|url <URL>|rotation <normal|90|180|270>|restart"; exit 1;;

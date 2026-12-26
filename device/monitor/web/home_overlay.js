@@ -2209,12 +2209,15 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     }
     if (k === 'timer') {
       const f = home.study && home.study.focus, t = home.timer, focus = !!(f && f.phase), on = focus ? f : t && t.phase ? t : null;
+      const more = (dev.alarms || []).filter(x => x && x.kind === 'timer' && Number(x.at) > Date.now() / 1000).sort((x, y) => x.at - y.at).slice(0, 3);
+      if (!on && more.length) return buildRichHtml({ ...spec, kind: 'schedule' }, { ...ctx, device: { ...dev, alarms: more } }, q, a);
       if (!on) return `<div class="rc tmr">${head(RC_ICONS.timer, 'fo', '计时和专注', '现在没有在计时', rBtn('open-timer', '打开'))}</div>`;
       const run = focus || on.phase === 'running', up = !focus && on.mode === 'stopwatch', now = Date.now() / 1000, sec = Math.max(0, Number(up ? on.elapsed : on.remaining) || 0);
       const big = on.phase === 'done' ? '' : up ? `<span class="big"${run ? ` data-rc-up="${Math.round(now - sec)}"` : ''}>${secTxt(sec)}</span>` : `<span class="big"${run ? ` data-rc-left="${Math.round(now + sec)}"` : ''}>${secTxt(sec)}</span>`;
       const label = focus ? (on.phase === 'break' ? '休息一下' : '专注中') : on.label || (up ? '正向计时' : '倒计时');
       const sub = on.phase === 'done' ? '时间到' : on.phase === 'paused' ? '已暂停' : focus ? (on.phase === 'break' ? '休息完继续' : '到点提醒休息') : up ? '正在计时' : `${atTxt(now + sec)} 响`;
-      return `<div class="rc tmr"><div class="rh"><span class="ri fo">${RC_ICONS.timer}</span>${big}<div class="rt"><b>${escHtml(label)}</b><span>${sub}</span></div><div class="ra">${rBtn('open-timer', '打开')}</div></div></div>`;
+      return `<div class="rc tmr"><div class="rh"><span class="ri fo">${RC_ICONS.timer}</span>${big}<div class="rt"><b>${escHtml(label)}</b><span>${sub}</span></div><div class="ra">${rBtn('open-timer', '打开')}</div></div>`
+        + (more.length ? `<div class="lst">${more.map(x => `<div><b><span data-rc-left="${x.at}">${leftTxt(x.at)}</span></b><span>${escHtml(x.label || '倒计时')}</span><em>${atTxt(x.at)} 响</em></div>`).join('')}</div>` : '') + '</div>';
     }
     if (k === 'countdown') {
       const list = ((ctx && ctx.countdowns) || []).slice(0, 4);
@@ -2227,9 +2230,18 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     }
     if (k === 'message') {
       const rec = (home.messages && home.messages.recent) || [], rem = !!(spec.tool && (spec.tool.name === 'self.home.reminder' || spec.tool.name === 'self_home_reminder'));
-      const r = rem ? (rec.find(x => x && x.due && !x.fired) || rec.find(x => x && x.due) || rec[0]) : rec[0];
-      const title = r ? (r.kind === 'voice' && r.transcript ? r.transcript : r.text) : rem ? '提醒' : '留言板';
       const rawRes = String((spec.tool && spec.tool.result) || '').trim();
+      if (rem) {
+        const pend = rec.filter(x => x && x.due && !x.fired).sort((x, y) => x.due - y.due);
+        const gone = /^已取消/.test(rawRes), f = gone ? null : pend.find(x => x.text && rawRes.includes(x.text)) || pend[0];
+        const rep = x => x.repeat === 'daily' ? '每天' : x.repeat === 'workdays' ? '工作日' : x.repeat === 'weekly' ? '每周' + (x.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : x.repeat === 'monthly' ? `每月${(x.days || [])[0]}号` : '';
+        const more = pend.filter(x => x !== f).slice(0, 3);
+        return `<div class="rc sch">${f ? `<div class="rh"><span class="ri ms">${RC_ICONS.msg}</span><span class="big">${atTxt(f.due)}</span><div class="rt"><b>${escHtml(f.text)}</b><span>${escHtml([rep(f) || dayTxt(f.due), f.who ? '提醒' + f.who : '提醒'].join(' · '))}</span></div><div class="ra">${rBtn('open-messages', '全部')}</div></div>`
+          : head(RC_ICONS.msg, 'ms', gone ? '已取消' : '没有待提醒的事', gone ? rawRes.replace(/^已取消提醒[：:]?/, '').slice(0, 60) : '', rBtn('open-messages', '留言板'))}`
+          + (more.length ? `<div class="lst">${more.map(x => `<div><b>${atTxt(x.due)}</b><span>${escHtml(x.text)}</span><em>${escHtml(rep(x) || dayTxt(x.due))}</em></div>`).join('')}</div>` : '') + '</div>';
+      }
+      const r = rec.find(x => x && !(x.due && !x.fired)) || rec[0];
+      const title = r ? (r.kind === 'voice' && r.transcript ? r.transcript : r.text) : '留言板';
       const cleanRes = (rawRes.startsWith('{') || rawRes.startsWith('[')) ? '' : rawRes.slice(0, 60);
       const sub = r ? [r.who || r.from || '', r.due ? dayTxt(r.due) + ' ' + atTxt(r.due) + ' 提醒' : r.at ? atTxt(r.at) : ''].filter(Boolean).join(' · ') : cleanRes;
       return `<div class="rc msgc">${head(RC_ICONS.msg, 'ms', title, sub, rBtn('open-messages', '留言板'))}</div>`;
@@ -2502,7 +2514,11 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     vcEl.classList.add('leaving');
     vcHideT = setTimeout(() => { vcHideT = 0; vcShow(false); }, ms);
   }
-  function vcTouch() { if (vcHideT) vcLeaveIn(12000); }   // 手指在卡片上：重新计时
+  function vcTouch() { if (vcHideT) vcLeaveIn(Math.max(12000, vcReadMs(vcAEl.textContent || ''))); }   // 手指在卡片上：重新计时
+  // 2026-12-26 Claude r141：声音没念出来的回答（unspoken），卡片按字数多留一会儿：一秒约 5 个字，最多一分半
+  let vcBotId = '', vcUnspokenId = '';
+  const vcReadMs = a => (vcUnspokenId && vcBotId === vcUnspokenId ? Math.min(90000, a.length * 200) : 0);
+  addEventListener('ts-voice-msg', e => { const m = e.detail; if (m && m.role === 'bot' && m.unspoken) vcUnspokenId = String(m.id); });
   const TOOL_DOING = { web_search: '正在联网搜索', get_weather: '正在查天气', get_news_from_newsnow: '正在看新闻', play_music: '正在找歌', get_lunar: '正在看日历', 'self.server.status': '正在看服务器', 'self.screen.navigate': '正在切换页面', 'self.screen.display': '正在调节屏幕' };
   vcTool = () => (vcTurnTool && !vcTurnTool.error ? (TOOL_DOING[vcTurnTool.name] || (vcTurnTool.name.startsWith('get_news') ? '正在看新闻' : vcTurnTool.name.startsWith('self.music.') ? '正在准备音乐' : '')) : '');
   // 正开着设置里的「对话」：对话就在眼前，只留胶囊
@@ -2538,6 +2554,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     const bAfterU = lastB && (!lastU || (lastU.compareDocumentPosition(lastB) & Node.DOCUMENT_POSITION_FOLLOWING));
     const q = msgText(lastU), a = bAfterU ? msgText(lastB.querySelector('.body-txt') || lastB.querySelector('.body') || lastB) : '';
     const qid = lastU ? lastU.dataset.id : '';
+    vcBotId = bAfterU ? String(lastB.dataset.id || '') : '';
     if (qid !== vcLastQ) {   // 新的一句话：上一句的工具和卡片不带过来；id 从 123 变成 h456（load_history 重载同句话）时保留工具
       const sameTurn = !!(vcLastQ && qid && !String(vcLastQ).startsWith('h') && String(qid).startsWith('h') && q === vcLastQText);
       vcLastQ = qid;
@@ -2579,7 +2596,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     const has = !!(q || a || (spec && vcREl.innerHTML)) && !vcClosed;
     if (!has) { const wasShown = vcShown; vcShow(false); syncVoicePill(); if (!wasShown) syncNotice(); return; }
     if (busy) { clearTimeout(vcHideT); vcHideT = 0; vcEl.classList.remove('leaving'); vcShow(true); }
-    else if (vcShown && !vcHideT && st !== 'connecting') vcLeaveIn(spec && vcREl.innerHTML ? 16000 : 11000);
+    else if (vcShown && !vcHideT && st !== 'connecting') vcLeaveIn(Math.max(spec && vcREl.innerHTML ? 16000 : 11000, vcReadMs(a)));
     syncVoicePill();
     syncNotice();
   }
@@ -3414,9 +3431,49 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     clearTimeout(svPillT);
     svPillT = setTimeout(() => { svPillT = 0; svPill.classList.remove('show'); }, 1500);
   }
+  let svSwipeSeq = 0, svSwipePendingUntil = 0, svSwipeSaving = false, svSwipeNext = null, svHoldWhy = 'page';
+  async function svSaveSwipe(style, savedStyle) {
+    svSwipeNext = { style, id: ++svSwipeSeq };
+    svSwipePendingUntil = Date.now() + 1800;
+    if (svSwipeSaving) return;
+    svSwipeSaving = true;
+    try {
+      while (svSwipeNext) {
+        const item = svSwipeNext;
+        svSwipeNext = null;
+        const controller = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 5000);
+        try {
+          const reply = await fetch('/api/screensaver', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ style: item.style }),
+            signal: controller.signal,
+          });
+          if (!reply.ok) throw new Error('screensaver style not saved');
+          savedStyle = item.style;
+        } catch (_) {
+          if (item.id === svSwipeSeq && svSwipePendingUntil && saverShown &&
+              svPhase === 'saver' && svStyleOverride === item.style) {
+            svStyleOverride = savedStyle;
+            svRenderClock(true);
+            svScheduleTick();
+            svShowPill('样式未保存，请重试');
+          }
+        } finally {
+          clearTimeout(timeout);
+        }
+      }
+    } finally {
+      svSwipeSaving = false;
+      if (svSwipePendingUntil) svSwipePendingUntil = Date.now() + 250;
+    }
+  }
   async function svSyncHold() {
     if (svHoldPending || svHoldRetry || svHoldWanted === svHoldConfirmed) return;
-    const hold = svHoldWanted;
+    const wanted = svHoldWanted, hold = wanted === true;
+    const body = wanted === 'photo' ? { hold: false, why: 'photo' } :
+      (hold ? { hold, why: svHoldWhy } : { hold });
     svHoldPending = true;
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 3500);
@@ -3424,11 +3481,11 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       const r = await fetch('/api/screensaver/hold', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ hold }),
+        body: JSON.stringify(body),
         signal: controller.signal,
       });
       if (!r.ok) throw new Error('screensaver hold request failed');
-      svHoldConfirmed = hold;
+      svHoldConfirmed = wanted;
     } catch (_) {
       // The server may have applied the request before the response was lost.
       svHoldConfirmed = null;
@@ -3447,15 +3504,19 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     const voiceOrRing = isBusy() || document.body.classList.contains('ringing');
     const homeVisNow = homeOk && !subOpen && !(typeof sheetOpen === 'function' && sheetOpen());
     const homeNight = homeVisNow && !!svHold.night;
-    const homeHold = homeVisNow && (!!svHold.focus || !!svHold.photo);
-    const homeSoftHold = homeVisNow && !!svHold.gallery;
+    const homeHold = homeVisNow && !!svHold.focus;
+    const homeSoftHold = homeVisNow && (!!svHold.photo ||
+      (cfg.scheduled === undefined && !!svHold.gallery));
     const busyOrBlocked = voiceOrRing || root.classList.contains('tskb-open') || homeNight;
     const saverBlocked = svIsPreview ? voiceOrRing : (busyOrBlocked || homeHold || homeSoftHold || !!(subOpen && activeSub && activeSub.saverHold));
     svHoldWanted = homeHold || !!(subOpen && activeSub && activeSub.saverHold);
+    if (!svHoldWanted && homeVisNow && svHold.photo && cfg.scheduled !== undefined) svHoldWanted = 'photo';
+    svHoldWhy = !homeHold ? 'page' : 'focus';
     svSyncHold();
     let want = false, blankDim = false;
     if (svPhase === 'blank') {
-      if ((cfg.enabled || svIsPreview) && !busyOrBlocked) { want = true; blankDim = true; }
+      // Legacy dim-clock surfaces need a clock. A powered-off panel only needs the wake shield.
+      if (cfg.scheduled === undefined && (cfg.enabled || svIsPreview) && !busyOrBlocked) { want = true; blankDim = true; }
     } else if (svPhase === 'saver') {
       if ((cfg.enabled || svStyleOverride || svIsPreview) && !saverBlocked) { want = true; blankDim = false; }
     }
@@ -3546,7 +3607,13 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     const ph = d.phase;
     if (ph === 'awake' || ph === 'saver' || ph === 'blank') {
       const serverHold = window.__tsUi?.status?.screen_hold;
-      if (d.reason === 'snapshot' && !svHoldPending && typeof serverHold === 'boolean') svHoldConfirmed = serverHold;
+      if (d.reason === 'snapshot' && !svHoldPending && typeof serverHold === 'boolean') {
+        svHoldConfirmed = window.__tsUi.status.screen_saver_suspended ? 'photo' : serverHold;
+      }
+      if ((d.reason === 'style' || d.reason === 'clock_tick') && svPhase === 'awake' && Date.now() < svLocalWakeUntil) return;
+      if (d.reason === 'style' && svSwipePendingUntil && (svSwipeSaving || Date.now() < svSwipePendingUntil) &&
+          svStyleOverride && d.style !== svStyleOverride) return;
+      if (ph !== 'saver') svSwipePendingUntil = 0;
       const byTouch = ph === 'awake' && (saverShown || svShield) && (d.reason === 'Input detected' || d.reason === 'Touch detected');
       if (byTouch) svSwallowUntil = Math.max(svSwallowUntil, Date.now() + 450);
       if (ph === 'saver' || ph === 'blank') svLocalWakeUntil = 0;
@@ -3578,7 +3645,7 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
     }
   });
   const initSt = window.__tsUi?.status;
-  svHoldConfirmed = !!initSt?.screen_hold;
+  svHoldConfirmed = initSt?.screen_saver_suspended ? 'photo' : !!initSt?.screen_hold;
   if (initSt && ['awake', 'saver', 'blank'].includes(initSt.screen_phase)) {
     svPhase = initSt.screen_phase;
     svNight = !!initSt.screen_night;
@@ -3619,19 +3686,17 @@ html[data-spectrum] body #tsVoiceCard :is(.rc,.vc-btn,.rc-act,.vc-in){background
       const dx = p.x - cur.x;
       const dy = p.y - cur.y;
       if (svPhase !== 'blank' && Math.abs(dx) >= 48 && Math.abs(dx) > Math.abs(dy) * 1.25) {
-        const avail = svAvailStyles();
         const step = dx > 0 ? 1 : -1;
-        const curIdx = avail.indexOf(svStyleNow());
+        const avail = svAvailStyles();
+        if (!cur.keepSent) fetch('/api/screensaver/keep', { method: 'POST' }).catch(() => {});
+        const previous = svStyleNow();
+        const curIdx = Math.max(0, avail.indexOf(previous));
         const nextStyle = avail[(curIdx + step + avail.length) % avail.length];
         svStyleOverride = nextStyle;
         svRenderClock(true);
         svScheduleTick();
         svShowPill(SV_LABELS[nextStyle]);
-        fetch('/api/screensaver', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ style: nextStyle }),
-        }).catch(() => {});
+        svSaveSwipe(nextStyle, previous);
         return;
       }
       wakeScreensaverUi();

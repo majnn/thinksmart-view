@@ -57,6 +57,7 @@ _CUE_META_TTL = 300.0
 _CUE_FALLBACK_TTL = 30.0
 _CUE_LOCK = threading.Lock()
 _CUE_ALBUM_CACHE: dict[tuple[str, str], tuple[float, float, dict[str, dict]]] = {}
+_CUE_PARTIAL_CACHE: dict[tuple[str, str], tuple[float, float, dict[str, dict]]] = {}
 _CUE_META_CACHE: dict[tuple[str, str], tuple[float, list[dict]]] = {}
 _CUE_IMAGE_DUR_CACHE: dict[tuple[str, str, str, int], tuple[float, float]] = {}
 _CUE_WARMING: set[tuple[str, str]] = set()
@@ -76,6 +77,7 @@ def clear_caches() -> None:
         _PL_CACHE.clear()
     with _CUE_LOCK:
         _CUE_ALBUM_CACHE.clear()
+        _CUE_PARTIAL_CACHE.clear()
         _CUE_META_CACHE.clear()
         _CUE_IMAGE_DUR_CACHE.clear()
         _CUE_WARMING.clear()
@@ -264,35 +266,42 @@ def _get_token(sub: dict, *, force: bool = False, failed_token: str = '', isolat
             if ent and (time.monotonic() - float(ent.get('at') or 0)) < 1800:
                 return str(ent['token'])
     with _login_lock_for(sig):
-        if not force:
-            with _SESSION_LOCK:
-                ent = _SESSIONS.get(sig)
-                if ent and (time.monotonic() - float(ent.get('at') or 0)) < 1800:
-                    cur_tok = str(ent['token'])
-                    if not failed_token or cur_tok != failed_token:
-                        return cur_tok
+        with _SESSION_LOCK:
+            ent = _SESSIONS.get(sig)
+            if force:
+                _SESSIONS.pop(sig, None)
+            elif ent and (time.monotonic() - float(ent.get('at') or 0)) < 1800:
+                cur_tok = str(ent['token'])
+                if not failed_token or cur_tok != failed_token:
+                    return cur_tok
+                _SESSIONS.pop(sig, None)
+            elif ent is not None:
+                _SESSIONS.pop(sig, None)
         return _login(sub, store=True, timeout=timeout)
 
 
 def _with_token(sub: dict, timeout: float, call):
-    """call(token); a session that the server no longer accepts is replaced once."""
-    token = _get_token(sub, timeout=timeout)
+    """call(token); a session that the server no longer accepts is replaced once within the shared timeout budget."""
+    deadline = time.monotonic() + max(1.0, float(timeout or 6.0))
+    token = _get_token(sub, timeout=max(0.5, deadline - time.monotonic()))
     for last in (False, True):
         try:
             return call(token)
         except PermissionError:
-            if last:
+            if last or time.monotonic() >= deadline:
                 raise RuntimeError('飞牛音乐拒绝了这次请求，请检查这个账号的权限') from None
         except urllib.error.HTTPError as e:
             e.close()
-            if last or e.code not in (401, 403):
+            if last or e.code not in (401, 403) or time.monotonic() >= deadline:
                 raise _HttpStatus(e.code) from None
-        token = _get_token(sub, failed_token=token, timeout=timeout)
+        token = _get_token(sub, failed_token=token, timeout=max(0.5, deadline - time.monotonic()))
 
 
 def _api(sub: dict, method: str, path: str, params: dict | None = None, body: dict | None = None, timeout: float = 6.0):
+    deadline = time.monotonic() + max(1.0, float(timeout or 6.0))
     return _with_token(sub, timeout, lambda token: _raw_request(
-        sub, method, path, params=params, body=body, token=token, timeout=timeout))
+        sub, method, path, params=params, body=body, token=token,
+        timeout=max(0.5, deadline - time.monotonic())))
 
 
 def _rows(data) -> list[dict]:
@@ -316,6 +325,79 @@ def _num_int(val) -> int:
     except (TypeError, ValueError, OverflowError):
         return 0
     return int(round(f)) if math.isfinite(f) and f >= 0 else 0
+
+
+def _cue_source(row: dict) -> tuple[str, int]:
+    spec = row.get('audioSpec')
+    if not isinstance(spec, dict):
+        return '', 0
+    try:
+        size = max(0, int(spec.get('size') or 0))
+    except (TypeError, ValueError, OverflowError):
+        size = 0
+    return str(spec.get('path') or '').strip(), size
+
+
+def _album_sequence(data) -> list[dict]:
+    """Establish one sequence for the queue, metadata cache and image offsets."""
+    rows = _rows(data)
+    cue_rows = [r for r in rows if r.get('isCue')]
+    if not cue_rows:
+        return rows
+
+    # Some tracks omit the size. Only inherit it from an unambiguous path.
+    sizes: dict[str, set[int]] = {}
+    for row in cue_rows:
+        path, size = _cue_source(row)
+        if path and size:
+            sizes.setdefault(path, set()).add(size)
+
+    # fnOS can omit the disc on individual tracks, even on a later disc.
+    # Use a disc only when the other tags on that image agree.
+    tags: dict[tuple[str, int], set[int]] = {}
+    entries = []
+    for row in cue_rows:
+        path, size = _cue_source(row)
+        known = sizes.get(path)
+        if not size and known and len(known) == 1:
+            size = next(iter(known))
+            row = {**row, 'audioSpec': {**row['audioSpec'], 'size': size}}
+        image = (path, size)
+        disc = _num_int(row.get('discNo')) or _num_int(row.get('diskNo')) or _num_int(row.get('discNumber'))
+        number = _num_int(row.get('trackNo')) or _num_int(row.get('trackNumber'))
+        if disc and any(image):
+            tags.setdefault(image, set()).add(disc)
+        entries.append((image, disc, number, row))
+
+    discs: dict[int, list] = {}
+    for image, disc, number, row in entries:
+        hints = tags.get(image)
+        if not disc and hints and len(hints) == 1:
+            disc = next(iter(hints))
+        discs.setdefault(disc or 1, []).append((number, row))
+
+    ordered = []
+    for disc in sorted(discs):
+        # Keep unnumbered tracks in their slots. Equal numbers retain API order.
+        slots = discs[disc]
+        numbered = iter(sorted((pair for pair in slots if pair[0]), key=lambda pair: pair[0]))
+        ordered.extend(next(numbered)[1] if number else row for number, row in slots)
+    # Only CUE entries participate in sorting. Keep ordinary tracks in place.
+    sequence = iter(ordered)
+    return [next(sequence) if row.get('isCue') else row for row in rows]
+
+
+def _remember_cue_rows(key, rows, now):
+    """Caller holds _CUE_LOCK. The list identity also guards in-flight probes."""
+    old = _CUE_META_CACHE.get(key)
+    if old and old[1] == rows:
+        snapshot = old[1]
+    else:
+        _CUE_ALBUM_CACHE.pop(key, None)
+        _CUE_PARTIAL_CACHE.pop(key, None)
+        snapshot = [dict(row) for row in rows]
+    _cap_put(_CUE_META_CACHE, key, (now, snapshot), max_entries=16)
+    return snapshot
 
 
 def _format_track(t: dict, server_name: str = '飞牛音乐') -> dict:
@@ -416,19 +498,23 @@ def get_playlists(sub: dict, timeout: float = 5.0, force: bool = False) -> tuple
         {'id': 'fnmusic:starred', 'name': f'{name} · 收藏红心', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'starred'},
         {'id': 'fnmusic:albums', 'name': f'{name} · 专辑列表', 'count': None, 'cover': '', 'is_subsonic': True, 'nas_source': 'fnmusic', 'kind': 'albums'},
     ]
+    deadline = now + max(2.0, float(timeout or 5.0))
     try:
-        data = _api(sub, 'GET', '/playlist/list', params={'page': 1, 'size': 200}, timeout=timeout)
+        data = _api(sub, 'GET', '/playlist/list', params={'page': 1, 'size': 200},
+                    timeout=max(0.5, deadline - time.monotonic()))
         rows = [p for p in _rows(data) if p.get('guid')]
         counts = {str(p['guid']): _num_int(p['trackCount']) for p in rows if p.get('trackCount') is not None}
         missing = [str(p['guid']) for p in rows if str(p['guid']) not in counts]
         # The list often comes without the number of songs. How several ids have to be joined is not documented, so ask
         # for all of them first and then one by one, as long as that stays quick; a number that stays unknown is not shown.
-        until = time.monotonic() + 1.5
+        until = min(time.monotonic() + 1.5, deadline - 0.3)
         for ids in ([','.join(missing[:60])] if len(missing) > 1 else []) + missing[:12]:
-            if time.monotonic() > until or ids in counts:
+            rem_b = min(until, deadline) - time.monotonic()
+            if rem_b <= 0.15 or ids in counts:
                 continue
             try:
-                det = _api(sub, 'GET', '/playlist/batch-detail', params={'guids': ids}, timeout=min(timeout, 2.0))
+                det = _api(sub, 'GET', '/playlist/batch-detail', params={'guids': ids},
+                           timeout=min(float(timeout or 5.0), 2.0, max(0.5, rem_b)))
                 rows_det = _rows(det)
                 if not rows_det:
                     if ',' not in ids:
@@ -539,25 +625,26 @@ def get_playlist_tracks_checked(sub: dict, pl_id: str, timeout: float = 6.0) -> 
             if not ss._SONG_ID_RE.fullmatch(aid):
                 return [], '无效专辑 ID'
             data = _api(sub, 'GET', '/track/album-detail/list', params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=timeout)
-            tracks = _track_list(data, name)
+            raw_rows = _album_sequence(data)
+            tracks = _track_list(raw_rows, name)
             for tr in tracks:
                 tr.setdefault('album_id', aid)
-            if any(tr.get('is_cue') for tr in tracks):
-                raw_rows = _rows(data)
-                sig = _cfg_sig(sub)
-                now_c = time.monotonic()
-                with _CUE_LOCK:
-                    _cap_put(_CUE_META_CACHE, (sig, aid), (now_c, [dict(r) for r in raw_rows]), max_entries=16)
-                    hit_a = _CUE_ALBUM_CACHE.get((sig, aid))
-                    need_warm = not (hit_a and hit_a[1] >= _CUE_CACHE_TTL and (now_c - hit_a[0]) < hit_a[1])
-                if need_warm:
-                    with contextlib.suppress(Exception):
-                        threading.Thread(
-                            target=_warm_album_cue,
-                            args=(dict(sub), aid, min(float(timeout or 6.0), 6.0)),
-                            daemon=True,
-                            name='fn-cue-warm',
-                        ).start()
+            key = (_cfg_sig(sub), aid)
+            has_cue = any(tr.get('is_cue') for tr in tracks)
+            now_c = time.monotonic()
+            with _CUE_LOCK:
+                if has_cue or key in _CUE_META_CACHE or key in _CUE_ALBUM_CACHE:
+                    _remember_cue_rows(key, raw_rows, now_c)
+                hit_a = _CUE_ALBUM_CACHE.get(key)
+                need_warm = has_cue and not (hit_a and hit_a[1] >= _CUE_CACHE_TTL and (now_c - hit_a[0]) < hit_a[1])
+            if need_warm:
+                with contextlib.suppress(Exception):
+                    threading.Thread(
+                        target=_warm_album_cue,
+                        args=(dict(sub), aid, min(float(timeout or 6.0), 6.0)),
+                        daemon=True,
+                        name='fn-cue-warm',
+                    ).start()
             return tracks, None
         if pid.startswith('pl:'):
             real_id = pid[len('pl:'):]
@@ -907,44 +994,41 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
         hit = _CUE_ALBUM_CACHE.get(ckey)
         if hit and (now - hit[0]) < hit[1]:
             return {k: dict(v) for k, v in hit[2].items() if isinstance(v, dict)}
+        if target_sid:
+            phit = _CUE_PARTIAL_CACHE.get(ckey)
+            if phit and (now - phit[0]) < phit[1] and target_sid in phit[2]:
+                return {k: dict(v) for k, v in phit[2].items() if isinstance(v, dict)}
         mhit = _CUE_META_CACHE.get(ckey)
-        cached_rows = [dict(r) for r in mhit[1]] if (mhit and (now - mhit[0]) < _CUE_META_TTL) else None
+        cached_rows = mhit[1] if (mhit and (now - mhit[0]) < _CUE_META_TTL) else None
 
     if cached_rows is None:
         meta_to = max(1.5, min(float(timeout or 6.0), deadline - time.monotonic()))
         data = _api(sub, 'GET', '/track/album-detail/list',
                     params={'albumGUID': aid, 'page': 1, 'size': 500, 'sort': 'trackNo,asc'}, timeout=meta_to)
-        cached_rows = _rows(data)
+        cached_rows = _album_sequence(data)
         with _CUE_LOCK:
-            _cap_put(_CUE_META_CACHE, ckey, (time.monotonic(), [dict(r) for r in cached_rows]), max_entries=16)
+            current = _CUE_META_CACHE.get(ckey)
+            if current and current is not mhit:
+                cached_rows = current[1]
+            else:
+                cached_rows = _remember_cue_rows(ckey, cached_rows, time.monotonic())
 
-    rows = [r for r in cached_rows if r.get('guid') and r.get('accessStatus') in (None, 0) and r.get('isCue')]
-    groups: dict[tuple[str, int], list[tuple[int, dict]]] = {}
-    for orig_idx, r in enumerate(rows):
-        spec = r.get('audioSpec') if isinstance(r.get('audioSpec'), dict) else {}
-        path = str(spec.get('path') or '').strip()
-        try:
-            size = int(spec.get('size') or 0)
-        except (TypeError, ValueError, OverflowError):
-            size = 0
-        if not path and size <= 0:
-            continue
-        groups.setdefault((path, size), []).append((orig_idx, r))
+    # Keep restricted tracks during cumulative offset math so later tracks' start times stay exact.
+    rows = [r for r in cached_rows if r.get('guid') and r.get('isCue')]
+    groups: dict[tuple[str, int], list[dict]] = {}
+    for row in rows:
+        image = _cue_source(row)
+        if any(image):
+            groups.setdefault(image, []).append(row)
 
     group_items = list(groups.items())
     if target_sid:
-        group_items.sort(key=lambda item: not any(str(r.get('guid') or '').strip() == target_sid for _, r in item[1]))
+        group_items.sort(key=lambda item: not any(str(r.get('guid') or '').strip() == target_sid for r in item[1]))
 
     ranges: dict[str, dict] = {}
     degraded = False
     partial = False
-    for (path, size), indexed_rows in group_items:
-        indexed_rows.sort(key=lambda pair: (
-            _num_int(pair[1].get('discNo') or pair[1].get('diskNo') or pair[1].get('discNumber')),
-            _num_int(pair[1].get('trackNo') or pair[1].get('trackNumber')),
-            pair[0],
-        ))
-        grows = [pair[1] for pair in indexed_rows]
+    for (path, size), grows in group_items:
         durs: list[float] = []
         for r in grows:
             raw_d = r.get('duration')
@@ -956,7 +1040,8 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
         if not durs or any(d <= 0.0 for d in durs):
             continue
 
-        lead_gid = str(grows[0].get('guid') or '').strip()
+        lead_row = next((r for r in grows if r.get('accessStatus') in (None, 0)), grows[0])
+        lead_gid = str(lead_row.get('guid') or '').strip()
         is_target_grp = (not target_sid) or any(str(r.get('guid') or '').strip() == target_sid for r in grows)
         rem = deadline - time.monotonic()
         if target_sid and not is_target_grp and rem <= 0.3:
@@ -986,30 +1071,41 @@ def _album_cue_ranges(sub: dict, album_id: str, timeout: float = 6.0, *,
             start = 0.0
             for r, d in zip(grows, durs):
                 gid = str(r.get('guid') or '').strip()
-                if gid:
+                if gid and r.get('accessStatus') in (None, 0):
                     ranges[gid] = {'start': round(start, 3), 'duration': round(d, 3), 'end': round(start + d, 3)}
                 start += d + gap
         else:
             if file_dur <= 0.0:
                 degraded = True
             elif file_dur > durs[0] + 5.0:
-                gid = lead_gid
-                if gid:
+                gid = str(grows[0].get('guid') or '').strip()
+                if gid and grows[0].get('accessStatus') in (None, 0):
                     ranges[gid] = {'start': 0.0, 'duration': round(durs[0], 3), 'end': round(durs[0], 3)}
 
-    if not partial:
-        now_done = time.monotonic()
-        with _CUE_LOCK:
-            existing_a = _CUE_ALBUM_CACHE.get(ckey)
-            keep_full = bool(
-                existing_a
-                and existing_a[1] >= _CUE_CACHE_TTL
-                and (now_done - existing_a[0]) < existing_a[1]
-            )
+    now_done = time.monotonic()
+    with _CUE_LOCK:
+        current = _CUE_META_CACHE.get(ckey)
+        if not current or current[1] is not cached_rows:
+            return ranges
+        existing_a = _CUE_ALBUM_CACHE.get(ckey)
+        keep_full = bool(
+            existing_a
+            and existing_a[1] >= _CUE_CACHE_TTL
+            and (now_done - existing_a[0]) < existing_a[1]
+        )
+        if not partial:
             if not degraded:
                 _cap_put(_CUE_ALBUM_CACHE, ckey, (now_done, _CUE_CACHE_TTL, ranges), max_entries=16)
+                _CUE_PARTIAL_CACHE.pop(ckey, None)
             elif cache_degraded and ranges and not keep_full:
                 _cap_put(_CUE_ALBUM_CACHE, ckey, (now_done, _CUE_FALLBACK_TTL, ranges), max_entries=16)
+        elif ranges and not keep_full:
+            ttl = _CUE_FALLBACK_TTL if degraded else _CUE_CACHE_TTL
+            prev_p = _CUE_PARTIAL_CACHE.get(ckey)
+            merged = dict(prev_p[2]) if (prev_p and (now_done - prev_p[0]) < prev_p[1]) else {}
+            merged.update(ranges)
+            if not degraded or cache_degraded:
+                _cap_put(_CUE_PARTIAL_CACHE, ckey, (now_done, ttl, merged), max_entries=16)
     return ranges
 
 
@@ -1065,9 +1161,14 @@ def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 
         raise ValueError('无效歌曲 ID')
     extra = {'Range': byte_range} if byte_range and re.fullmatch(r'bytes=(?:\d{1,20}-\d{0,20}|-\d{1,20})', byte_range) else {}
 
+    deadline = time.monotonic() + max(2.0, float(timeout or 20.0))
+
     def _do_open(tok: str):
         try:
-            resp = _open_checked(_media_request(sub, '/track/stream', {'guid': sid}, tok, extra), timeout=timeout)
+            resp = _open_checked(
+                _media_request(sub, '/track/stream', {'guid': sid}, tok, extra),
+                timeout=max(0.5, deadline - time.monotonic()),
+            )
         except urllib.error.HTTPError as e:
             if e.code == 416:
                 return e
@@ -1084,12 +1185,17 @@ def open_stream(sub: dict, song_id: str, byte_range: str = '', timeout: float = 
         if resp.status not in (200, 206):
             resp.close()
             raise RuntimeError(f'飞牛音频流状态异常 ({resp.status})')
-        if ctype in ('application/json', 'text/json', 'text/html', 'text/plain', 'application/xml', 'text/xml'):
+        is_audio = (
+            not ctype
+            or ctype.startswith('audio/')
+            or ctype in ('application/octet-stream', 'binary/octet-stream', 'application/ogg', 'application/x-ogg', 'video/mp4')
+        )
+        if not is_audio:
             raw_j = b''
             with contextlib.suppress(Exception):
                 raw_j = resp.read(4096)
             resp.close()
-            msg = _raise_if_token_expired_json(raw_j) if 'json' in ctype else ''
+            msg = _raise_if_token_expired_json(raw_j) if ('json' in ctype or raw_j.lstrip().startswith(b'{')) else ''
             raise ss.SongError(msg or '飞牛音乐未返回可播放的音频流')
         return resp
 
@@ -1151,15 +1257,34 @@ def fetch_cover(sub: dict, cover_id: str, timeout: float = 5.0, size: int = 500)
             elif (now - hit[0]) < 1800:
                 return hit[1], hit[2]
 
+    deadline = time.monotonic() + max(1.0, float(timeout or 5.0))
+
     def _do_fetch(tok: str):
-        with _open_checked(_media_request(sub, '/static/cover', {'coverId': cid, 'size': size}, tok), timeout=timeout) as resp:
+        try:
+            cm = _open_checked(
+                _media_request(sub, '/static/cover', {'coverId': cid, 'size': size}, tok),
+                timeout=max(0.5, deadline - time.monotonic()),
+            )
+        except urllib.error.HTTPError as e:
+            raw_err = b''
+            with contextlib.suppress(Exception):
+                raw_err = e.read(4096)
+            e.close()
+            if raw_err:
+                _raise_if_token_expired_json(raw_err)
+            if e.code in (401, 403):
+                raise PermissionError('飞牛音乐登录会话已过期') from None
+            raise _HttpStatus(e.code) from None
+        with cm as resp:
             ctype = (resp.headers.get('Content-Type') or 'image/jpeg').split(';', 1)[0].strip().lower()
-            if ctype in ('application/json', 'text/json'):
-                _raise_if_token_expired_json(resp.read(4096))
-                return None
             if ctype == 'image/jpg':
                 ctype = 'image/jpeg'
             if ctype not in _RASTER_TYPES:
+                raw_j = b''
+                with contextlib.suppress(Exception):
+                    raw_j = resp.read(4096)
+                if 'json' in ctype or raw_j.lstrip().startswith(b'{'):
+                    _raise_if_token_expired_json(raw_j)
                 return None
             cl = str(resp.headers.get('Content-Length') or '').strip()
             if cl.isdigit() and int(cl) > _MAX_COVER_BYTES:

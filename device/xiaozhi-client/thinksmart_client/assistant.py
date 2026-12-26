@@ -59,6 +59,26 @@ def label_of(word):
     return word.split('@', 1)[1].strip() if '@' in word else word.strip()
 
 
+def wake_levels() -> list:
+    """The three choices of 灵敏度: 防误醒, 默认, 高灵敏 (thinksmart_wakeword.WAKE_LEVELS)."""
+    return [dict(lv) for lv in getattr(_wake_mod(), 'WAKE_LEVELS', ())]
+
+
+def wake_level(cfg) -> str:
+    """The choice the sensitivity belongs to: 'strict', 'default' or 'high'."""
+    try:
+        thr = float((cfg or {}).get('kws_threshold'))
+    except (TypeError, ValueError):
+        return 'default'
+    of = getattr(_wake_mod(), 'wake_level', None)
+    return of(thr)['id'] if of else 'default'
+
+
+def wake_strictness(cfg) -> int:
+    """How sure the second look has to be before it wakes: 2 防误醒, 1 默认, 0 高灵敏."""
+    return {'strict': 2, 'high': 0}.get(wake_level(cfg), 1)
+
+
 def _format_pinyin(raw):
     m = _wake_mod()
     if m is not None:
@@ -124,6 +144,8 @@ def view(cfg):
         'max_active_wake_words': MAX_ACTIVE_WAKE_WORDS,
         'max_custom_wake_words': MAX_CUSTOM_WAKE_WORDS,
         'limits': {k: list(v[:2]) for k, v in LIMITS.items()},
+        'wake_level': wake_level(cfg),
+        'wake_levels': wake_levels(),
         **{k: _num(cfg, k) for k in LIMITS},
     }
 

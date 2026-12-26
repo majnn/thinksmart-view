@@ -146,14 +146,13 @@
   const THR_LO = .10, THR_HI = .60;
   const thrToPct = t => Math.round((THR_HI - t) / (THR_HI - THR_LO) * 100);
   const pctToThr = p => Math.round((THR_HI - p / 100 * (THR_HI - THR_LO)) * 100) / 100;
-  const thrWord = t => t <= .17 ? '很灵敏' : t <= .24 ? '灵敏' : t <= .34 ? '适中' : '不易误醒';
+  // [r111] 三档：防误醒、默认、高灵敏。每档是一整套数值，和管理后台共用一份（thinksmart_wakeword.py 的 WAKE_LEVELS）
+  const wakeLevels = () => (D.assistant && D.assistant.wake_levels) || [];
+  const wakeLevel = t => { const l = wakeLevels(); return l.find(x => t > x.above + 1e-6) || l[l.length - 1] || null; };
   function syncThrPresets(t) {
-    const rowEl = $('thrRow');
+    const rowEl = $('thrRow'), now = wakeLevel(t);
     if (!rowEl) return;
-    const grpIdx = t > 0.34 ? '0.40' : t > 0.19 ? '0.25' : '0.16';
-    for (const b of rowEl.querySelectorAll('button[data-c="thr-preset"]')) {
-      b.classList.toggle('on', b.dataset.v === grpIdx);
-    }
+    for (const b of rowEl.querySelectorAll('button[data-c="thr-preset"]')) b.classList.toggle('on', !!now && b.dataset.v === now.id);
   }
   const wkCustom = { text: '', readings: null, preview: null, busy: false, composing: false, seq: 0, timer: 0, armedDel: null };
   let wkTestActive = false, wkTestLeft = 0, wkTestTick = 0, wkTestMsg = '', wkTestKind = '';
@@ -449,7 +448,7 @@
     const kwsGain = val('assistant', 'kws_gain_db', a.kws_gain_db);
     const kwsScore = val('assistant', 'kws_score', a.kws_score);
     const kwsPaths = val('assistant', 'kws_paths', a.kws_paths);
-    const sensHtml = `<div class="rw col" id="thrRow"><div class="bar-hd" style="margin:0"><b>灵敏度</b><span id="thrTxt"></span></div><div class="bar"><input type="range" class="range" id="thrRange" min="0" max="100" step="1" aria-label="唤醒灵敏度" data-pad="14"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M8 8.5v7M16 8.5v7M4 11v2M20 11v2"/></svg><span class="bv" id="thrNum"></span></div><div class="opts three" role="group" aria-label="灵敏度预设"><button type="button" data-c="thr-preset" data-v="0.40" class="${curThr > 0.34 ? 'on' : ''}">防误醒</button><button type="button" data-c="thr-preset" data-v="0.25" class="${curThr > 0.19 && curThr <= 0.34 ? 'on' : ''}">平衡推荐</button><button type="button" data-c="thr-preset" data-v="0.16" class="${curThr <= 0.19 ? 'on' : ''}">高灵敏</button></div></div>`
+    const sensHtml = `<div class="rw col" id="thrRow"><div class="bar-hd" style="margin:0"><b>灵敏度</b><span id="thrTxt"></span></div><div class="bar"><input type="range" class="range" id="thrRange" min="0" max="100" step="1" aria-label="唤醒灵敏度" data-pad="14"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M8 8.5v7M16 8.5v7M4 11v2M20 11v2"/></svg><span class="bv" id="thrNum"></span></div><div class="opts three" role="group" aria-label="灵敏度三档">${wakeLevels().map(l => `<button type="button" data-c="thr-preset" data-v="${esc(l.id)}"${l === wakeLevel(curThr) ? ' class="on"' : ''}>${esc(l.name)}<small>${esc(l.note)}</small></button>`).join('')}</div></div>`
       + row('唤醒二次确认', '醒来前再听一遍，更准但慢 2 秒左右', sw('assistant', 'wake_verify', a.wake_verify, '唤醒二次确认'))
       + adv('wake', '高级唤醒调优', `放大 ${kwsGain} dB · 加权 ${Number(kwsScore).toFixed(1)} · 细致 ${kwsPaths}`,
         row('远处说话放大', '离得远、声音小时调大', step('assistant', 'kws_gain_db', a.kws_gain_db, 0, 24, 2, x => x + ' dB'))
@@ -464,12 +463,7 @@
       const newNodes = Array.from(nextBox.children).slice(1);
       if (thrEl && thrEl.parentNode) {
         const parent = thrEl.parentNode;
-        const buttons = parent.querySelectorAll('#thrRow [data-c="thr-preset"]');
-        buttons.forEach(btn => {
-          const valNum = Number(btn.dataset.v);
-          const onPreset = (valNum === 0.40 && curThr > 0.34) || (valNum === 0.25 && curThr > 0.19 && curThr <= 0.34) || (valNum === 0.16 && curThr <= 0.19);
-          btn.classList.toggle('on', onPreset);
-        });
+        syncThrPresets(curThr);
         while (thrEl.nextSibling) thrEl.nextSibling.remove();
         for (const nd of newNodes) parent.appendChild(nd);
       }
@@ -518,7 +512,12 @@
     }
     if (r && !r.__drag) { const t = val('assistant', 'kws_threshold', a.kws_threshold); r.value = thrToPct(t); setBarPos(r, thrToPct(t)); thrLabel(t); syncThrPresets(t); }
   }
-  function thrLabel(t) { $('thrTxt').textContent = thrWord(t) + (t <= .14 ? '，可能会误醒' : ''); $('thrNum').textContent = thrToPct(t); }
+  function thrLabel(t) {
+    const l = wakeLevel(t), now = k => k === 'kws_threshold' ? t : val('assistant', k, D.assistant[k]);
+    const tuned = l && Object.keys(l.set).some(k => Math.abs(l.set[k] - now(k)) > 1e-6);   // 下面「高级唤醒调优」改过也算
+    $('thrTxt').textContent = l ? l.name + (tuned ? '，微调过' : '') : '';
+    $('thrNum').textContent = thrToPct(t);
+  }
 
   /* ---- 天气：输入搜索找城市（拼音 / 中文均可，不重建输入框以保住焦点与虚拟键盘） ---- */
   const wxSearch = {
@@ -1188,8 +1187,8 @@
       if (!b.classList.contains('on')) change(p, { [k]: b.dataset.v });
       else if (p === 'assistant' && k === 'edge_voice') paint();
     } else if (c === 'thr-preset') {
-      const thr = Number(b.dataset.v);
-      change('assistant', { kws_threshold: thr }, 120);
+      const lv = wakeLevels().find(x => x.id === b.dataset.v);
+      if (lv) change('assistant', { ...lv.set }, 120);
     } else if (c === 'adv') {
       advOpen[b.dataset.v] = !advOpen[b.dataset.v];
       paint();

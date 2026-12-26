@@ -18,7 +18,7 @@ while [ "$STOP" = 0 ] && kill -0 "$WESTON_PID" 2>/dev/null; do
     pkill -TERM -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true
     # Use boot time rather than the wall clock (which may jump after Wi-Fi sync).
     IFS='. ' read -r START _rest </proc/uptime || START=0
-    /usr/bin/python3 -B /usr/local/bin/thinksmart-kiosk.py
+    /usr/bin/python3 -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-kiosk.py
     IFS='. ' read -r END _rest </proc/uptime || END=0
     pkill -CONT -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true
     pkill -TERM -u "$MY_UID" -f "$WEBKIT_PAT" 2>/dev/null || true

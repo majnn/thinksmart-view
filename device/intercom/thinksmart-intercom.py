@@ -1,4 +1,5 @@
 #!/opt/thinksmart-addons/venv/bin/python
+from __future__ import annotations
 import asyncio
 from array import array
 import ctypes
@@ -16,6 +17,11 @@ import signal
 import subprocess
 import threading
 import time
+
+try:
+    threading.stack_size(1048576)
+except ValueError:
+    pass
 import urllib.parse
 from pathlib import Path
 import contextlib
@@ -37,6 +43,10 @@ try:
     import thinksmart_plugins as _ts_plugins
 except Exception:
     _ts_plugins = None
+try:
+    import thinksmart_tz as _ts_tz
+except Exception:
+    _ts_tz = None
 
 
 def _plugin_enabled(pid: str) -> bool:
@@ -808,6 +818,8 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .msg-time.on { background: rgba(255,181,71,.18); border-color: rgba(255,181,71,.5); color: #ffd28a; }
   .msg-when { display: none; align-items: center; gap: 8px; margin-top: 8px; font-size: 13px; color: #ffd28a; flex-wrap: wrap; }
   .msg-when.on { display: flex; }
+  .msg-when input[hidden] { display: none; }
+  .msg-when small { flex-basis: 100%; font-size: 13px; opacity: .85; }
   .msg-when select, .msg-when input { height: 34px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); color: var(--text); font-family: inherit; font-size: 14px; padding: 0 8px; }
   .msg-item .who { font-weight: 700; margin-right: 6px; color: #b9cbff; }
   .msg-item.from-screen .who { color: #7bf5ca; }
@@ -1099,6 +1111,9 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
   .al-bar-acts button { height: 38px; padding: 0 12px; border-radius: 11px; border: none; font-size: 13px; font-weight: 700; cursor: pointer; background: var(--surface); color: var(--text); }
   .al-bar-acts button.stop { background: var(--danger); color: var(--on-fill); }
   .al-item { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 11px 13px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--edge); }
+  .al-item.on { border-color: var(--acc-ink); }
+  .al-item .cd-ibtn { flex: none; padding: 0 16px; }
+  .al-med { font-size: 14px; line-height: 1.5; color: var(--muted); padding: 8px 4px 2px; }
   .al-item-l { flex: 1; min-width: 0; }
   .al-item-t { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
   .al-time { font-size: 19px; font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
@@ -1293,7 +1308,7 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     <button type="button" class="msg-time" id="msgTimeBtn" onclick="toggleMsgWhen()" aria-label="定时提醒" title="定时提醒"><svg class="i"><use href="#i-alarm"/></svg></button>
     <button class="msg-send" id="msgSend" onclick="sendMsg()">发送</button>
   </div>
-  <div class="msg-when" id="msgWhen"><span>到点在屏幕上弹出并朗读（睡眠中只弹出）：</span><select id="msgDay"><option value="0">今天</option><option value="1">明天</option><option value="2">后天</option></select><input type="time" id="msgClock" value="07:00"><select id="msgRepeat" onchange="syncMsgRepeat()" aria-label="重复"><option value="">只一次</option><option value="daily">每天</option><option value="workdays">工作日</option><option value="w1">每周一</option><option value="w2">每周二</option><option value="w3">每周三</option><option value="w4">每周四</option><option value="w5">每周五</option><option value="w6">每周六</option><option value="w7">每周日</option></select></div>
+  <div class="msg-when" id="msgWhen"><span>到点在屏幕上弹出并朗读（睡眠中只弹出）：</span><select id="msgDay" onchange="syncMsgRepeat()" aria-label="哪一天"><option value="0">今天</option><option value="1">明天</option><option value="2">后天</option><option value="pick">选日期</option></select><input type="date" id="msgDate" aria-label="日期" hidden><input type="time" id="msgClock" value="07:00"><select id="msgRepeat" onchange="syncMsgRepeat()" aria-label="重复"><option value="">只一次</option><option value="daily">每天</option><option value="workdays">工作日</option><option value="w1">每周一</option><option value="w2">每周二</option><option value="w3">每周三</option><option value="w4">每周四</option><option value="w5">每周五</option><option value="w6">每周六</option><option value="w7">每周日</option><option value="monthly">每月这一天</option></select><small id="msgTzHint" hidden></small></div>
   <div class="vrec-bar" id="vrecBar">
     <span class="vrec-dot"></span>
     <span id="vrecTime">正在录音 0:00 / 1:00</span>
@@ -1301,9 +1316,15 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
     <button type="button" class="vrec-go" onclick="stopPhoneVoiceRec(true)">发送语音</button>
   </div>
   <div class="msg-list" id="msgList"></div>
+  <details class="msg-quick" id="msgFamilyBox"><summary>编辑家庭成员</summary>
+    <label for="familyEdit">每行一个称呼，最多 8 人，每人最多 8 个字。删除一行即可移除，旧留言保留原署名。</label>
+    <textarea id="familyEdit" rows="5" maxlength="160" disabled></textarea>
+    <button type="button" id="familySave" disabled>保存成员</button>
+    <button type="button" id="familyReset">重新载入</button>
+  </details>
   <details class="msg-quick" id="msgQuickBox"><summary>屏幕上的快捷回复（孩子点一下就能回）</summary>
     <textarea id="quickEdit" placeholder="一行一条，最多 8 条，每条 14 个字以内"></textarea>
-    <button type="button" onclick="saveQuick()">保存</button>
+    <button type="button" id="quickSaveBtn" onclick="saveQuick()">保存</button>
   </details>
 </div>
 
@@ -1311,12 +1332,12 @@ try { const em = new URLSearchParams(location.search).get('embed') || ''; if (wi
 <div class="msgs cds" id="cdBox">
   <div class="shots-hd"><b>倒数日 · 纪念日</b><div class="msg-hd-r"><span id="cdHint">生日 · 考试 · 正数日</span><button type="button" class="cd-add-btn" id="cdAddBtn" onclick="toggleCdForm()">＋ 添加</button></div></div>
   <div class="cd-form" id="cdForm">
-    <input type="text" class="cd-inp" id="cdTitle" maxlength="24" placeholder="名称，如：萌萌中考、妈妈生日" oninput="previewPhoneCd()">
+    <input type="text" class="cd-inp" id="cdTitle" maxlength="24" placeholder="名称，如：中考、妈妈生日" oninput="previewPhoneCd()">
     <div class="cd-qchips" id="cdQuickChips">
       <button type="button" class="cd-qchip" onclick="cdPickWord('爸爸')">爸爸</button>
       <button type="button" class="cd-qchip" onclick="cdPickWord('妈妈')">妈妈</button>
-      <button type="button" class="cd-qchip" onclick="cdPickWord('萌萌')">萌萌</button>
-      <button type="button" class="cd-qchip" onclick="cdPickWord('朵朵')">朵朵</button>
+      <button type="button" class="cd-qchip" onclick="cdPickWord('姐姐')">姐姐</button>
+      <button type="button" class="cd-qchip" onclick="cdPickWord('弟弟')">弟弟</button>
       <button type="button" class="cd-qchip pre" onclick="cdPickPreset('生日','yearly','lunar','birthday')">生日</button>
       <button type="button" class="cd-qchip pre" onclick="cdPickPreset('中考','once','solar','exam')">中考</button>
       <button type="button" class="cd-qchip pre" onclick="cdPickPreset('纪念日','yearly','solar','anniv')">纪念日</button>
@@ -1422,6 +1443,7 @@ let flipH = true;
 let lastBmp = null;
 
 let audioCtx = null;
+let _unlockAudioFn = null;
 let nextPlayTime = 0;
 let lastAudioRxTs = 0;
 let localStream = null;
@@ -1692,12 +1714,17 @@ function applyOrientMsg(msg) {
 }
 
 async function ensureAudioCtx() {
-  if (!audioCtx) {
+  if (!audioCtx || audioCtx.state === 'closed') {
     const AC = window.AudioContext || window.webkitAudioContext;
     audioCtx = new AC();
   }
   if (audioCtx.state !== 'running') {
-    try { await audioCtx.resume(); } catch (e) {}
+    try {
+      await Promise.race([
+        audioCtx.resume(),
+        new Promise(r => setTimeout(r, 350)),
+      ]);
+    } catch (e) {}
   }
   try {
     const b = audioCtx.createBuffer(1, 1, 22050);
@@ -1759,6 +1786,7 @@ function connectWS() {
   ws = myWs;
   myWs.binaryType = 'arraybuffer';
 
+  statusReceived = false;
   myWs.onopen = () => {
     if (ws !== myWs) return;
     connected = true;
@@ -1771,6 +1799,7 @@ function connectWS() {
   myWs.onclose = () => {
     if (ws !== myWs) return;
     connected = false;
+    statusReceived = false;
     otherInCall = false;
     hiddenJpeg = null; hiddenJpegTs = 0; pendingJpeg = null;
     if (inCall) stopCallLocal();
@@ -1801,7 +1830,10 @@ function connectWS() {
           }
         }
         otherInCall = !!(msg.in_call && !msg.is_call_owner && !inCall);
+        const firstStatus = !statusReceived;
+        statusReceived = true;
         if (shutterClosed !== prevSc || hwMicMuted !== prevMm || otherInCall !== prevOc) renderUi();
+        if (firstStatus && _pendingAutoCall) _tryAutoCall();
       } else if (msg.type === 'orient') {
         applyOrientMsg(msg);
       } else if (msg.type === 'call_busy') {
@@ -1897,19 +1929,62 @@ function bindVideoTrackEnd(vt, seq) {
   };
 }
 
-async function toggleCall() {
+let statusReceived = false;
+let _pendingAutoCall = new URLSearchParams(location.search).get('autocall') === '1';
+function _tryAutoCall() {
+  if (!_pendingAutoCall || !connected || !statusReceived || document.hidden || _embedHidden()) return;
+  if (inCall || callStarting) {
+    _pendingAutoCall = false;
+    return;
+  }
+  if (otherInCall) {
+    _pendingAutoCall = false;
+    toast('设备正在和另一台手机通话，请稍后再试');
+    return;
+  }
+  _pendingAutoCall = false;
+  if (shutterClosed) {
+    toast('家里设备镜头盖已合上，请提醒家人先拨开顶部镜头盖');
+    return;
+  }
+  toast('正在为您自动接通与家里的视频通话…');
+  toggleCall({ fromAutoCall: true }).catch(() => {
+    toast('已连上家里画面，点下方绿色「视频通话」立即接通');
+  });
+}
+window.tsRequestAutoCall = () => {
+  if (inCall || callStarting) {
+    _pendingAutoCall = false;
+    return;
+  }
+  _pendingAutoCall = true;
+  if (connected && statusReceived) setTimeout(_tryAutoCall, 120);
+};
+
+async function toggleCall(opts) {
+  const fromAutoCall = !!(opts && opts.fromAutoCall);
   if (inCall) {
     if (ws && ws.readyState === 1) ws.send(JSON.stringify({ type: 'stop_call' }));
     stopCallLocal();
     return;
   }
   if (callStarting || otherInCall) return;
+  if (!connected || !ws || ws.readyState !== 1) {
+    toast('尚未连接家里设备，请稍后再试');
+    return;
+  }
+  if (!navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    toast('双向视频通话需在 HTTPS 安全连接下使用（请用外网或隧道链接打开）');
+    return;
+  }
   if (vRecStream || vRecStarting) stopPhoneVoiceRec(false);
   stopPhoneVoicePlay(true);
   callStarting = true;
   renderUi();
   try {
-    await ensureAudioCtx();
+    if (!fromAutoCall) {
+      await ensureAudioCtx();
+    }
     try {
       localStream = await navigator.mediaDevices.getUserMedia({
         audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 },
@@ -1925,13 +2000,32 @@ async function toggleCall() {
         phoneCamEnabled = false;
         toast('没拿到摄像头权限，先用语音通话');
       } catch (err2) {
-        toast('需要允许麦克风权限才能通话');
+        if (fromAutoCall) {
+          toast('已连上家里画面，请点下方绿色「视频通话」手动一键接通');
+        } else {
+          toast('需要允许麦克风权限才能通话');
+        }
         return;
       }
     }
 
+    await ensureAudioCtx();
+    if (_unlockAudioFn) {
+      window.removeEventListener('pointerdown', _unlockAudioFn, true);
+      window.removeEventListener('click', _unlockAudioFn, true);
+      _unlockAudioFn = null;
+    }
     if (audioCtx && audioCtx.state !== 'running') {
-      try { await audioCtx.resume(); } catch (e) {}
+      const _unlockAudio = () => {
+        if (audioCtx && audioCtx.state !== 'running') audioCtx.resume().catch(() => {});
+        if (_unlockAudioFn === _unlockAudio) _unlockAudioFn = null;
+        window.removeEventListener('pointerdown', _unlockAudio, true);
+        window.removeEventListener('click', _unlockAudio, true);
+      };
+      _unlockAudioFn = _unlockAudio;
+      window.addEventListener('pointerdown', _unlockAudio, true);
+      window.addEventListener('click', _unlockAudio, true);
+      toast('已接通，轻点屏幕开启声音');
     }
 
     if (!connected || otherInCall || document.hidden || _embedHidden() || !ws || ws.readyState !== 1) {
@@ -2103,6 +2197,11 @@ function stopCallLocal() {
   callSeq++;
   switchingCam = false;
   callStartTs = 0;
+  if (_unlockAudioFn) {
+    window.removeEventListener('pointerdown', _unlockAudioFn, true);
+    window.removeEventListener('click', _unlockAudioFn, true);
+    _unlockAudioFn = null;
+  }
   if (!listenOnly) {
     nextPlayTime = 0;
     lastAudioRxTs = 0;
@@ -2219,6 +2318,7 @@ document.addEventListener('visibilitychange', () => {
       if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(() => {});
     }
     if ((!ws || ws.readyState > 1) && (!_embedHidden() || inCall || listenOnly) && !/^(msg|cd)$/.test(document.documentElement.dataset.embed || '')) connectWS();
+    if (_pendingAutoCall && connected && statusReceived) _tryAutoCall();
     if (Array.isArray(msgListCache) && msgListCache.some(m => m.source === 'screen' && m.kind !== 'voice' && !m.read_at)) {
       renderMsgs(msgListCache, true);
     }
@@ -2228,6 +2328,7 @@ window.addEventListener('pagehide', () => {
   if (wsReconnectTimer) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
   if (msgPollTimer) { clearInterval(msgPollTimer); msgPollTimer = 0; }
   if (alPollTimer) { clearInterval(alPollTimer); alPollTimer = 0; }
+  if (msgRecallT) { clearTimeout(msgRecallT); msgRecallT = 0; }
   hiddenJpeg = null; hiddenJpegTs = 0; pendingJpeg = null;
   if (typeof stopPhoneVoiceRec === 'function') stopPhoneVoiceRec(false);
   if (typeof stopPhoneVoicePlay === 'function') stopPhoneVoicePlay(false);
@@ -2254,19 +2355,20 @@ window.addEventListener('pageshow', (ev) => {
       if (audioCtx && (audioCtx.state === 'suspended' || audioCtx.state === 'interrupted')) audioCtx.resume().catch(() => {});
     }
     if ((!ws || ws.readyState > 1) && (!_embedHidden() || inCall || listenOnly) && !/^(msg|cd)$/.test(document.documentElement.dataset.embed || '')) connectWS();
+    if (_pendingAutoCall && connected && statusReceived) _tryAutoCall();
     if (_msgVisibleInEmbed()) { loadMsgs(); syncMsgPollTimer(); loadAlarms(); syncAlarmPollTimer(); }
   }
 });
 /* ---------------- Message board (round 109): two-way text & voice (phone <-> screen) ---------------- */
 let msgInFlight = 0, msgLoading = false, msgReqSeq = 0, msgSig = '', msgEtag = '', msgListCache = [], msgPollTimer = 0;
 // 2026-11-12: who is sending (remembered on this phone), reminders, the screen's quick replies
-let msgFamily = ['爸爸', '妈妈', '萌萌', '朵朵'], msgWhoSel = '', msgQuick = null;
+let msgFamily = [], msgWhoSel = '', msgQuick = null;
 try { msgWhoSel = localStorage.getItem('msg.who') || ''; } catch (e) {}
 function renderWho(need) {
   const box = $('msgWho');
   box.classList.toggle('need', !!need);
   box.innerHTML = '<span>我是</span>' + msgFamily.map(n => `<button type="button" class="${n === msgWhoSel ? 'on' : ''}" data-who="${msgEsc(n)}">${msgEsc(n)}</button>`).join('');
-  box.querySelectorAll('button').forEach(b => { b.onclick = () => { msgWhoSel = b.dataset.who; try { localStorage.setItem('msg.who', msgWhoSel); } catch (e) {} renderWho(false); }; });
+  box.querySelectorAll('button').forEach(b => { b.onclick = () => { if (vRecStream || vRecStarting) return toast('录音中不能切换署名'); msgWhoSel = b.dataset.who; try { localStorage.setItem('msg.who', msgWhoSel); } catch (e) {} renderWho(false); }; });
 }
 function needWho() {
   if (msgWhoSel && msgFamily.includes(msgWhoSel)) return false;
@@ -2276,14 +2378,74 @@ function toggleMsgWhen() {
   const on = !$('msgWhen').classList.contains('on');
   $('msgWhen').classList.toggle('on', on); $('msgTimeBtn').classList.toggle('on', on);
   $('msgSend').textContent = on ? '定时' : '发送';
+  if (on) syncMsgTzHint();
 }
 function msgRepeatPick() {
   const v = $('msgRepeat').value || '';
   if (!v) return null;
-  return v[0] === 'w' ? { repeat: 'weekly', days: [Number(v.slice(1))] } : { repeat: v };
+  if (v === 'monthly') {
+    const n = devParts(Date.now()), off = msgDayOff();
+    return Number.isFinite(off) ? { repeat: v, days: [new Date(Date.UTC(n.y, n.mo, n.d + off)).getUTCDate()] } : { repeat: v };
+  }
+  return v[0] === 'w' && v.length === 2 ? { repeat: 'weekly', days: [Number(v.slice(1))] } : { repeat: v };
+}
+function msgDayOff() {   // days from today on the device's calendar, for 今天/明天/后天 or a picked date
+  const v = $('msgDay').value;
+  if (v !== 'pick') return Number(v || 0);
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec($('msgDate').value || ''), n = devParts(Date.now());
+  return m ? Math.round((Date.UTC(+m[1], +m[2] - 1, +m[3]) - Date.UTC(n.y, n.mo, n.d)) / 86400000) : NaN;
 }
 function syncMsgRepeat() {
-  $('msgDay').style.display = msgRepeatPick() ? 'none' : '';   // a repeating one starts on the next day that fits
+  const v = $('msgRepeat').value || '', byDay = !v || v === 'monthly';   // the others start on the next day that fits
+  $('msgDay').style.display = byDay ? '' : 'none';
+  const pick = byDay && $('msgDay').value === 'pick', inp = $('msgDate');
+  if (pick) {
+    const n = devParts(Date.now()), iso = k => new Date(Date.UTC(n.y, n.mo, n.d + k)).toISOString().slice(0, 10);
+    inp.min = iso(0); inp.max = iso(365);
+    if (!inp.value || inp.value < inp.min) inp.value = iso(3);
+  }
+  inp.hidden = !pick;
+}
+// 2026-12-12 Claude: reminder times are the device's clock (its time zone comes with the messages), not
+// Beijing time and not the phone's own clock: the phone may be elsewhere, and the device may have moved.
+let devTz = { name: '', offset: 480 }, devFmtName = null, devFmtObj = null;
+function devFmt() {
+  if (devFmtName !== devTz.name) {
+    devFmtName = devTz.name; devFmtObj = null;
+    if (devTz.name) {
+      try { devFmtObj = new Intl.DateTimeFormat('en-US', { timeZone: devTz.name, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric' }); } catch (e) { devFmtObj = null; }
+    }
+  }
+  return devFmtObj;
+}
+function devParts(ms) {   // the device's clock at ms: {y, mo (0-11), d, h, mi}
+  const f = devFmt();
+  if (f) {
+    try {
+      const p = {};
+      f.formatToParts(new Date(ms)).forEach(x => { p[x.type] = x.value; });
+      const r = { y: +p.year, mo: +p.month - 1, d: +p.day, h: (+p.hour) % 24, mi: +p.minute };
+      if ([r.y, r.mo, r.d, r.h, r.mi].every(Number.isFinite)) return r;
+    } catch (e) {}
+  }
+  const t = new Date(ms + devTz.offset * 60000);
+  return { y: t.getUTCFullYear(), mo: t.getUTCMonth(), d: t.getUTCDate(), h: t.getUTCHours(), mi: t.getUTCMinutes() };
+}
+function devWallMs(y, mo, d, h, mi) {   // that date and clock time on the device -> epoch ms (twice round: summer time)
+  const want = Date.UTC(y, mo, d, h, mi);
+  let ms = want - devTz.offset * 60000;
+  for (let i = 0; i < 2; i++) {
+    const p = devParts(ms);
+    ms += want - Date.UTC(p.y, p.mo, p.d, p.h, p.mi);
+  }
+  return ms;
+}
+function syncMsgTzHint() {   // the phone is in another time zone: say whose clock the time is
+  const el = $('msgTzHint');
+  if (!el) return;
+  const other = devTz.offset !== -new Date().getTimezoneOffset();
+  if (other) { const n = devParts(Date.now()); el.textContent = `按屏幕那边的时间（那边现在 ${msgPad(n.h)}:${msgPad(n.mi)}）`; }
+  el.hidden = !other;
 }
 function msgDue() {
   if (!$('msgWhen').classList.contains('on')) return null;
@@ -2292,10 +2454,20 @@ function msgDue() {
   const hh = Number(t[0]), mm = Number(t[1]);
   if (!Number.isFinite(hh) || !Number.isFinite(mm)) return NaN;
   const rp = msgRepeatPick();
-  const tpNow = new Date(Date.now() + 8 * 3600000);
-  const dayOff = rp ? 0 : Number($('msgDay').value || 0);
-  let targetMs = Date.UTC(tpNow.getUTCFullYear(), tpNow.getUTCMonth(), tpNow.getUTCDate() + dayOff, hh, mm, 0, 0) - 8 * 3600000;
-  if (rp && targetMs < Date.now() + 60000) targetMs += 86400000;
+  const n = devParts(Date.now());
+  const monthly = !!rp && rp.repeat === 'monthly', dayOff = rp && !monthly ? 0 : msgDayOff();
+  if (!Number.isFinite(dayOff)) return NaN;
+  let targetMs = devWallMs(n.y, n.mo, n.d + dayOff, hh, mm);
+  if (rp && targetMs < Date.now() + 60000) {
+    if (monthly) {
+      const base = new Date(Date.UTC(n.y, n.mo, n.d + dayOff));
+      const ny = base.getUTCFullYear(), nmo = base.getUTCMonth() + 1, wantD = base.getUTCDate();
+      const lastD = new Date(Date.UTC(ny, nmo + 1, 0)).getUTCDate();
+      targetMs = devWallMs(ny, nmo, Math.min(wantD, lastD), hh, mm);
+    } else {
+      targetMs = devWallMs(n.y, n.mo, n.d + 1, hh, mm);
+    }
+  }
   return Math.floor(targetMs / 1000);
 }
 const MSG_RECALL_SEC = 120;
@@ -2307,14 +2479,20 @@ function toggleMsgManage() {
   renderMsgs(msgListCache, true);
 }
 function msgRepeatLbl(m) {
-  return m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : ''));
+  return m.repeat === 'daily' ? '每天' : (m.repeat === 'workdays' ? '工作日' : (m.repeat === 'weekly' ? '每周' + (m.days || []).map(d => '一二三四五六日'[d - 1] || '').join('') : (m.repeat === 'monthly' && m.days ? `每月${m.days[0]}号` : '')));
 }
 async function msgPostSmall(path, body) {
-  const r = await fetch(path, { method: 'POST', cache: 'no-store',
-    headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify(body) });
-  const j = await r.json().catch(() => null);
-  if (!r.ok || !j || !j.ok) throw new Error((j && j.error) || '没有成功，请稍后再试');
-  return j;
+  const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 10000);
+  try {
+    const r = await fetch(path, { method: 'POST', cache: 'no-store', signal: ctl.signal,
+      headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify(body) });
+    const j = await r.json().catch(() => null);
+    if (!r.ok || !j || !j.ok) throw new Error((j && j.error) || '没有成功，请稍后再试');
+    return j;
+  } catch (err) {
+    if (ctl.signal.aborted) throw new Error('请求超时，请刷新后确认结果');
+    throw err;
+  } finally { clearTimeout(timer); }
 }
 async function recallMsg(id) {
   try { await msgPostSmall('api/message/recall', { id }); toast('已撤回'); }
@@ -2332,29 +2510,76 @@ async function deleteMsg(btn) {
   catch (e) { toast(e.message); btn.disabled = false; }
   msgEtag = ''; msgSig = ''; loadMsgs();
 }
+const familyField = $('familyEdit'), familyButton = $('familySave');
+let familyBefore = null;
+function showFamily(names) {
+  if (!Array.isArray(names) || !names.length || !names.every(n => typeof n === 'string' && n)) return;
+  if (JSON.stringify(names) !== JSON.stringify(msgFamily)) {
+    msgFamily = names.slice();
+    if (!msgFamily.includes(msgWhoSel)) {
+      msgWhoSel = '';
+      try { localStorage.removeItem('msg.who'); } catch (e) {}
+    }
+    renderWho(false);
+  }
+  if (!familyField.dataset.dirty) {
+    familyBefore = msgFamily.slice();
+    const value = names.join('\n');
+    if (value !== familyField.value) familyField.value = value;
+    familyField.disabled = familyButton.disabled = false;
+  }
+}
+familyField.oninput = () => { familyField.dataset.dirty = '1'; };
+$('familyReset').onclick = () => {
+  familyField.dataset.dirty = '';
+  showFamily(msgFamily);
+  msgEtag = ''; loadMsgs();
+};
+familyButton.onclick = async () => {
+  if (!familyBefore || familyButton.disabled) return;
+  if (vRecStream || vRecStarting) return toast('请先发送或取消录音');
+  const family = familyField.value.split('\n').map(n => n.trim()).filter(Boolean);
+  familyField.dataset.dirty = '1';
+  familyField.disabled = familyButton.disabled = $('familyReset').disabled = true;
+  try {
+    const j = await msgPostSmall('api/message/family', {family, previous:familyBefore});
+    ++msgReqSeq; msgEtag = '';
+    familyField.dataset.dirty = '';
+    showFamily(j.family);
+    $('msgFamilyBox').open = false;
+    toast('家庭成员已保存');
+  } catch (err) { toast(err.message); msgEtag = ''; loadMsgs(); }
+  finally { familyField.disabled = familyButton.disabled = $('familyReset').disabled = false; }
+};
 function fillQuick(list) {
   if (!Array.isArray(list)) return;
   msgQuick = list;
   const ta = $('quickEdit');
   if (document.activeElement !== ta && !ta.dataset.dirty) ta.value = list.join('\n');
 }
+let quickSaving = false;
 async function saveQuick() {
-  const ta = $('quickEdit');
+  if (quickSaving) return;
+  const ta = $('quickEdit'), btn = $('quickSaveBtn');
   const quick = ta.value.split('\n').map(x => x.trim()).filter(Boolean);
+  quickSaving = true;
+  if (btn) btn.disabled = true;
   try {
-    const r = await fetch('api/message/quick', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify({ quick }) });
-    const j = await r.json().catch(() => null);
-    if (r.ok && j && j.ok) { ta.dataset.dirty = ''; fillQuick(j.quick); toast('屏幕快捷回复已更新'); msgEtag = ''; }
-    else toast((j && j.error) || '保存失败');
-  } catch (e) { toast('保存失败，请检查网络'); }
+    const j = await msgPostSmall('api/message/quick', { quick });
+    ta.dataset.dirty = ''; fillQuick(j.quick); toast('屏幕快捷回复已更新'); msgEtag = '';
+  } catch (e) { toast(e.message || '保存失败，请检查网络'); }
+  finally { quickSaving = false; if (btn) btn.disabled = false; }
 }
-async function cancelRemind(id) {
+async function cancelRemind(id, btn) {
+  if (btn && btn.disabled) return;
+  if (btn) btn.disabled = true;
   try {
-    const r = await fetch('api/message/cancel', { method: 'POST', cache: 'no-store',
-      headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify({ id }) });
-    if (r.ok) { toast('已取消这条提醒'); msgEtag = ''; msgSig = ''; loadMsgs(); } else toast('取消失败（可能已经提醒过了）');
-  } catch (e) { toast('取消失败，请检查网络'); }
+    await msgPostSmall('api/message/cancel', { id });
+    toast('已取消这条提醒'); msgEtag = ''; msgSig = ''; loadMsgs();
+  } catch (e) {
+    if (btn && btn.isConnected) btn.disabled = false;
+    toast(e.message || '取消失败（可能已经提醒过了）');
+  }
 }
 function syncMsgBtns() {
   $('msgSend').disabled = msgInFlight > 0 || !!vRecStream || vRecStarting;
@@ -2364,7 +2589,7 @@ let playingMsgId = '', msgAudioEl = null, msgBlobUrl = '', voicePlaySeq = 0, voi
 function stopPhoneVoicePlay(rerender = false) {
   ++voicePlaySeq;
   if (voicePlayAc) { try { voicePlayAc.abort(); } catch (e) {} voicePlayAc = null; }
-  if (msgAudioEl) { try { msgAudioEl.onended = msgAudioEl.onerror = null; msgAudioEl.pause(); } catch (e) {} msgAudioEl = null; }
+  if (msgAudioEl) { try { msgAudioEl.onended = msgAudioEl.onerror = null; msgAudioEl.pause(); msgAudioEl.removeAttribute('src'); msgAudioEl.load(); } catch (e) {} msgAudioEl = null; }
   if (msgBlobUrl) { try { URL.revokeObjectURL(msgBlobUrl); } catch (e) {} msgBlobUrl = ''; }
   const had = !!playingMsgId;
   playingMsgId = '';
@@ -2389,17 +2614,21 @@ function ackPhoneMsg(id) {
 }
 function msgPad(n) { return String(n).padStart(2, '0'); }
 function msgTime(ts) {
-  const d = new Date(ts * 1000 + 8 * 3600000), now = new Date(Date.now() + 8 * 3600000);
-  const hm = msgPad(d.getUTCHours()) + ':' + msgPad(d.getUTCMinutes());
-  const sameDay = d.getUTCFullYear() === now.getUTCFullYear() && d.getUTCMonth() === now.getUTCMonth() && d.getUTCDate() === now.getUTCDate();
-  return sameDay ? '今天 ' + hm : (d.getUTCMonth() + 1) + '/' + d.getUTCDate() + ' ' + hm;
+  const d = devParts(ts * 1000), now = devParts(Date.now());
+  const hm = msgPad(d.h) + ':' + msgPad(d.mi);
+  const sameDay = d.y === now.y && d.mo === now.mo && d.d === now.d;
+  return sameDay ? '今天 ' + hm : (d.mo + 1) + '/' + d.d + ' ' + hm;
 }
 function msgEsc(s) { return String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+// 先是最近 6 条留言，再是还没到点的提醒（按时间）：提醒多了也不会把屏幕发来的话挤掉
+function msgShown() {
+  const isPend = m => m.due && !m.fired, said = msgListCache.filter(m => !isPend(m)), pend = msgListCache.filter(isPend).sort((a, b) => a.due - b.due);
+  return msgManage ? said.concat(pend) : said.slice(0, 6).concat(pend.slice(0, 6));
+}
 function maybeAckVisibleReplies() {
   const _emAck = document.documentElement.dataset.embed || '';
   if (!document.hidden && (!_emAck || _emAck === 'msg') && $('msgBox').offsetParent !== null && window.innerWidth > 0) {
-    const shown = msgManage ? msgListCache : msgListCache.slice(0, 6);
-    shown.forEach(m => {
+    msgShown().forEach(m => {
       if (m.source === 'screen' && m.kind !== 'voice' && !m.read_at) ackPhoneMsg(m.id);
     });
   }
@@ -2415,14 +2644,14 @@ window.addEventListener('resize', () => {
 });
 function renderMsgs(list, force = false) {
   msgListCache = Array.isArray(list) ? list : [];
-  const tzDayKey = new Date(Date.now() + 8 * 3600000).toISOString().slice(0, 10);
+  const dn = devParts(Date.now()), tzDayKey = `${dn.y}-${dn.mo}-${dn.d}|${devTz.name}|${devTz.offset}`;
   const sig = tzDayKey + '|' + playingMsgId + '|' + msgManage + '|' + JSON.stringify(msgListCache.map(m => [m.id, m.read_at, m.kind, m.source, m.who, m.transcript, m.due, m.fired, m.no_speech, m.repeat, m.days]));
   if (!force && sig === msgSig) {
     maybeAckVisibleReplies();
     return;
   }
   msgSig = sig;
-  const shown = msgManage ? msgListCache : msgListCache.slice(0, 6);
+  const shown = msgShown(), pendMore = msgManage ? 0 : msgListCache.filter(m => m.due && !m.fired).length - 6;
   $('msgList').innerHTML = shown.map(m => {
     const fromScr = m.source === 'screen';
     const isVoice = m.kind === 'voice';
@@ -2430,7 +2659,7 @@ function renderMsgs(list, force = false) {
     const isPl = playingMsgId === m.id;
     const isRem = !!m.due, pending = isRem && !m.fired;
     const whoTxt = m.who || (fromScr ? '家里' : '');
-    const whoHtml = isRem ? `<span class="who"><svg class="i"><use href="#i-alarm"/></svg>${m.who ? '提醒' + msgEsc(m.who) : '提醒'}</span>` : (whoTxt ? `<span class="who">${msgEsc(whoTxt)}${fromScr ? '' : ''}</span>` : '');
+    const whoHtml = isRem ? `<span class="who"><svg class="i"><use href="#i-alarm"/></svg>${m.who ? '提醒' + msgEsc(m.who) : '提醒'}</span>` : (whoTxt ? `<span class="who">${msgEsc(whoTxt)}</span>` : '');
     const trHtml = isVoice && m.transcript ? `<span class="tr">“${msgEsc(m.transcript)}”</span>` : (isVoice && m.no_speech ? '<span class="tr dim">（没听清）</span>' : '');
     const bodyHtml = isVoice
       ? whoHtml + `<button type="button" class="v-pill${isPl ? ' playing' : ''}" data-vid="${msgEsc(m.id)}" data-unr="${fromScr && !m.read_at ? '1' : '0'}">${isPl ? '■ 正在播放' : '▶ 点击收听'} · ${sec}″</button>` + trHtml
@@ -2441,12 +2670,12 @@ function renderMsgs(list, force = false) {
     const stLbl = msgManage ? `<button type="button" class="rdel" data-did="${msgEsc(m.id)}">删除</button>`
       : (pending ? `<button type="button" class="rcancel" data-rid="${msgEsc(m.id)}">${rpl ? '不再提醒' : '取消'}</button>` : (m.read_at ? ('已读 · ' + msgTime(m.read_at).replace('今天 ', '')) : (fromScr ? '新回复' : (isRem ? '在屏幕上' : '未读'))))
       + (!msgManage && canRecall ? `<button type="button" class="rrecall" data-xid="${msgEsc(m.id)}">撤回</button>` : '');
-    return `<div class="msg-item${m.read_at ? ' read' : ''}${fromScr ? ' from-screen' : ''}${isRem ? ' remind' : ''}"><div class="mt">${bodyHtml}<span class="mtime">${timeLbl}</span></div><div class="ms">${stLbl}</div></div>`;
-  }).join('');
+    return `<div class="msg-item${m.read_at ? ' read' : ''}${fromScr ? ' from-screen' : ''}${isRem ? ' remind' : ''}"><div class="mt">${bodyHtml}<span class="mtime">${msgEsc(timeLbl)}</span></div><div class="ms">${stLbl}</div></div>`;
+  }).join('') + (pendMore > 0 ? `<div class="al-med">还有 ${pendMore} 条更晚的提醒，点「管理」看全部</div>` : '');
   $('msgList').querySelectorAll('.v-pill').forEach(b => {
     b.onclick = () => playPhoneVoice(b.dataset.vid, b.dataset.unr === '1');
   });
-  $('msgList').querySelectorAll('.rcancel').forEach(b => { b.onclick = () => cancelRemind(b.dataset.rid); });
+  $('msgList').querySelectorAll('.rcancel').forEach(b => { b.onclick = () => cancelRemind(b.dataset.rid, b); });
   $('msgList').querySelectorAll('.rrecall').forEach(b => { b.onclick = () => { b.disabled = true; recallMsg(b.dataset.xid); }; });
   clearTimeout(msgRecallT); msgRecallT = 0;   // 「撤回」 disappears when its 2 minutes are up
   const recallLeft = shown.filter(m => m.source !== 'screen' && !m.due).map(m => (Number(m.at) || 0) + MSG_RECALL_SEC - Date.now() / 1000).filter(x => x > 0);
@@ -2499,7 +2728,7 @@ async function playPhoneVoice(id, markRead) {
   }
 }
 
-let vRecStream = null, vRecStarting = false, vRecSeq = 0, vRecCtx = null, vRecSrc = null, vRecProc = null, vRecChunks = [], vRecSamples = 0, vRecTimer = 0, vRecStart = 0;
+let vRecWho = '', vRecStream = null, vRecStarting = false, vRecSeq = 0, vRecCtx = null, vRecSrc = null, vRecProc = null, vRecChunks = [], vRecSamples = 0, vRecTimer = 0, vRecStart = 0;
 function buildWav16k(chunks, totalSamples) {
   const dataLen = totalSamples * 2;
   const buf = new ArrayBuffer(44 + dataLen);
@@ -2523,6 +2752,7 @@ async function togglePhoneVoiceRec() {
   const AC = window.AudioContext || window.webkitAudioContext;
   if (!AC || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { toast('当前浏览器不支持麦克风录音'); return; }
   stopPhoneVoicePlay(true);
+  vRecWho = msgWhoSel;
   const mySeq = ++vRecSeq;
   vRecStarting = true;
   syncMsgBtns();
@@ -2586,11 +2816,14 @@ async function togglePhoneVoiceRec() {
       }
       vPhase -= inp.length;
       if (!out.length) return;
-      const pcm = new Int16Array(out);
-      const n = pcm.length;
-      vRecChunks.push(pcm);
-      vRecSamples += n;
-      if (vRecSamples >= 16000 * 60) {
+      const maxSamples = 16000 * 60;
+      const take = Math.min(out.length, Math.max(0, maxSamples - vRecSamples));
+      if (take > 0) {
+        const pcm = new Int16Array(take === out.length ? out : out.slice(0, take));
+        vRecChunks.push(pcm);
+        vRecSamples += take;
+      }
+      if (vRecSamples >= maxSamples) {
         if (vRecProc) vRecProc.onaudioprocess = null;
         setTimeout(() => { if (vRecStream) stopPhoneVoiceRec(true); }, 0);
       }
@@ -2626,7 +2859,8 @@ async function stopPhoneVoiceRec(commit) {
   if (vRecStream) { try { vRecStream.getTracks().forEach(t => t.stop()); } catch (e) {} vRecStream = null; }
   if (vRecCtx) { try { vRecCtx.close(); } catch (e) {} vRecCtx = null; }
   syncMsgBtns();
-  const chunks = vRecChunks, total = vRecSamples;
+  const chunks = vRecChunks, total = vRecSamples, who = vRecWho;
+  vRecWho = '';
   vRecChunks = []; vRecSamples = 0;
   if (!commit) return;
   if (total < 16000) { toast('说话时间太短啦（至少 1 秒）'); return; }
@@ -2634,7 +2868,7 @@ async function stopPhoneVoiceRec(commit) {
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 30000);
   try {
     const wavBlob = buildWav16k(chunks, total);
-    const r = await fetch('api/message/voice?who=' + encodeURIComponent(msgWhoSel || ''), {
+    const r = await fetch('api/message/voice?who=' + encodeURIComponent(who), {
       method: 'POST', cache: 'no-store', signal: ctl.signal,
       headers: { 'Content-Type': 'audio/wav', 'X-Intercom-Msg': '1' }, body: wavBlob
     });
@@ -2643,11 +2877,25 @@ async function stopPhoneVoiceRec(commit) {
       toast('语音留言已发到家里的屏幕');
       ++msgReqSeq; msgEtag = '';
       if (j.message && j.message.id) {
-        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 20), true);
+        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 40), true);
       } else { msgSig = ''; loadMsgs(); }
-    } else toast((j && j.error) || '语音发送失败，请稍后重试');
+    } else {
+      if (r.status === 409) memberChanged(who);
+      toast((j && j.error) || '语音发送失败，请稍后重试');
+    }
   } catch (e) { toast('语音发送失败，请检查网络'); }
   finally { clearTimeout(tid); msgInFlight = Math.max(0, msgInFlight - 1); syncMsgBtns(); }
+}
+let msgReloadWanted = false;
+function memberChanged(who) {
+  if (who === msgWhoSel) {
+    msgWhoSel = '';
+    try { localStorage.removeItem('msg.who'); } catch (e) {}
+    renderWho(true);
+  }
+  ++msgReqSeq; msgEtag = '';
+  if (msgLoading) msgReloadWanted = true;
+  else loadMsgs();
 }
 async function loadMsgs() {
   if (document.hidden || _embedHidden() || msgLoading) return;
@@ -2665,12 +2913,17 @@ async function loadMsgs() {
     if (seq !== msgReqSeq) return;
     const et = r.headers.get('ETag');
     if (et) msgEtag = et;
-    if (j && Array.isArray(j.family) && j.family.length) { const fam = j.family.filter(x => typeof x === 'string'); if (fam.join() !== msgFamily.join()) { msgFamily = fam; renderWho(false); } }
+    if (j && j.tz && Number.isFinite(j.tz.offset) && j.tz.offset >= -720 && j.tz.offset <= 840) {
+      devTz = { name: typeof j.tz.name === 'string' ? j.tz.name : '', offset: j.tz.offset };
+      syncMsgTzHint();
+    }
+    if (j) showFamily(j.family);
     if (j) fillQuick(j.quick);
     if (j && Array.isArray(j.messages)) renderMsgs(j.messages);
   } catch (e) { if (seq === msgReqSeq) msgLoadFailed(); } finally {
     clearTimeout(tid);
     msgLoading = false;
+    if (msgReloadWanted) { msgReloadWanted = false; loadMsgs(); }
   }
 }
 // 2026-11-18 Claude: when nothing could be loaded, say so (an empty board looked like there were no messages)
@@ -2690,6 +2943,7 @@ async function sendMsg() {
   if (due !== null) payload.due = due;
   const rp = due !== null ? msgRepeatPick() : null;
   if (rp) Object.assign(payload, rp);
+  if (due !== null) { payload.clock = ($('msgClock').value || '').slice(0, 5); payload.day = rp && rp.repeat !== 'monthly' ? 0 : msgDayOff(); }
   msgInFlight++; syncMsgBtns();
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
@@ -2697,17 +2951,20 @@ async function sendMsg() {
       headers: { 'Content-Type': 'application/json', 'X-Intercom-Msg': '1' }, body: JSON.stringify(payload) });
     const j = await r.json().catch(() => null);
     if (r.ok && j && j.ok) {
-      inp.value = ''; inp.blur(); toast(due !== null ? (rp ? `${msgRepeatLbl(rp)} ${$('msgClock').value} 的提醒已设好` : '定时提醒已设好') : '已发送到家里的屏幕');
+      inp.value = ''; inp.blur(); toast(j.message && j.message.existing ? '这个提醒本来就有，没有重复添加' : due !== null ? (rp ? `${msgRepeatLbl(rp)} ${$('msgClock').value} 的提醒已设好` : '定时提醒已设好') : '已发送到家里的屏幕');
       if (due !== null) toggleMsgWhen();
       ++msgReqSeq;
       msgEtag = '';
       if (j.message && j.message.id && typeof j.message.text === 'string' && typeof j.message.at === 'number') {
-        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 20));
+        renderMsgs([j.message, ...msgListCache.filter(x => x.id !== j.message.id)].slice(0, 40));
       } else {
         msgSig = ''; loadMsgs();
       }
     }
-    else toast((j && j.error) || '发送失败，请稍后再试');
+    else {
+      if (r.status === 409) memberChanged(payload.who);
+      toast((j && j.error) || '发送失败，请稍后再试');
+    }
   } catch (e) { toast(e && e.name === 'AbortError' ? '发送超时，请检查网络' : '发送失败，请检查网络'); }
   finally { clearTimeout(tid); msgInFlight = Math.max(0, msgInFlight - 1); syncMsgBtns(); }
 }
@@ -2719,6 +2976,7 @@ function syncMsgPollTimer() {
 renderWho(false);
 $('quickEdit').addEventListener('input', () => { $('quickEdit').dataset.dirty = '1'; });
 /* ---- 2026-11-25: 闹钟与提醒管理（与留言板同在 闹钟留言 页，闹钟在前） ---- */
+let alEditId = '', alEditRep = '';
 let alData = null, alEtag = '', alSeq = 0, alBusy = false, alDelId = '', alDelT = 0, alPollTimer = 0;
 function toggleAlarmForm(forceOpen) {
   const f = $('alarmForm'), btn = $('alarmAddBtn');
@@ -2727,6 +2985,28 @@ function toggleAlarmForm(forceOpen) {
   f.classList.toggle('open', open);
   btn.classList.toggle('open', open);
   btn.textContent = open ? '收起' : '＋ 新建';
+  if (!open && alEditId) {   // 改完或取消：表单回到新建的样子
+    alEditId = '';
+    $('alarmRepeatSel').querySelector('option[value="keep"]')?.remove();
+    $('alarmRepeatSel').value = ''; $('alarmLabelInp').value = ''; $('alarmSaveBtn').textContent = '保存闹钟';
+    renderAlarms();
+  }
+}
+function editPhoneAlarm(id) {
+  const it = ((alData && alData.items) || []).find(x => String(x.id) === id), sel = $('alarmRepeatSel');
+  if (!it || !it.time) return;
+  sel.querySelector('option[value="keep"]')?.remove();
+  const r = it.rule, days = (r && r.days) || [];
+  let v = !r ? '' : r.type === 'weekly' && days.length === 1 ? 'w' + days[0] : r.type === 'weekly' && String(days) === '6,7' ? 'weekends' : r.type;
+  if (![...sel.options].some(o => o.value === v)) {   // 每周一三五、每月几号：表单里没有，照旧保留
+    const o = new Option(`不变：${it.repeat || '现在的重复'}`, 'keep');
+    sel.insertBefore(o, sel.firstChild); v = 'keep';
+  }
+  alEditId = id; alEditRep = v; alDelId = '';
+  $('alarmClockInp').value = it.time; sel.value = v; $('alarmLabelInp').value = it.label || '';
+  $('alarmSaveBtn').textContent = '保存修改';
+  toggleAlarmForm(true); renderAlarms();
+  try { $('alarmBox').scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
 }
 function pickAlarmPreset(tm, lbl) {
   if ($('alarmClockInp')) $('alarmClockInp').value = tm;
@@ -2771,9 +3051,12 @@ function renderAlarms() {
     }
     if (alData.tone && tones[alData.tone] && toneSel.value !== alData.tone) toneSel.value = alData.tone;
   }
-  const items = Array.isArray(alData.items) ? alData.items : [];
+  // 吃药提醒的铃由大屏上的「吃药提醒」管（在这里删掉，它一会儿又会补上），收成一行
+  const every = Array.isArray(alData.items) ? alData.items : [];
+  const items = every.filter(it => !isMedAl(it)), med = every.filter(isMedAl).sort((x, y) => x.at - y.at);
+  const medHtml = med.length ? `<div class="al-med">吃药提醒 ${med.length} 个铃，最近 ${escHtml(med[0].when || msgTime(med[0].at))}。在大屏的「吃药提醒」里改</div>` : '';
   if (!items.length) {
-    box.innerHTML = '';
+    box.innerHTML = medHtml;
     emp.textContent = '还没有设置闹钟。点右上角「＋ 新建」设置，大屏到点自动响铃。';
     emp.style.display = 'block';
     if (hint) hint.textContent = '到点响铃唤醒屏幕';
@@ -2790,9 +3073,10 @@ function renderAlarms() {
     const rTxt = rptLbl[it.repeat] || it.repeat || '';
     const inStr = it.in ? (String(it.in).endsWith('后') ? '约 ' + it.in : '约 ' + it.in + ' 后') : '';
     const subParts = [it.label || kTxt, inStr, it.snoozed ? '贪睡中' : ''].filter(Boolean);
-    return `<div class="al-item"><div class="al-item-l"><div class="al-item-t"><span class="al-time">${escHtml(tmStr)}</span><span class="al-tag">${escHtml(rTxt || kTxt)}</span></div><div class="al-item-sub">${escHtml(subParts.join(' · ') || '闹钟提醒')}</div></div><button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="deletePhoneAlarm(${jsAttr(idStr)})">${sure ? '确定删除' : '删除'}</button></div>`;
-  }).join('');
+    return `<div class="al-item${alEditId === idStr ? ' on' : ''}"><div class="al-item-l"><div class="al-item-t"><span class="al-time">${escHtml(tmStr)}</span><span class="al-tag">${escHtml(rTxt || kTxt)}</span></div><div class="al-item-sub">${escHtml(subParts.join(' · ') || '闹钟提醒')}</div></div>${it.kind !== 'timer' && it.time ? `<button type="button" class="cd-ibtn" onclick="editPhoneAlarm(${jsAttr(idStr)})">编辑</button>` : ''}<button type="button" class="cd-ibtn del${sure ? ' sure' : ''}" onclick="deletePhoneAlarm(${jsAttr(idStr)})">${sure ? '确定删除' : '删除'}</button></div>`;
+  }).join('') + medHtml;
 }
+const isMedAl = it => String((it && it.label) || '').startsWith('吃药提醒 · ');
 function alarmLoadFailed() {
   if (alData) return;
   if ($('alarmEmpty')) {
@@ -2855,6 +3139,10 @@ async function savePhoneAlarm() {
   } else if (rVal) {
     payload.repeat = rVal;
   }
+  if (alEditId) {   // 只交改动：重复没动就不带，单次的日期也就不变
+    payload.action = 'update'; payload.id = Number(alEditId); delete payload.kind;
+    if (rVal === alEditRep) { delete payload.repeat; delete payload.weekdays; } else if (!rVal) payload.repeat = '';
+  }
   alBusy = true;
   const ctl = new AbortController(), tid = setTimeout(() => ctl.abort(), 10000);
   try {
@@ -2865,7 +3153,7 @@ async function savePhoneAlarm() {
     });
     const j = await r.json().catch(() => null);
     if (r.ok && j && j.ok) {
-      toast('闹钟已同步到大屏');
+      toast(alEditId ? '改好了' : j.item && j.item.existing ? '本来就有这个闹钟，没有重复添加' : '闹钟已同步到大屏');
       if ($('alarmLabelInp')) $('alarmLabelInp').value = '';
       toggleAlarmForm(false);
       alEtag = '';
@@ -2884,6 +3172,7 @@ async function deletePhoneAlarm(id) {
   }
   alDelId = '';
   clearTimeout(alDelT);
+  if (alEditId === id) toggleAlarmForm(false);
   await alarmAct('delete', { id: Number(id) });
 }
 function syncAlarmPollTimer() {
@@ -2895,7 +3184,6 @@ if (_msgVisibleInEmbed()) { loadMsgs(); syncMsgPollTimer(); loadAlarms(); syncAl
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && _msgVisibleInEmbed()) {
     if (msgPollTimer) { clearInterval(msgPollTimer); msgPollTimer = 0; }
-  if (alPollTimer) { clearInterval(alPollTimer); alPollTimer = 0; }
     if (alPollTimer) { clearInterval(alPollTimer); alPollTimer = 0; }
     loadMsgs(); loadAlarms();
   }
@@ -2905,7 +3193,7 @@ document.addEventListener('visibilitychange', () => {
 const PH_LM = ['','正月','二月','三月','四月','五月','六月','七月','八月','九月','十月','冬月','腊月'];
 const PH_LD = ['','初一','初二','初三','初四','初五','初六','初七','初八','初九','初十','十一','十二','十三','十四','十五','十六','十七','十八','十九','二十','廿一','廿二','廿三','廿四','廿五','廿六','廿七','廿八','廿九','三十'];
 let phCds = [], phCdEtag = '', phCdMode = 'once', phCdCal = 'solar', phCdEditId = '', phCdBusy = false, phCdDelId = '', phCdDelT = 0;
-let phCdOpenId = '', phCdFam = ['爸爸', '妈妈', '萌萌', '朵朵'], phCdAll = false;
+let phCdOpenId = '', phCdFam = ['爸爸', '妈妈', '姐姐', '弟弟'], phCdAll = false;
 function togglePhoneCdAll() { phCdAll = !phCdAll; phCdOpenId = ''; phCdDelId = ''; renderPhoneCds(); }
 // 2027-06-20 -> 「2027年6月20日 周日」; this year's dates leave the year out (the same wording as the screen at home)
 function phCdDate(iso, long, noYear) {
@@ -2929,21 +3217,34 @@ function renderCdFamChips() {
   }
 }
 
+let phCdToday = '';
+function cdDevToday() {
+  if (phCdToday) {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(phCdToday);
+    if (m) return { y: +m[1], m: +m[2], d: +m[3] };
+  }
+  const p = devParts(Date.now());
+  return { y: p.y, m: p.mo + 1, d: p.d };
+}
+function cdDevIsoOffset(days) {
+  const dt0 = cdDevToday();
+  const u = new Date(Date.UTC(dt0.y, dt0.m - 1, dt0.d + (days || 0)));
+  return `${u.getUTCFullYear()}-${String(u.getUTCMonth() + 1).padStart(2, '0')}-${String(u.getUTCDate()).padStart(2, '0')}`;
+}
+
 (() => {
   const ms = $('cdLunarM'), ds = $('cdLunarD'), ys = $('cdLunarY');
-  const td = new Date();
+  const td = cdDevToday();
   if (ms && ds) {
     ms.innerHTML = PH_LM.slice(1).map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
     ds.innerHTML = PH_LD.slice(1).map((n, i) => `<option value="${i + 1}">${n}</option>`).join('');
   }
   if (ys) {
     const yrs = [];
-    for (let yr = 1920; yr <= td.getFullYear() + 20; yr++) yrs.push(`<option value="${yr}"${yr === td.getFullYear() ? ' selected' : ''}>${yr}年</option>`);
+    for (let yr = 1920; yr <= td.y + 20; yr++) yrs.push(`<option value="${yr}"${yr === td.y ? ' selected' : ''}>${yr}年</option>`);
     ys.innerHTML = yrs.join('');
   }
-  const defOnce = new Date(td.getTime() + 30 * 86400000);
-  const iso = `${defOnce.getFullYear()}-${String(defOnce.getMonth() + 1).padStart(2, '0')}-${String(defOnce.getDate()).padStart(2, '0')}`;
-  if ($('cdSolarInp')) $('cdSolarInp').value = iso;
+  if ($('cdSolarInp')) $('cdSolarInp').value = cdDevIsoOffset(30);
 })();
 
 let phConv = null, phConvSeq = 0;
@@ -2951,11 +3252,11 @@ async function previewPhoneCd() {
   phConv = null;
   const bar = $('cdPrevBar');
   if (!bar || !$('cdForm').classList.contains('open')) return;
-  const now = new Date();
-  let y = now.getFullYear(), m = now.getMonth() + 1, d = now.getDate(), lp = 0;
+  const now = cdDevToday();
+  let y = now.y, m = now.m, d = now.d, lp = 0;
   const syRaw = Number($('cdStartYear').value) || 0;
   if (phCdCal === 'lunar') {
-    y = phCdMode === 'yearly' ? (syRaw >= 1920 && syRaw <= 2099 ? syRaw : now.getFullYear()) : (Number($('cdLunarY').value) || now.getFullYear());
+    y = phCdMode === 'yearly' ? (syRaw >= 1920 && syRaw <= 2099 ? syRaw : now.y) : (Number($('cdLunarY').value) || now.y);
     m = Number($('cdLunarM').value) || 1;
     d = Number($('cdLunarD').value) || 1;
     lp = $('cdLunarLeap').checked ? 1 : 0;
@@ -2975,7 +3276,7 @@ async function previewPhoneCd() {
     if (!j || !j.ok) { bar.innerHTML = '<span>请选择有效日期</span>'; return; }
     phConv = j;
     if (phCdMode === 'yearly') {
-      const occY = Number(j.next_yearly_occ_year) || +(j.next_yearly_solar || '').slice(0, 4) || now.getFullYear();
+      const occY = Number(j.next_yearly_occ_year) || +(j.next_yearly_solar || '').slice(0, 4) || now.y;
       const catGuess = $('cdCatSel').value || (($('cdTitle').value || '').includes('生日') ? 'birthday' : 'anniv');
       const ageS = (syRaw >= 1920 && occY > syRaw) ? ` · 满 ${occY - syRaw}${catGuess === 'birthday' ? '周岁' : '周年'}` : '';
       bar.innerHTML = `<span>下一次：${escHtml(phCdDate(j.next_yearly_solar, true))}${j.lunar_label ? ' · ' + escHtml(j.lunar_label) : ''}${escHtml(ageS)}</span><b>${j.next_yearly_days === 0 ? '就是今天' : '还有 ' + j.next_yearly_days + ' 天'}</b>`;
@@ -3004,8 +3305,7 @@ function syncCdFormUi() {
 function setCdMode(m) {
   phCdMode = m;
   if (m === 'countup' && !phCdEditId) {
-    const n = new Date();
-    $('cdSolarInp').value = `${n.getFullYear()}-${String(n.getMonth() + 1).padStart(2, '0')}-${String(n.getDate()).padStart(2, '0')}`;
+    $('cdSolarInp').value = cdDevIsoOffset(0);
   }
   syncCdFormUi();
 }
@@ -3032,6 +3332,7 @@ function toggleCdForm(forceOpen) {
     $('cdCatSel').value = '';
     $('cdPinChk').checked = false;
     $('cdLunarLeap').checked = false;
+    if ($('cdSolarInp')) $('cdSolarInp').value = cdDevIsoOffset(30);
     phCdMode = 'once'; phCdCal = 'solar';
   }
   f.classList.toggle('open', open);
@@ -3072,7 +3373,7 @@ function editPhoneCd(id) {
     $('cdLunarLeap').checked = !!it.lunar_leap;
   } else if (it.kind === 'yearly_solar') {
     phCdMode = 'yearly'; phCdCal = 'solar';
-    let yr = it.start_year || new Date().getFullYear();
+    let yr = it.start_year || cdDevToday().y;
     if (Number(it.month) === 2 && Number(it.day) === 29 && !((yr % 4 === 0 && yr % 100 !== 0) || yr % 400 === 0)) yr = 2024;
     $('cdSolarInp').value = `${yr}-${String(it.month || 1).padStart(2, '0')}-${String(it.day || 1).padStart(2, '0')}`;
   } else {
@@ -3147,6 +3448,7 @@ async function loadCds(force = false) {
     if (mySeq !== phCdSeq) return;
     const et = r.headers.get('ETag');
     if (et) phCdEtag = et;
+    if (j && typeof j.today === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(j.today)) phCdToday = j.today;
     if (j && Array.isArray(j.family) && j.family.length) {
       const fam = j.family.filter(x => typeof x === 'string' && x).slice(0, 8);
       if (fam.length && fam.join('|') !== phCdFam.join('|')) { phCdFam = fam; renderCdFamChips(); }
@@ -3209,7 +3511,7 @@ async function savePhoneCd() {
     });
     const j = await r.json().catch(() => null);
     if (r.ok && j && j.ok) {
-      toast(phCdEditId ? '倒数日已更新' : '已同步到家里的屏幕');
+      toast(phCdEditId ? '倒数日已更新' : (j.item && j.item.existing ? '这一条本来就有，没有重复添加' : '已同步到家里的屏幕'));
       toggleCdForm(false);
       phCdEtag = '';
       await loadCds(true);
@@ -3271,9 +3573,11 @@ window.tsEmbedSetActive = (active) => {
   embedActive = !!active;
   syncClockTimer();
   if (!embedActive) {
+    _pendingAutoCall = false;
     if (typeof stopPhoneVoiceRec === 'function' && (vRecStream || vRecStarting)) stopPhoneVoiceRec(false);
     if (typeof stopPhoneVoicePlay === 'function') stopPhoneVoicePlay(false);
     if (wsReconnectTimer && !inCall && !listenOnly) { clearTimeout(wsReconnectTimer); wsReconnectTimer = null; }
+    if (msgRecallT) { clearTimeout(msgRecallT); msgRecallT = 0; }
     syncVideoRx();
     syncCdPollTimer();
     syncMsgPollTimer();
@@ -3291,6 +3595,7 @@ window.tsEmbedSetActive = (active) => {
     }
     if (_msgVisibleInEmbed()) { loadMsgs(); syncMsgPollTimer(); loadAlarms(); syncAlarmPollTimer(); }
     if (_cdVisibleInEmbed()) { loadCds(); syncCdPollTimer(); }
+    if (_pendingAutoCall && connected && statusReceived) setTimeout(_tryAutoCall, 100);
   }
 };
 window.addEventListener('message', e => {
@@ -3506,12 +3811,12 @@ class IntercomServer:
             with open("/sys/kernel/debug/gpio", "r") as f:
                 for line in f:
                     if "gpio87 " in line:
-                        shutter_closed = (" low " in line)
+                        shutter_closed = bool(re.search(r"\blow\b", line))
                         found |= 1
                         if found == 3:
                             break
                     elif "gpio86 " in line:
-                        hw_mic_muted = (" high " in line)
+                        hw_mic_muted = bool(re.search(r"\bhigh\b", line))
                         found |= 2
                         if found == 3:
                             break
@@ -3590,6 +3895,7 @@ class IntercomServer:
             eff_hold = bool(hold or (preserve_hold and data.get("hold") is True))
             data["seq"] = time.time_ns()
             data["hold"] = eff_hold
+            data["why"] = "call"
             idle_val = data.get("idle")
             if not eff_hold and type(idle_val) is int and idle_val > 0:
                 data["after"] = idle_val
@@ -3729,6 +4035,22 @@ class IntercomServer:
         with contextlib.suppress(Exception):
             await asyncio.wait_for(ws.send_json(payload), timeout=timeout)
 
+    def _close_ws_bg(self, ws) -> None:
+        if ws is None or getattr(ws, "closed", True):
+            return
+        tasks = getattr(self, "_bg_tasks", None)
+        if tasks is None:
+            tasks = set()
+            self._bg_tasks = tasks
+
+        async def _do_close():
+            with contextlib.suppress(Exception):
+                await asyncio.wait_for(ws.close(), timeout=1.0)
+
+        t = asyncio.create_task(_do_close())
+        tasks.add(t)
+        t.add_done_callback(tasks.discard)
+
     async def broadcast_status(self):
         if not self.clients:
             return
@@ -3804,8 +4126,10 @@ class IntercomServer:
         return bool(self.in_call or any(c not in getattr(self, "video_paused", ()) for c in self.clients))
 
     async def stop_camera_if_idle(self, fast: bool = False, shutter_closed: bool | None = None):
+        async with self.call_lock:
+            if len(self.clients) == 0 and self.in_call:
+                await self._stop_call(fast=fast)
         if len(self.clients) == 0:
-            await self.stop_call(fast=fast)
             await self.stop_mic_if_idle()
         async with self.camera_lock:
             return await self._stop_camera_if_idle(fast=fast, shutter_closed=shutter_closed)
@@ -3871,11 +4195,14 @@ class IntercomServer:
                 dead_owner = None
                 for ws in dead:
                     self.clients.discard(ws)
+                    self.all_ws.discard(ws)
                     self.listeners.discard(ws)
                     self.frame_div.pop(ws, None)
                     self.video_paused.discard(ws)
                     if ws is self.call_owner:
                         dead_owner = ws
+                    if not ws.closed:
+                        self._close_ws_bg(ws)
                 if dead_owner is not None and self.call_owner is dead_owner:
                     await self.stop_call(expected_owner=dead_owner)
                 if dead:
@@ -4104,11 +4431,14 @@ class IntercomServer:
                 dead_owner = None
                 for ws in dead:
                     self.clients.discard(ws)
+                    self.all_ws.discard(ws)
                     self.listeners.discard(ws)
                     self.frame_div.pop(ws, None)
                     self.video_paused.discard(ws)
                     if ws is self.call_owner:
                         dead_owner = ws
+                    if not ws.closed:
+                        self._close_ws_bg(ws)
                 if dead_owner is not None and self.call_owner is dead_owner:
                     await self.stop_call(expected_owner=dead_owner)
                 if dead:
@@ -4532,6 +4862,18 @@ class IntercomServer:
             if proc is self.ui_proc and self.in_call:
                 await self.stop_call(expected_ui_proc=proc)
 
+    async def hangup_active_call(self) -> bool:
+        async with self.call_lock:
+            if not self.in_call:
+                return False
+            owner_ws = self.call_owner
+            if owner_ws is not None and not owner_ws.closed:
+                with contextlib.suppress(Exception):
+                    await self._send_json_fast(owner_ws, {"type": "call_ended_by_device"}, timeout=1.0, max_buf=None)
+            await self._stop_call()
+        await self.stop_camera_if_idle()
+        return True
+
     async def stop_call(self, expected_owner=_ANY_CALL, expected_ui_proc=_ANY_CALL, fast: bool = False):
         async with self.call_lock:
             if expected_owner is not _ANY_CALL and self.call_owner is not expected_owner:
@@ -4793,6 +5135,9 @@ class IntercomServer:
         self.all_ws.add(ws)
         try:
             await ws.prepare(request)
+        except (ConnectionError, OSError, RuntimeError):
+            self.all_ws.discard(ws)
+            return ws
         except BaseException:
             self.all_ws.discard(ws)
             raise
@@ -4827,6 +5172,10 @@ class IntercomServer:
                 while not ws.closed:
                     await asyncio.sleep(5.0)
                     if ws.closed:
+                        break
+                    if not _plugin_enabled("intercom"):
+                        with contextlib.suppress(Exception):
+                            await ws.close(code=1008, message=b"Intercom plugin disabled")
                         break
                     now_g = time.monotonic()
                     if not is_priv_ws and (now_g - last_wan_chk) >= 8.0:
@@ -4867,6 +5216,8 @@ class IntercomServer:
                     if not isinstance(data, dict):
                         continue
                     mtype = data.get("type")
+                    if ws not in self.clients:
+                        break
                     if mtype == "listen":
                         if data.get("enable"):
                             self.listeners.add(ws)
@@ -5108,7 +5459,7 @@ async def handle_study(request):
                 def_p = 443 if po.scheme == "https" else 80
                 if (in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
                     raise web.HTTPForbidden()
-            elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin"):
+            elif po_hn not in ("127.0.0.1", "localhost", "::1") and not ((via_tunnel or allow_wan_dir) and po.scheme == "https" and (po_port in (None, 443) or po_port in _load_vpn_tunnel_ports()) and sfs == "same-origin"):
                 raise web.HTTPForbidden()
     up = _up.urlsplit(STUDY_PARENT)
     headers = {k: v for k, v in request.headers.items() if k.lower() in STUDY_FWD_REQ and k.lower() not in ("host", "origin")}
@@ -5235,7 +5586,7 @@ def _msg_origin_ok(hdr_l, peer=None, allow_wan_dir: bool = False, is_top_nav: bo
         if (allow_wan_dir or in_port is not None or not _local_hn(po_hn)) and (po_port or def_p) != (in_port or def_p):
             return False
         return True
-    return ((peer is None or via_tunnel) and po_hn in ("127.0.0.1", "localhost", "::1")) or (via_tunnel and po.scheme == "https" and po_port in (None, 443, 18443) and sfs == "same-origin")
+    return ((peer is None or via_tunnel) and po_hn in ("127.0.0.1", "localhost", "::1")) or (via_tunnel and po.scheme == "https" and (po_port in (None, 443) or po_port in _load_vpn_tunnel_ports()) and sfs == "same-origin")
 
 
 _MSG_RELAY_CACHE = {"up_etag": "", "etag": "", "body": b""}
@@ -5259,6 +5610,25 @@ async def keepalive_304(_req, resp):
         resp.headers["Content-Length"] = "0"
 
 
+def _dev_tz_info():
+    """2026-12-12: the device's time zone for the phone page, which showed and set reminder times in Beijing
+    time; reminders come up on the device's clock, and the phone may be somewhere else."""
+    import datetime as _dt
+    name, tz = "", None
+    if _ts_tz is not None:
+        try:
+            tz = _ts_tz.get_local_tz()
+            name = _ts_tz.tz_key(tz) or ""
+        except Exception:
+            tz, name = None, ""
+    try:
+        now_d = _dt.datetime.now(tz) if tz is not None else _dt.datetime.now().astimezone()
+        off = int(now_d.utcoffset().total_seconds() // 60)
+    except Exception:
+        off = 480
+    return {"name": name if isinstance(name, str) and len(name) <= 64 else "", "offset": off}
+
+
 def _pub_msg(m):
     d = {k: m.get(k) for k in ("id", "text", "at", "read_at")}
     if m.get("source") == "screen":
@@ -5272,10 +5642,13 @@ def _pub_msg(m):
     if isinstance(m.get("due"), (int, float)) and not isinstance(m.get("due"), bool) and math.isfinite(m["due"]) and m["due"]:
         d["due"] = m["due"]
         d["fired"] = bool(m.get("fired"))
-        if m.get("repeat") in ("daily", "workdays", "weekly"):
+        if m.get("repeat") in ("daily", "workdays", "weekly", "monthly"):
             d["repeat"] = m["repeat"]
             if isinstance(m.get("days"), list):
-                d["days"] = [x for x in m["days"] if type(x) is int and 1 <= x <= 7][:7]
+                top = 31 if m["repeat"] == "monthly" else 7
+                d["days"] = [x for x in m["days"] if type(x) is int and 1 <= x <= top][:7]
+        if m.get("existing") is True:
+            d["existing"] = True
     if m.get("no_speech") is True:
         d["no_speech"] = True
     return d
@@ -5283,6 +5656,8 @@ def _pub_msg(m):
 
 async def handle_messages(request):
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5302,8 +5677,10 @@ async def handle_messages(request):
         if not isinstance(data, dict) or not isinstance(data.get("text"), str):
             raise web.HTTPBadRequest()
         body = {"text": data["text"][:400]}
-        if isinstance(data.get("who"), str) and 0 < len(data["who"]) <= 8:   # 2026-11-12: 署名, reminders
-            body["who"] = data["who"]
+        if isinstance(data.get("who"), str):
+            who_s = data["who"].strip()
+            if 0 < len(who_s) <= 8:   # 2026-11-12: 署名, reminders
+                body["who"] = who_s
         if data.get("due") is not None:
             if isinstance(data["due"], bool) or not isinstance(data["due"], (int, float)) or not math.isfinite(data["due"]):
                 raise web.HTTPBadRequest()
@@ -5312,6 +5689,12 @@ async def handle_messages(request):
                 body["repeat"] = data["repeat"]
             if isinstance(data.get("days"), list) and len(data["days"]) <= 7 and all(type(x) is int for x in data["days"]):
                 body["days"] = data["days"]
+            # 2026-12-12: the picked day and clock time; the home service works the time out on the device's clock
+            if isinstance(data.get("clock"), str) and re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", data["clock"]):
+                body["clock"] = data["clock"]
+                if data.get("day") is not None and not (type(data["day"]) is int and 0 <= data["day"] <= 366):
+                    raise web.HTTPBadRequest()
+                body["day"] = data.get("day") or 0
     sess = _app_item(request, STUDY_SESSION_KEY, "study_session")
     if sess is None:
         raise web.HTTPServiceUnavailable()
@@ -5326,9 +5709,10 @@ async def handle_messages(request):
             _MSG_RELAY_EPOCH += 1
             _MSG_RELAY_CACHE.update(up_etag="", etag="", body=b"")
             cm = sess.post(f"{HOME_API}/api/home/messages", json=body, headers={"X-TS-Internal": "1"})
+        tz_now = _dev_tz_info() if body is None else None
         async with cm as r:
             if body is None and r.status == 304:
-                if my_ep == _MSG_RELAY_EPOCH and _MSG_RELAY_CACHE["etag"]:
+                if my_ep == _MSG_RELAY_EPOCH and _MSG_RELAY_CACHE["etag"] and _MSG_RELAY_CACHE.get("tz") == tz_now:
                     etag, raw_out = _MSG_RELAY_CACHE["etag"], _MSG_RELAY_CACHE["body"]
                     if hdr_l.get("if-none-match") == etag:
                         return web.Response(status=304, headers={"Cache-Control": "no-store", "ETag": etag})
@@ -5360,12 +5744,13 @@ async def handle_messages(request):
                 for k in ("quick", "family"):
                     if isinstance(payload.get(k), list):
                         out[k] = [x for x in payload[k] if isinstance(x, str)][:12]
+                out["tz"] = tz_now   # times on the page are the device's clock
                 if r_status == 200 and decode_ok:
                     raw_out = json.dumps(out, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
                     etag = f'"{hashlib.blake2b(raw_out, digest_size=8).hexdigest()}"'
                     up_et = r_up_et
                     if up_et and my_ep == _MSG_RELAY_EPOCH:
-                        _MSG_RELAY_CACHE.update(up_etag=up_et, etag=etag, body=raw_out)
+                        _MSG_RELAY_CACHE.update(up_etag=up_et, etag=etag, body=raw_out, tz=tz_now)
                     if hdr_l.get("if-none-match") == etag:
                         return web.Response(status=304, headers={"Cache-Control": "no-store", "ETag": etag})
                     return web.Response(body=raw_out, status=200, content_type="application/json", charset="utf-8",
@@ -5375,7 +5760,7 @@ async def handle_messages(request):
                 out = {"ok": bool(payload.get("ok")), "error": payload.get("error")}
                 if isinstance(m, dict):
                     out["message"] = _pub_msg(m)
-            resp = web.json_response(out, status=r_status if r_status in (200, 400, 413, 429, 503) else 502)
+            resp = web.json_response(out, status=r_status if r_status in (200, 400, 409, 413, 429, 503) else 502)
             resp.headers["Cache-Control"] = "no-store"
             return resp
     except (aiohttp.ClientError, asyncio.TimeoutError):
@@ -5384,6 +5769,8 @@ async def handle_messages(request):
 
 async def handle_message_voice(request):
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5400,7 +5787,7 @@ async def handle_message_voice(request):
     _MSG_RELAY_EPOCH += 1
     _MSG_RELAY_CACHE.update(up_etag="", etag="", body=b"")
     try:
-        who = request.query.get("who") or ""
+        who = (request.query.get("who") or "").strip()
         async with sess.post(
             f"{HOME_API}/api/home/messages/voice",
             params={"who": who} if 0 < len(who) <= 8 else None,
@@ -5417,13 +5804,15 @@ async def handle_message_voice(request):
                    "error": payload.get("error") if isinstance(payload, dict) else None}
             if isinstance(m, dict):
                 out["message"] = _pub_msg(m)
-            return web.json_response(out, status=r.status if r.status in (200, 400, 413, 429, 503) else 502,
+            return web.json_response(out, status=r.status if r.status in (200, 400, 409, 413, 429, 503) else 502,
                                      headers={"Cache-Control": "no-store"})
     except (aiohttp.ClientError, asyncio.TimeoutError, ValueError):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
 
 
 async def handle_message_audio(request):
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5458,6 +5847,8 @@ async def handle_message_audio(request):
 
 async def handle_message_ack(request):
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5489,6 +5880,8 @@ async def handle_message_ack(request):
 async def _relay_small_post(request, home_path, limit=4096):
     """2026-11-12: quick replies and reminder cancel, same checks as the other message routes."""
     global _MSG_RELAY_EPOCH
+    if not _plugin_enabled("messages"):
+        return _plugin_disabled_resp(request, "家庭留言板")
     hdr_l = {k.lower(): v for k, v in request.headers.items()}
     if hdr_l.get("x-intercom-msg") != "1" or not _msg_origin_ok(hdr_l, request.remote, allow_wan_dir=_req_allow_wan_dir(request)):
         raise web.HTTPForbidden()
@@ -5519,6 +5912,10 @@ async def _relay_small_post(request, home_path, limit=4096):
                                      status=r.status if r.status in (200, 400, 404, 409, 413, 429, 503) else 502, headers={"Cache-Control": "no-store"})
     except (aiohttp.ClientError, asyncio.TimeoutError):
         return web.json_response({"ok": False, "error": "家里的屏幕暂时连不上"}, status=502)
+
+
+async def handle_message_family(request):
+    return await _relay_small_post(request, "/api/home/messages/family")
 
 
 async def handle_message_quick(request):
@@ -5590,6 +5987,10 @@ async def handle_alarms_post(request):
             for k in ("kind", "label", "say", "repeat", "weekdays", "month_day", "time", "date", "days_from_today", "hours", "minutes", "seconds")
             if k in data and data[k] is not None
         }
+    elif act == "update":
+        up_path = "/api/alarms/update"
+        up_body = {k: data[k] for k in ("id", "label", "repeat", "weekdays", "month_day", "time", "date", "days_from_today")
+                   if k in data and data[k] is not None}
     elif act == "delete":
         up_path = "/api/alarms/delete"
         up_body = {"id": data.get("id")}
@@ -5962,6 +6363,57 @@ def _load_vpn_tunnel_nets() -> tuple:
     return _VPN_NETS_CACHE["nets"]
 
 
+_VPN_PORTS_CACHE = {"key": None, "ports": frozenset({18443})}
+
+
+def _load_vpn_tunnel_ports() -> frozenset[int]:
+    import urllib.parse as _up
+    env_ports = os.environ.get("ADMIN_VPN_TUNNEL_PORTS", "").strip()
+    env_vps = os.environ.get("ADMIN_VPS_URL", "").strip()
+    if env_ports or env_vps:
+        cache_key = ("env", env_ports, env_vps)
+        if _VPN_PORTS_CACHE["key"] == cache_key:
+            return _VPN_PORTS_CACHE["ports"]
+        raw_ports, raw_vps = env_ports, env_vps
+    else:
+        conf_p = _ADMIN_LOCAL_CONF_PATH
+        try:
+            st = conf_p.stat()
+            sig = (st.st_ino, st.st_mtime_ns, st.st_size)
+        except OSError:
+            sig = None
+        cache_key = ("file", sig)
+        if _VPN_PORTS_CACHE["key"] == cache_key:
+            return _VPN_PORTS_CACHE["ports"]
+        raw_ports, raw_vps = "", ""
+        if sig is not None:
+            with contextlib.suppress(OSError):
+                for line in conf_p.read_text(encoding="utf-8", errors="ignore").splitlines():
+                    ls = line.strip()
+                    if ls.startswith("#"):
+                        continue
+                    if "ADMIN_VPN_TUNNEL_PORTS=" in ls and not raw_ports:
+                        raw_ports = ls.split("ADMIN_VPN_TUNNEL_PORTS=", 1)[1].strip().strip('"').strip("'")
+                    elif "ADMIN_VPS_URL=" in ls and not raw_vps:
+                        raw_vps = ls.split("ADMIN_VPS_URL=", 1)[1].strip().strip('"').strip("'")
+    ports = {18443}
+    for tok in raw_ports.split(","):
+        tok = tok.strip()
+        if tok.isdigit():
+            p = int(tok)
+            if 1024 <= p <= 65535:
+                ports.add(p)
+    if raw_vps:
+        with contextlib.suppress(ValueError):
+            pu = _up.urlsplit(raw_vps)
+            if pu.scheme == "https" and pu.port and 1024 <= pu.port <= 65535:
+                ports.add(pu.port)
+    res = frozenset(ports)
+    _VPN_PORTS_CACHE["key"] = cache_key
+    _VPN_PORTS_CACHE["ports"] = res
+    return res
+
+
 def _header_values(headers, name: str) -> list[str]:
     if headers is None:
         return []
@@ -6019,7 +6471,7 @@ def _headers_match_trusted_vpn(headers, peer=None) -> bool:
         port = _up.urlsplit(f"//{eff_host}").port
     except ValueError:
         return False
-    if port != 18443:
+    if port not in _load_vpn_tunnel_ports():
         return False
     x_real_vals = [v.strip() for v in _header_values(headers, "X-Real-IP") if v.strip()]
     if len(x_real_vals) > 1:
@@ -6095,7 +6547,7 @@ def _is_direct_loopback_internal(request) -> bool:
     if not _via_local_tunnel(peer):
         return False
     h = request.headers
-    if any(k in h for k in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-TS-WAN")):
+    if any(k in h for k in ("X-Forwarded-For", "X-Real-IP", "X-Forwarded-Proto", "X-Forwarded-Host", "X-TS-WAN", "Forwarded", "CF-Connecting-IP", "Via")):
         return False
     raw_host = (h.get("Host") or "").strip()
     if raw_host:
@@ -6373,7 +6825,14 @@ async def _admin_ws(request, sess, raw_path, fwd):
         except (aiohttp.ClientError, asyncio.TimeoutError):
             raise web.HTTPBadGateway()
         ws = web.WebSocketResponse(heartbeat=30.0, max_msg_size=4 * 1024 * 1024)
-        await ws.prepare(request)
+        try:
+            await ws.prepare(request)
+        except (ConnectionError, OSError, aiohttp.ClientError, RuntimeError):
+            _ADMIN_WS["n"] -= 1
+            if up is not None:
+                with contextlib.suppress(Exception):
+                    await up.close()
+            return ws
     except BaseException:
         _ADMIN_WS["n"] -= 1
         if up is not None:
@@ -6441,7 +6900,8 @@ async def handle_intercom_status(request):
         raise web.HTTPServiceUnavailable()
     shutter_closed, hw_mic_muted = srv.read_gpio_switches()
     mir = MIRROR_FLAG_PATH.exists()
-    skey = (bool(srv.in_call), len(srv.clients), len(srv.listeners), bool(shutter_closed), bool(hw_mic_muted), mir)
+    active_viewers = sum(1 for c in srv.clients if c not in getattr(srv, "video_paused", ()))
+    skey = (bool(srv.in_call), active_viewers, len(srv.listeners), bool(shutter_closed), bool(hw_mic_muted), mir)
     if _IC_STATUS_MEMO["key"] == skey and _IC_STATUS_MEMO["etag"]:
         raw_b, etag = _IC_STATUS_MEMO["body"], _IC_STATUS_MEMO["etag"]
     else:
@@ -6454,9 +6914,23 @@ async def handle_intercom_status(request):
         _IC_STATUS_MEMO["body"] = raw_b
         _IC_STATUS_MEMO["etag"] = etag
     hdrs = {"Cache-Control": "no-store", "ETag": etag}
-    if hdr_l.get("if-none-match") == etag:
+    if etag_matches(hdr_l.get("if-none-match"), etag):
         return web.Response(status=304, headers=hdrs)
     return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
+
+
+async def handle_intercom_hangup(request):
+    """Loopback-only internal hangup hook for Muse / local client."""
+    if not _is_direct_loopback_internal(request):
+        raise web.HTTPForbidden()
+    hdr_l = {k.lower(): v for k, v in request.headers.items()}
+    if hdr_l.get("x-intercom-msg") != "1":
+        raise web.HTTPForbidden()
+    srv = _app_item(request, INTERCOM_SRV_KEY, "intercom_srv")
+    if srv is None:
+        raise web.HTTPServiceUnavailable()
+    was_in_call = await srv.hangup_active_call()
+    return web.json_response({"ok": True, "was_in_call": was_in_call}, headers={"Cache-Control": "no-store"})
 
 
 async def main():
@@ -6543,7 +7017,7 @@ async def main():
                         text="<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,initial-scale=1,viewport-fit=cover'><title>外网访问未开启</title><style>:root{--bg:#0a101c;--card:#121a2b;--line:#232e45;--t1:#f2f5fb;--t2:#b4bfd4}@media(prefers-color-scheme:light){:root{--bg:#e3dbce;--card:#f6f2ea;--line:#d6cdbf;--t1:#18191b;--t2:#46484d}}body{font-family:system-ui,-apple-system,sans-serif;background:var(--bg);color:var(--t1);display:grid;place-items:center;min-height:92dvh;margin:0;padding:max(24px,env(safe-area-inset-top)) max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left));text-align:center}div{max-width:360px;background:var(--card);border:1px solid var(--line);border-radius:20px;padding:24px}h3{margin:0 0 10px;font-size:18px;font-weight:700}p{margin:0;color:var(--t2);font-size:15px;line-height:1.6}</style><body><div><h3>外网访问未开启</h3><p>当前管理后台默认仅限局域网访问。如需通过公网域名、IPv6 或反向代理远程访问，请先在局域网登录管理后台，开启「外网访问」开关。</p></div></body>",
                     )
                 raise web.HTTPForbidden()
-        is_privileged = _is_direct_loopback_internal(request) or is_trusted_vpn
+        is_privileged = (not is_wan_req) and (_is_direct_loopback_internal(request) or is_trusted_vpn)
         request["ts_is_privileged"] = is_privileged
         if not is_privileged and request.method in ("GET", "HEAD") and not is_ws_upg:
             redir = None
@@ -6624,6 +7098,7 @@ async def main():
     app.router.add_post("/api/message/voice", handle_message_voice)
     app.router.add_get("/api/message/audio", handle_message_audio)
     app.router.add_post("/api/message/ack", handle_message_ack)
+    app.router.add_post("/api/message/family", handle_message_family)
     app.router.add_post("/api/message/quick", handle_message_quick)
     app.router.add_post("/api/message/cancel", handle_message_cancel)
     app.router.add_post("/api/message/recall", handle_message_recall)
@@ -6638,6 +7113,7 @@ async def main():
     app.router.add_post("/api/alarms", handle_alarms_post)
     app.router.add_post("/api/tutor/upload", handle_tutor_upload)
     app.router.add_get("/api/intercom/status", handle_intercom_status)
+    app.router.add_post("/api/intercom/hangup", handle_intercom_hangup)
     app.router.add_get("/admin", handle_admin_redirect)
     app.router.add_route("*", "/admin/{tail:.*}", handle_admin)
     app[ADMIN_SESSION_KEY] = aiohttp.ClientSession(
@@ -6727,4 +7203,9 @@ async def main():
 
 if __name__ == "__main__":
     os.umask(0o077)
+    try:   # 2026-12-12 Claude：设置里换了时区，按 time.localtime() 算的夜间时段跟着变，不用重启
+        import thinksmart_tz
+        thinksmart_tz.follow_system_timezone()
+    except Exception:
+        pass
     asyncio.run(main())

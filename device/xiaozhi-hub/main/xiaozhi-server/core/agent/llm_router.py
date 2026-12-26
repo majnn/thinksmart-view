@@ -3,7 +3,8 @@
 - 每个连接自己决定用哪个模型：切换时只换这个连接的 conn.llm，不影响其他设备；
 - 各聊各的：每个模型在这个连接里有自己的一份对话记录（conn.dialogue 跟着换），切换时不带上下文过去；
   claude_cli 本来就按设备保存会话；API 模型的记录按设备和模型存进 data/chat.db，新连接时载入最近一段（chat_history）；
-- 每台设备上次用的模型存到 data/agent_sessions.json，重连、服务重启后仍有效；
+- 每台设备上次用的模型存到 data/agent_sessions.json，重连、服务重启后仍有效；默认模型在那之后换过
+  （不管是在后台保存、直接改配置文件还是恢复备份），就以新的默认为准，见 choice_in；
 - 模型实例按条目名缓存、所有连接共用（和原来共享 ws_server._llm 一样）。后台默认模型直接用 ws_server._llm；
   其他模型第一次被叫到时才创建。条目配置变了（后台保存后热加载）就让旧实例退役，下次叫到时重建，
   在线连接继续用旧实例，重连后用新的；
@@ -95,7 +96,7 @@ def model_ready(config: dict, name: str) -> bool:
     return True
 
 
-NOT_READY_REPLY = "还没配置大模型，请在电脑上打开网关后台填好 API Key。"
+NOT_READY_REPLY = "还没设置大模型。请用手机或电脑打开网页后台，在设置的大模型里填好密钥。"
 
 
 def not_ready_reply(conn: "ConnectionHandler") -> Optional[str]:
@@ -336,10 +337,10 @@ def get_instance(conn: "ConnectionHandler", name: str):
             evicted_cap.append(ev_inst)
     if old:
         logger.bind(tag=TAG).info(f"模型 {name} 的配置有变化，旧实例退役")
-        _retire(old[1])
+        defer_retire(old[1])
     for ev_inst in evicted_cap:
         defer_retire(ev_inst)
-    if evicted_cap:
+    if old or evicted_cap:
         flush_retired()
     logger.bind(tag=TAG).info(f"已创建模型实例 {name}")
     return instance
@@ -367,9 +368,35 @@ def _device_key(conn: "ConnectionHandler") -> str:
     return getattr(conn, "device_id", None) or conn.session_id
 
 
-def remembered(conn: "ConnectionHandler") -> Optional[str]:
-    record = store().get(_device_key(conn)) or {}
+def choice_in(record, default: Optional[str]) -> Optional[str]:
+    """[r141] 从一条记录里取这台设备上次用的模型。记录里带着当时的默认模型，跟现在的不一样说明默认后来换过，
+    旧的选择作废。早先的记录没带，照旧有效（连接时由 _recall 补上）。"""
+    if not isinstance(record, dict):
+        return None
+    chosen_under = record.get("default")
+    if chosen_under and default and chosen_under != default:
+        return None
     return record.get("model")
+
+
+def save_choice(device_key: str, name: str, default: Optional[str]) -> None:
+    store().put(device_key, {"model": name, "default": default} if default else {"model": name})
+
+
+def _recall(conn: "ConnectionHandler") -> Optional[str]:
+    """连接建立时取上次用的模型：作废的记录删掉，早先的记录补上现在的默认模型。"""
+    key, default = _device_key(conn), default_name(conn)
+    record = store().get(key)
+    name = choice_in(record, default)
+    try:
+        if name and default and not record.get("default"):
+            save_choice(key, name, default)
+        elif name is None and record:
+            store().forget(key)
+            logger.bind(tag=TAG).info(f"设备 {key} 不再沿用上次的模型：默认模型后来换成了 {default}")
+    except Exception as e:
+        logger.bind(tag=TAG).warning(f"更新设备 {key} 的模型记录失败: {type(e).__name__}")
+    return name
 
 
 def _dialogue_for(conn: "ConnectionHandler", name: str):
@@ -393,9 +420,11 @@ def on_conn_open(conn: "ConnectionHandler") -> None:
     """连接建立时：通知默认实例，再切到这台设备上次用的模型（还可用的话），只为生效模型加载一次历史。"""
     st = _state(conn)
     st["current"] = default_name(conn)
+    if st["current"]:
+        conn.llm_model_name = st["current"]
     if conn.llm is not None:
         _attach(conn, conn.llm)
-    name = remembered(conn)
+    name = _recall(conn)
     switched = False
     if name and name != st["current"] and model_ready(_server_config(conn), name):
         try:
@@ -429,6 +458,7 @@ def switch(conn: "ConnectionHandler", name: str, remember: bool = True, live: bo
         conn.llm = instance
         logger.bind(tag=TAG).info(f"设备 {_device_key(conn)} 切换模型：{st['current']} → {name}")
         st["current"] = name
+        conn.llm_model_name = name
         if live:
             _apply_intent(conn, name)
     elif name != default_name(conn):
@@ -442,7 +472,7 @@ def switch(conn: "ConnectionHandler", name: str, remember: bool = True, live: bo
             conn.llm = instance
             logger.bind(tag=TAG).info(f"设备 {_device_key(conn)} 的模型 {name} 配置有变化，换用新实例")
     if remember and getattr(conn, "device_id", None):
-        store().put(_device_key(conn), {"model": name})
+        save_choice(_device_key(conn), name, default_name(conn))
     return True
 
 

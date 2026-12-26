@@ -69,7 +69,7 @@ ANTHROPIC_VERSION = "2023-06-01"
 
 _DEFAULT_DESCRIPTION = (
     "全网实时搜索、高德地图POI/路况、A股/港股/美股实时行情四合一查询工具。当用户查询本地商场新店、楼层餐厅美食、"
-    "周边停车场及出入口、两地驾车距离与路线、实时股票价格/涨跌幅/市值、大盘指数、公司财报、最新政策或百科外实时信息时调用此工具"
+    "周边停车场及出入口、两地驾车距离与路线、实时股票价格/涨跌幅/市值、大盘指数、汇率与外币换算（如 100 美元是多少人民币）、公司财报、最新政策或百科外实时信息时调用此工具"
     "（查天气请用 get_weather，查热点新闻列表请用 get_news_from_newsnow）。"
 )
 
@@ -1083,6 +1083,15 @@ async def _web_search_impl(conn: "ConnectionHandler", query: str = None):
     def done(text: str, how: str):
         logger.bind(tag=TAG).info(f"web_search 完成（{how}）| {time.monotonic() - started:.1f} 秒 | {len(text)} 字")
         return ActionResponse(Action.REQLLM, text + "\n" + ANSWER_RULE, None)
+
+    # 快返 0：汇率、外币换算，用本机「汇率换算」页的同一份数据（2026-12-23 Claude r108）
+    if not needs_deep_web:
+        from core.utils import fx_quote
+
+        ask = fx_quote.parse(query)
+        text = await fx_quote.quote(ask) if ask else ""
+        if text:
+            return done(text, "汇率快返")
 
     # 快返 1：纯查股价/大盘/黄金原油（免 Key，毫秒级），不等网页搜索，也不播「我上网查一下」
     if (is_stock or is_commodity) and not needs_deep_web:

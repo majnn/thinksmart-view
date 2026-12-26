@@ -8,8 +8,9 @@ StartLimitIntervalSec=0
 Type=simple
 User=ubuntu
 Group=ubuntu
-ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-admin.py
-Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 ADMIN_IDLE_EXIT_SEC=600
+ExecStartPre=+-/usr/bin/python3 -I -S -B /usr/local/bin/thinksmart_run.py --prepare /usr/local/bin/thinksmart-admin.py
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-admin.py
+Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 ADMIN_IDLE_EXIT_SEC=300
 LoadCredential=proxy.secret:/etc/thinksmart-admin-proxy.secret
 StateDirectory=thinksmart-admin
 StateDirectoryMode=0700

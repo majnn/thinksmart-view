@@ -16,6 +16,8 @@ TAG = __name__
 AUDIO_FRAME_DURATION = 60
 # 预缓冲包数量，直接发送以减少延迟
 PRE_BUFFER_COUNT = 5
+# 等声音发完时，这么久（秒）一包都没发出去就不等了
+AUDIO_STALL_SECONDS = 20.0
 
 
 def _pre_buffer_count(conn) -> int:
@@ -32,7 +34,7 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
         return
 
     if conn.tts.tts_audio_first_sentence:
-        conn.logger.bind(tag=TAG).info(f"发送第一段语音: {len(text or '')} 字")
+        conn.logger.bind(tag=TAG).info(f"发送第一段语音: {text}")
         conn.tts.tts_audio_first_sentence = False
 
     if sentenceType == SentenceType.FIRST:
@@ -62,7 +64,7 @@ async def sendAudioMessage(conn: "ConnectionHandler", sentenceType, audios, text
     await sendAudio(conn, audios)
     # 发送句子开始消息
     if sentenceType is not SentenceType.MIDDLE:
-        conn.logger.bind(tag=TAG).info(f"发送音频消息: {sentenceType}, {len(text or '')} 字")
+        conn.logger.bind(tag=TAG).info(f"发送音频消息: {sentenceType}, {text}")
 
     # 发送结束消息（如果是最后一个文本）
     # 通话需要维持speaking状态
@@ -102,10 +104,17 @@ async def _wait_for_audio_completion(conn: "ConnectionHandler", sentence_id=None
             conn.audio_rate_controller.pending_send_task
             and not conn.audio_rate_controller.pending_send_task.done()
         ):
-            try:
-                await asyncio.wait_for(rate_controller.queue_empty_event.wait(), timeout=60.0)
-            except asyncio.TimeoutError:
-                rate_controller.queue_empty_event.set()
+            # [ThinkSmart r106] 以前最多等 60 秒：模型出完字时还排着一分钟以上的声音（讲故事、念长文），
+            # 后面的就被 stop_sending 丢掉了。现在只要还在往外发就接着等，一整段时间一包都没发出去才放弃。
+            while True:
+                sent_before = rate_controller.play_position
+                try:
+                    await asyncio.wait_for(rate_controller.queue_empty_event.wait(), timeout=AUDIO_STALL_SECONDS)
+                    break
+                except asyncio.TimeoutError:
+                    if rate_controller.play_position == sent_before:
+                        rate_controller.queue_empty_event.set()
+                        break
         if getattr(conn, "client_abort", False) or (
             sentence_id is not None and sentence_id != getattr(conn, "sentence_id", None)
         ):
@@ -352,18 +361,37 @@ async def _do_send_audio(conn: "ConnectionHandler", opus_packet, flow_control):
     )
 
 
-async def send_tts_message(conn: "ConnectionHandler", state, text=None):
-    """发送 TTS 状态消息"""
+def _voice_outcome(conn, sentence_id):
+    """[r141] 这一轮有句子没念出来（见 TTSProviderBase._show_text_only）：一句都没念出来是 failed，念了一部分是 partial。
+    屏幕据此说明原因，并把文字多留一会儿。都念出来了返回 None。"""
+    if sentence_id is None or getattr(conn, "voice_failed_sid", None) != sentence_id:
+        return None
+    conn.voice_failed_sid = None
+    flow = getattr(conn, "audio_flow_control", None) or {}
+    controller = getattr(conn, "audio_rate_controller", None)
+    spoke = flow.get("sentence_id") == sentence_id and (
+        flow.get("packet_count", 0) > 0 or bool(getattr(controller, "queue", None)))
+    return "partial" if spoke else "failed"
+
+
+async def send_tts_message(conn: "ConnectionHandler", state, text=None, reason=None):
+    """发送 TTS 状态消息。reason：这一轮本来就不出声的原因（exit 说了退出、quiet 只喊了名字），
+    屏幕据此不提示“没收到回答”"""
     if text is None and state == "sentence_start":
         return
     message = {"type": "tts", "state": state, "session_id": conn.session_id}
     if text is not None:
         message["text"] = textUtils.check_emoji(text)
+    if reason:
+        message["reason"] = reason
 
     # TTS播放结束
     if state == "stop":
         # 保存当前的 sentence_id，用于后续判断是否是当前轮次
         current_sentence_id = conn.sentence_id
+        voice = _voice_outcome(conn, current_sentence_id)
+        if voice:
+            message["voice"] = voice
         # 播放提示音
         tts_notify = conn.config.get("enable_stop_tts_notify", False)
         if tts_notify:
@@ -404,7 +432,7 @@ async def send_tts_message(conn: "ConnectionHandler", state, text=None):
     await conn.websocket.send(json.dumps(message))
 
 
-async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
+async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None, route=None):
     """发送 STT 状态消息"""
     if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
         return
@@ -436,9 +464,11 @@ async def send_stt_message(conn: "ConnectionHandler", text, *, gen=None):
         display_text = text
     stt_text = textUtils.get_string_no_punctuation_or_emoji(display_text)
     stt_msg = {"type": "stt", "text": stt_text, "session_id": conn.session_id}
-    cur_m = getattr(conn, "llm_model_name", None) or (getattr(conn, "hub_route", None) or {}).get("current")
+    cur_m = (getattr(conn, "hub_route", None) or {}).get("current") or getattr(conn, "llm_model_name", None)
     if isinstance(cur_m, str) and cur_m:
         stt_msg["model"] = cur_m
+    if isinstance(route, str) and route:
+        stt_msg["route"] = route
     await conn.websocket.send(json.dumps(stt_msg))
     if getattr(conn, "client_abort", False) or turn_gen.stale(conn, gen):
         return

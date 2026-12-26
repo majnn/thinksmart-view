@@ -1,0 +1,7 @@
+// 让大屏的后台服务（没有登录会话）也能叫无线网卡重新搜一遍附近的 Wi-Fi；只放行「搜索」这一项。
+// 没有它，nmcli 不报错，但列表里只剩正连着的那一个网络。
+polkit.addRule(function(action, subject) {
+    if (action.id == "org.freedesktop.NetworkManager.wifi.scan" && subject.user == "ubuntu") {
+        return polkit.Result.YES;
+    }
+});

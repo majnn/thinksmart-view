@@ -7,6 +7,11 @@ import threading
 import time
 import gi
 
+try:
+    threading.stack_size(1048576)
+except ValueError:
+    pass
+
 gi.require_version('Gtk', '3.0')
 gi.require_version('Gdk', '3.0')
 gi.require_version('GdkPixbuf', '2.0')
@@ -157,7 +162,7 @@ class IntercomWindow(Gtk.Window):
         .avatar-title {
             color: #f8fafc;
             font-size: 28px;
-            font-weight: bold;
+            font-weight: 700;
         }
         .status-pill {
             background-color: rgba(15, 23, 42, 0.82);
@@ -175,7 +180,7 @@ class IntercomWindow(Gtk.Window):
         .status-text {
             color: #ffffff;
             font-size: 20px;
-            font-weight: bold;
+            font-weight: 700;
         }
         .pip-frame {
             background-color: #000000;
@@ -185,7 +190,7 @@ class IntercomWindow(Gtk.Window):
         }
         .hangup-btn {
             background-image: none;
-            background-color: #ef4444;
+            background-color: #dc2626;
             color: #ffffff;
             border-radius: 32px;
             border: 2px solid rgba(255, 255, 255, 0.25);
@@ -197,10 +202,10 @@ class IntercomWindow(Gtk.Window):
         .hangup-lbl {
             color: #ffffff;
             font-size: 22px;
-            font-weight: bold;
+            font-weight: 700;
         }
         .hangup-btn:active {
-            background-color: #dc2626;
+            background-color: #b91c1c;
         }
         """
         provider = Gtk.CssProvider()
@@ -212,8 +217,20 @@ class IntercomWindow(Gtk.Window):
         )
 
         self._apply_chrome_orientation(0)
+        self.connect("key-press-event", self._on_key_press)
         GLib.timeout_add(500, self.on_tick)
         threading.Thread(target=self._decode_worker_loop, daemon=True).start()
+
+    def _on_key_press(self, _widget, event):
+        kv = getattr(event, "keyval", 0)
+        hangup_keys = tuple(
+            getattr(Gdk, name, None)
+            for name in ("KEY_Escape", "KEY_BackSpace", "KEY_XF86Back", "KEY_XF86HomePage", "KEY_AudioStop")
+        )
+        if kv and kv in hangup_keys:
+            self.on_hangup(None)
+            return True
+        return False
 
     @staticmethod
     def _reset_margins(w):

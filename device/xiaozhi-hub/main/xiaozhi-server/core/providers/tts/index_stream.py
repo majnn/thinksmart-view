@@ -1,4 +1,8 @@
+from __future__ import annotations
 import os
+import copy
+import re
+from typing import NamedTuple
 import time
 import queue
 import threading
@@ -51,7 +55,83 @@ def _sync_req_post(*args, **kwargs):
     return sess.post(*args, **kwargs)
 
 
+class _MusePrefix(NamedTuple):
+    sentence_id: str
+    clause: str
+    generation: int
+    created: float
+
+
 class TTSProvider(TTSProviderBase):
+    _REMOTE_WARM = object()
+    _preview_url = None
+    _preview = None
+
+    def prepare_muse_prefix(self, sid, clause, gen):
+        # The WebSocket thread never touches the audio queue or HTTP response.
+        if self.tts_text_queue.empty() and self._preview_url == self.api_url:
+            self.tts_text_queue.put_nowait(_MusePrefix(sid, clause, gen, time.monotonic()))
+
+    def _drop_preview(self):
+        old, self._preview = self._preview, None
+        if old is not None:
+            old[-1].close()
+
+    def _preview_valid(self, item):
+        from core.utils import turn_gen
+        return (not self.conn.client_abort and not self.conn.stop_event.is_set()
+                and not turn_gen.stale(self.conn, item.generation)
+                and time.monotonic() - item.created < 3.0)
+
+    async def _open_preview(self, item):
+        from core.utils import mac_failover
+        self._drop_preview()
+        if (self._preview_url != self.api_url or not self._preview_valid(item)
+                or mac_failover.use_backup("tts") or not self.tts_text_queue.empty()
+                or not re.fullmatch(r"[一-鿿]{4,36}[，。！？]", item.clause)):
+            return
+        # Run the same first-segment logic on an isolated buffer. Nothing is
+        # queued for playback and nothing touches the encoder or phrase cache.
+        view = copy.copy(self)
+        view.tts_text_buff = [item.clause]
+        view.processed_chars, view.is_first_sentence, view.tts_stop_request = 0, True, False
+        segment = view._get_segment_text()
+        if not segment:
+            return
+        text = self._speech_text(MarkdownCleaner.clean_markdown(segment))
+        if not re.fullmatch(r"[一-鿿]{4,36}[，。！？]?", text):
+            return
+        url, voice = self.api_url, self.voice
+        session = await self._thread_session()
+        resp = await session.post(url, json={"text": text, "character": voice, "mode": "muse_preview"},
+                                  allow_redirects=False, timeout=aiohttp.ClientTimeout(total=self.tts_timeout))
+        if resp.status != 200 or resp.content_type != "application/octet-stream":
+            resp.close()
+            return
+        self._preview = (item, text, url, voice, resp)
+        holder = globals().get("_local") or self
+        holder.aio_ts = time.monotonic()
+
+    def _take_preview(self, sid, payload):
+        if self._preview is None:
+            return None
+        item, text, url, voice, resp = self._preview
+        self._preview = None
+        if (item.sentence_id == sid and self._preview_valid(item)
+                and self.api_url == url and payload == {"text": text, "character": voice}
+                and not resp.content.exception() and not resp.content.at_eof()):
+            lead = round((time.monotonic() - item.created) * 1000)
+            logger.bind(tag=TAG).info(f"Muse verified TTS prefix lead_ms={lead}")
+            return resp
+        resp.close()
+        return None
+
+    def prepare_remote_reply(self):
+        # The TTS worker owns the aiohttp loop. Never borrow its session
+        # from the WebSocket thread or wait for the network on that thread.
+        if self.tts_text_queue.empty():
+            self.tts_text_queue.put_nowait(self._REMOTE_WARM)
+
     def __init__(self, config, delete_audio_file):
         cfg = config if isinstance(config, dict) else {}
         super().__init__(cfg, delete_audio_file)
@@ -84,6 +164,26 @@ class TTSProvider(TTSProviderBase):
                         message, deferred_msg = deferred_msg, None
                     else:
                         message = self.tts_text_queue.get(timeout=1)
+                    if isinstance(message, _MusePrefix):
+                        try:
+                            self._thread_loop().run_until_complete(
+                                asyncio.wait_for(self._open_preview(message), timeout=0.35))
+                        except Exception:
+                            self._drop_preview()
+                        continue
+                    if message is self._REMOTE_WARM:
+                        self._drop_preview()
+                        if self.tts_text_queue.empty():
+                            try:
+                                self._thread_loop().run_until_complete(
+                                    asyncio.wait_for(self._prewarm_session(remote=True), timeout=0.25))
+                            except Exception:
+                                pass  # A failed probe never fails the turn.
+                        continue
+                    if self._preview is not None and (
+                            message.sentence_id != self._preview[0].sentence_id
+                            or not self._preview_valid(self._preview[0])):
+                        self._drop_preview()
                     if self.conn.client_abort:
                         deferred_msg = None
                         logger.bind(tag=TAG).info("收到打断信息，终止TTS文本处理线程")
@@ -116,7 +216,8 @@ class TTSProvider(TTSProviderBase):
                                 except queue.Empty:
                                     break
                                 if (
-                                    nxt.sentence_id == message.sentence_id
+                                    nxt is not self._REMOTE_WARM and not isinstance(nxt, _MusePrefix)
+                                    and nxt.sentence_id == message.sentence_id
                                     and nxt.sentence_type == SentenceType.MIDDLE
                                     and nxt.content_type == ContentType.TEXT
                                 ):
@@ -148,6 +249,8 @@ class TTSProvider(TTSProviderBase):
                         self._process_remaining_text_stream(True)
 
                 except queue.Empty:
+                    if self._preview is not None and not self._preview_valid(self._preview[0]):
+                        self._drop_preview()
                     continue
                 except Exception as e:
                     tb_ln = e.__traceback__.tb_lineno if getattr(e, "__traceback__", None) is not None else 0
@@ -155,6 +258,7 @@ class TTSProvider(TTSProviderBase):
                         f"处理TTS文本失败, 类型: {type(e).__name__}, 行号: {tb_ln}"
                     )
         finally:
+            self._drop_preview()
             self._close_thread_loop()  # 连接结束：关掉这个线程的连接池和事件循环
 
     def _thread_loop(self):
@@ -187,7 +291,7 @@ class TTSProvider(TTSProviderBase):
             holder.aio_ts = 0.0
         return session
 
-    async def _prewarm_session(self):
+    async def _prewarm_session(self, remote=False):
         url = str(getattr(self, "api_url", "") or "").strip()
         if not url or "127.0.0.1" in url or "localhost" in url or ":11996" in url:
             return
@@ -199,15 +303,25 @@ class TTSProvider(TTSProviderBase):
             pass
         holder = globals().get("_local") or self
         last_aio = getattr(holder, "aio_ts", 0.0)
-        if last_aio > 0.0 and (time.monotonic() - last_aio) <= 2.8:
+        probe = remote and url.endswith("/tts")
+        if not probe and last_aio > 0.0 and (time.monotonic() - last_aio) <= 2.8:
             return
         session = await self._thread_session()
         if session is None:
             return
         try:
             t_pw = aiohttp.ClientTimeout(total=1.2, sock_connect=1.0)
-            async with session.head(url, timeout=t_pw) as r:
-                await r.read()
+            if probe:
+                # The Mac gateway accepts GET v1/models, not HEAD tts. Ask
+                # the same origin for explicit support before sending a prefix.
+                self._preview_url = None
+                async with session.get(url[:-4] + "/v1/models", timeout=t_pw, allow_redirects=False) as r:
+                    body = await r.content.read(16384)
+                    if r.status == 200 and len(body) < 16384 and r.headers.get("X-ThinkSmart-Muse-Preview") == "1":
+                        self._preview_url = url
+            else:
+                async with session.head(url, timeout=t_pw) as r:
+                    await r.read()
             holder.aio_ts = time.monotonic()
         except Exception:
             pass
@@ -255,20 +369,23 @@ class TTSProvider(TTSProviderBase):
         else:
             self._process_before_stop_play_files()
 
+    def _speech_text(self, clean_text):
+        if self._correct_words_pattern:
+            return self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], clean_text)
+        return clean_text
+
     def to_tts_single_stream(self, text, is_last=False):
         original_text = text
         try:
             clean_text = MarkdownCleaner.clean_markdown(text)
-            speak_text = clean_text
-            if self._correct_words_pattern:
-                speak_text = self._correct_words_pattern.sub(lambda m: self.correct_words[m.group(0)], clean_text)
+            speak_text = self._speech_text(clean_text)
             self._display_text = clean_text
             try:
                 success = self._thread_loop().run_until_complete(self.text_to_speak(speak_text, is_last))
             finally:
                 self._display_text = None
             if success:
-                logger.bind(tag=TAG).info(f"语音生成成功: {len(original_text or '')} 字")
+                logger.bind(tag=TAG).info(f"语音生成成功: {original_text}")
             elif speak_text and speak_text.strip() and not (self.conn and self.conn.client_abort):
                 logger.bind(tag=TAG).warning("本段语音未完成，不记录为生成成功")
         except Exception as exc:
@@ -354,13 +471,19 @@ class TTSProvider(TTSProviderBase):
             if is_last:
                 self._process_before_stop_play_files()
             return True
-        # [ThinkSmart 2026-11-30 Claude] Mac 的合成连不上时，这一句改用备用合成（豆包），见 core/utils/mac_failover.py
+        t0 = time.monotonic()
+        if self._voice_lost(sid, slowly=True):   # [r141] 前面那句等了很久也没念出来：后面的不再等，直接出文字
+            self._show_text_only(display_text, sid)
+            if is_last:
+                self._process_before_stop_play_files()
+            return False
+        # [ThinkSmart 2026-11-30 Claude] Mac 的合成连不上时，这一句改用备用合成（豆包，再是内置声音），见 core/utils/mac_failover.py
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
         tried_backup = False
         if mac_failover.use_backup("tts"):
             tried_backup = True
-            done = await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus, finalize_on_fail=False)
+            done = await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus)
             if done or stopped():
                 return bool(done)
             # 备用这一句也没出声：再试一次 Mac（可能只是探测误判）
@@ -373,7 +496,8 @@ class TTSProvider(TTSProviderBase):
                     connect=min(5.0, self.tts_timeout), sock_connect=min(2.0, self.tts_timeout),
                     sock_read=self.tts_timeout)  # TCP 握手正常约 0.1-0.2 秒；偶发连不上时 2 秒就重试，不再干等 5 秒
                 session = await self._thread_session()
-                async with session.post(self.api_url, json=payload, timeout=timeout) as resp:
+                pending = self._take_preview(sid, payload)
+                async with (pending if pending is not None else session.post(self.api_url, json=payload, timeout=timeout)) as resp:
                     if resp.status != 200:
                         retryable = resp.status == 429 or resp.status >= 500
                         raise RuntimeError(f"HTTP {resp.status}")
@@ -512,7 +636,8 @@ class TTSProvider(TTSProviderBase):
                     f"收到PCM={received}字节, 已开始音频={audio_started}, 尝试={attempt+1}")
                 has_tts_bak = (not tried_backup) and mac_failover.has_backup("tts")
                 is_conn_down = isinstance(exc, aiohttp.ClientConnectionError) or (phase == "headers" and isinstance(exc, asyncio.TimeoutError))
-                if attempt == 0 and transient and not audio_started and not stopped() and not (has_tts_bak and is_conn_down):
+                once = is_conn_down and (tried_backup or self._voice_lost(sid))   # [r141] 这一轮已经知道连不上，后面每句只试一次
+                if attempt == 0 and transient and not audio_started and not stopped() and not (has_tts_bak and is_conn_down) and not once:
                     logger.bind(tag=TAG).warning("TTS瞬时故障且尚未发送音频，重试一次")
                     await asyncio.sleep(0.25)
                     continue
@@ -520,22 +645,61 @@ class TTSProvider(TTSProviderBase):
                 if not stopped():
                     mac_failover.mark_failed("tts", type(exc).__name__)
                     if not audio_started and not tried_backup:
-                        done = await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus, finalize_on_fail=True)
-                        if done is not None:
-                            return done
+                        if await self._speak_backup(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+                            return True
+                    # [r141] 哪边都没念出来（或者念到一半断了）：文字照样上屏，收尾时告诉屏幕
+                    self._show_text_only("" if audio_started else display_text, sid, time.monotonic() - t0)
                 # A failed non-final segment must not close the whole conversation.
                 if is_last and not stopped():
                     self._process_before_stop_play_files()
                 return False
         return False
 
-    async def _speak_backup(self, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus, finalize_on_fail=True):
-        """[ThinkSmart 2026-11-30 Claude] 用备用合成（豆包）说这一句，帧照常经 emit 送出。
-        没配备用返回 None（照旧走 Mac）；出声了返回 True；被打断或者也失败了返回 False。"""
+    async def _speak_builtin(self, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+        """[r141] 用内置声音（EdgeTTS，不用 Key）说这一句：没填豆包，或者豆包也没念出来时。
+        没有可用的返回 None；出声了返回 True；被打断或者也失败了返回 False。"""
+        from core.utils import mac_failover
+        if mac_failover.builtin_voice_cfg() is None:
+            return None
+        t0 = time.monotonic()
+        pcm = await mac_failover.builtin_tts_pcm(text, target_sr)
+        src_sr = mac_failover.tts_rate(target_sr)
+        if pcm and src_sr != target_sr:
+            pcm = self._resample_s16le_mono(pcm, src_sr, target_sr)
+        if not pcm or stopped():
+            return False
+        if is_opus and hasattr(self.opus_encoder, "reset_state"):
+            self.opus_encoder.reset_state()
+        whole = len(pcm) - len(pcm) % frame_bytes
+        for off in range(0, whole, frame_bytes):
+            if stopped():
+                return False
+            emit(pcm[off:off + frame_bytes])
+        if len(pcm) > whole:
+            emit(pcm[whole:], end_of_stream=True)
+        elif is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
+            emit(b"", end_of_stream=True)
+        logger.bind(tag=TAG).info(f"内置声音完成: {text} ({time.monotonic() - t0:.2f}s)")
+        if is_last:
+            self._process_before_stop_play_files()
+        return True
+
+    async def _speak_backup(self, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+        """[ThinkSmart 2026-11-30 Claude] 用备用合成说这一句，帧照常经 emit 送出：先豆包，再内置声音（r141）。
+        没有备用返回 None（照旧走 Mac）；出声了返回 True；被打断或者也失败了返回 False（收尾由调用的地方做）。"""
         from core.utils import mac_failover
         cfg = mac_failover.backup_cfg("tts")
-        if cfg is None:
-            return None
+        done = None
+        if cfg is not None:
+            done = await self._speak_doubao(cfg, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus)
+        if not done and not stopped():
+            builtin = await self._speak_builtin(text, is_last, emit, stopped, frame_bytes, target_sr, is_opus)
+            done = done if builtin is None else builtin
+        return done
+
+    async def _speak_doubao(self, cfg, text, is_last, emit, stopped, frame_bytes, target_sr, is_opus):
+        """豆包说这一句：出声了返回 True，被打断或者没出声返回 False。"""
+        from core.utils import mac_failover
         src_sr = mac_failover.tts_rate(target_sr)
         buf, odd_rem, emitted = bytearray(), b"", False
         if is_opus and hasattr(self.opus_encoder, "reset_state"):
@@ -572,22 +736,16 @@ class TTSProvider(TTSProviderBase):
             elif emitted and is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
                 emit(b"", end_of_stream=True)
         except Exception as e:
-            logger.bind(tag=TAG).warning(f"备用合成（豆包）失败: {type(e).__name__}")
+            logger.bind(tag=TAG).warning(f"备用合成（豆包）失败: {type(e).__name__} {str(e)[:120]}")
             if emitted and not stopped():
                 even = len(buf) & ~1
                 if even:
                     emit(bytes(buf[:even]), end_of_stream=True)
                 elif is_opus and len(getattr(self.opus_encoder, "buffer", ())) > 0:
                     emit(b"", end_of_stream=True)
-            if not emitted:
-                if finalize_on_fail and is_last and not stopped():
-                    self._process_before_stop_play_files()
-                return False
         if not emitted:
-            if finalize_on_fail and is_last and not stopped():
-                self._process_before_stop_play_files()
             return False
-        logger.bind(tag=TAG).info(f"备用合成（豆包）完成: {len(text or '')} 字 ({time.monotonic() - t0:.2f}s)")
+        logger.bind(tag=TAG).info(f"备用合成（豆包）完成: {text} ({time.monotonic() - t0:.2f}s)")
         if is_last:
             self._process_before_stop_play_files()
         return True
@@ -625,7 +783,7 @@ class TTSProvider(TTSProviderBase):
         cached = tts_phrase_cache.get(k)
         if cached is not None:
             return cached
-        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包）；备用的声音不进缓存
+        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包，再是内置声音）；备用的声音不进缓存
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
         tried_backup = False
@@ -730,7 +888,7 @@ class TTSProvider(TTSProviderBase):
 
         payload = {"text": text, "character": self.voice}
 
-        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包）
+        # [ThinkSmart 2026-11-30 Claude] Mac 连不上时用备用合成（豆包，再是内置声音）
         from core.utils import mac_failover
         mac_failover.register_primary("tts", self.api_url)
         tried_backup = False
@@ -748,7 +906,12 @@ class TTSProvider(TTSProviderBase):
                 resp_ct = str(response.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 bad_ct = resp_ct.startswith("text/") or any(t in resp_ct for t in ("json", "html", "xml"))
                 if response.status_code != 200 or bad_ct:
-                    logger.bind(tag=TAG).error(f"TTS请求失败: HTTP {response.status_code}, 响应类型异常={bad_ct}")
+                    err_preview = ""
+                    if hasattr(response, "iter_content"):
+                        err_preview = next(response.iter_content(chunk_size=512), b"").decode("utf-8", errors="replace")[:200]
+                    else:
+                        err_preview = (response.text or "")[:200]
+                    logger.bind(tag=TAG).error(f"TTS请求失败: {response.status_code}, {resp_ct}, {err_preview}")
                     if bad_ct:
                         mac_failover.mark_failed("tts", "BAD_CTYPE")
                     elif response.status_code >= 500 or response.status_code in (401, 403, 404, 408, 429):
@@ -767,7 +930,7 @@ class TTSProvider(TTSProviderBase):
                     raw_pcm = bytes(pcm_buf)
                 else:
                     raw_pcm = response.content or b""
-                logger.bind(tag=TAG).info(f"TTS请求成功: {len(text or '')} 字, 耗时: {time.time() - start_time:.3f}秒")
+                logger.bind(tag=TAG).info(f"TTS请求成功: {text}, 耗时: {time.time() - start_time:.3f}秒")
 
                 # 使用独立临时opus编码器处理PCM数据，兼容 RIFF WAV 返回与非 24kHz 采样率
                 opus_datas = []
@@ -814,7 +977,7 @@ class TTSProvider(TTSProviderBase):
             return []
 
     def _backup_opus_frames(self, text: str) -> list:
-        """[ThinkSmart 2026-11-30 Claude] to_tts 的备用：豆包合成后用独立编码器编成 Opus 帧。"""
+        """[ThinkSmart 2026-11-30 Claude] to_tts 的备用：合成后用独立编码器编成 Opus 帧。"""
         _local.last_to_tts_backup = True
         target_sr = int(getattr(getattr(self, "conn", None), "sample_rate", 24000) or 24000)
         pcm_data = self._backup_pcm(text, target_sr)

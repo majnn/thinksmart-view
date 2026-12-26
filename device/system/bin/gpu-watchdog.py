@@ -22,7 +22,7 @@ from types import SimpleNamespace
 FAULT = re.compile(r'hangcheck recover|gpu fault|opcode error|preemption timed out')
 SETTLE = 5        # seconds: let the GPU recover and the burst of fault messages end
 MIN_GAP = 60      # seconds between restarts, so a fault loop can't keep the screen restarting
-KIOSK = '^/usr/bin/python3( -B)? /usr/local/bin/thinksmart-kiosk.py'
+KIOSK = '^/usr/bin/python3( -B)?( /usr/local/bin/thinksmart_run.py)? /usr/local/bin/thinksmart-kiosk.py'
 OVERLAY_FLAGS = ('/run/user/1000/uxplay-mirroring-active', '/run/user/1000/intercom-call-active')
 
 

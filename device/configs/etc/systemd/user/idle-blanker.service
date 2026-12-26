@@ -6,7 +6,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 -B /usr/local/bin/idle-blanker.py
+ExecStart=/usr/bin/python3 -B /usr/local/bin/thinksmart_run.py /usr/local/bin/idle-blanker.py
 Restart=always
 RestartSec=3
 TimeoutStopSec=5

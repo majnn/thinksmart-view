@@ -554,31 +554,114 @@ $('orientSeg').addEventListener('click', e => {
 });
 addEventListener('ts-ui-sync', renderBright);
 
-/* ---- settings: screensaver (two-stage with screen-off) ----
-   svSwitch is the main switch: it only sends `enabled`. The look (大时钟 / 翻页时钟 / 纯黑) is svStyleSeg's alone. */
+/* Screen power and saver have separate rules, both relative to the last input. */
+const _pad2 = n => String(n).padStart(2, '0');
+const idlePeriod = s => s.scheduled ? s.start + ' 至 ' + (s.end < s.start ? '次日 ' : '') + s.end : '全天';
+function closeIdleEditor(p) {
+  $(p+'Editor').hidden = true;
+  $(p+'Edit').setAttribute('aria-expanded', 'false');
+}
+function renderIdleWindow(p, s) {
+  const sw = $(p+'Schedule');
+  sw.setAttribute('aria-checked', String(s.scheduled));
+  sw.disabled = !s.enabled;
+  $(p+'ScheduleRow').classList.toggle('off', !s.enabled);
+  $(p+'ScheduleNote').textContent = !s.enabled ? '已停用，保留时段设置' : s.scheduled ? '按设备当地时间生效' : '全天生效';
+  $(p+'Window').hidden = !s.enabled || !s.scheduled;
+  if ($(p+'Window').hidden) closeIdleEditor(p);
+  $(p+'Start').textContent = s.start;
+  $(p+'End').textContent = (s.end < s.start ? '次日 ' : '') + s.end;
+}
+function bindIdleWindow(p, get, save) {
+  const box = $(p+'Editor');
+  $(p+'Schedule').addEventListener('click', () => save({ scheduled: !get().scheduled }));
+  $(p+'Edit').addEventListener('click', () => {
+    if (!box.hidden) return closeIdleEditor(p);
+    closeIdleEditor(p === 'sv' ? 'off' : 'sv');
+    const s = get(), digits = (s.start + ':' + s.end).split(':').map(Number);
+    const cols = ['开始时', '开始分', '结束时', '结束分'].map((name, i) =>
+      '<div><span>'+name+'</span><button type="button" data-i="'+i+'" data-step="1" aria-label="增加'+name+'">＋</button>'+
+      '<b></b><button type="button" data-i="'+i+'" data-step="-1" aria-label="减少'+name+'">−</button></div>');
+    cols.splice(2, 0, '<span>至</span>');
+    box.innerHTML = '<div class="idle-numbers">'+cols.join('')+'</div><div class="idle-actions"><small aria-live="polite"></small>'+
+      '<button type="button" class="bt">取消</button><button type="button" class="bt solid">保存时段</button></div>';
+    const [cancel, ok] = box.querySelectorAll('.idle-actions button');
+    const values = () => ({start: _pad2(digits[0])+':'+_pad2(digits[1]), end: _pad2(digits[2])+':'+_pad2(digits[3])});
+    function refresh() {
+      box.querySelectorAll('b').forEach((b,i)=>{ b.textContent = _pad2(digits[i]); });
+      const { start, end } = values();
+      ok.disabled = start === end;
+      box.querySelector('small').textContent = ok.disabled ? '开始和结束不能相同' : (end < start ? '次日结束' : '当天结束');
+    }
+    for (const b of box.querySelectorAll('[data-step]')) {
+      const i = Number(b.dataset.i), size = i % 2 ? 60 : 24;
+      const step = () => { digits[i] = (digits[i]+Number(b.dataset.step)+size)%size; refresh(); };
+      let repeat, repeated = false;
+      const stop = () => clearTimeout(repeat);
+      b.onpointerdown = e => {
+        repeated = false;
+        b.setPointerCapture(e.pointerId);
+        const more = () => {
+          if (box.hidden || !b.isConnected || !b.hasPointerCapture(e.pointerId)) return;
+          repeated = true; step(); repeat = setTimeout(more, 115);
+        };
+        repeat = setTimeout(more, 480);
+      };
+      b.onpointerup = b.onlostpointercapture = b.onpointercancel = stop;
+      b.onclick = e => { if (!repeated || !e.detail) step(); };
+    }
+    cancel.onclick = () => closeIdleEditor(p);
+    ok.onclick = () => {
+      if (ok.disabled) return;
+      const edit = values(), latest = get();
+      for (const k of ['start','end']) if (edit[k] === s[k]) delete edit[k];
+      if ((edit.start ?? latest.start) === (edit.end ?? latest.end)) {
+        toast('时段已更新，开始和结束不能相同', 'error'); return;
+      }
+      if (Object.keys(edit).length) save(edit);
+      closeIdleEditor(p);
+    };
+    refresh();
+    box.hidden = false;
+    $(p+'Edit').setAttribute('aria-expanded','true');
+    box.scrollIntoView({block:'nearest'});
+  });
+}
+const saverLevel = value => {
+  $('svLevel').value = value;
+  setBarPos($('svLevel'),value);
+  $('svLevelVal').textContent = value + '%';
+};
 const svEdit = {};
 function svSetting() {
-  return Object.assign({ enabled: true, minutes: 2, style: 'flip', night_skip: true }, ui.status.screensaver || {}, svEdit);
+  return Object.assign({ enabled: true, minutes: 2, style: 'flip', scheduled:false, start:'06:30', end:'23:00', brightness_mode:'style', brightness:20 }, ui.status.screensaver || {}, svEdit);
 }
 let _lastSvSig = '';
 function renderScreensaver() {
   const s = svSetting();
-  const sig = `${s.enabled?1:0}|${s.minutes}|${s.style}|${s.night_skip?1:0}`;
+  const sig = JSON.stringify(s);
   if (sig === _lastSvSig) return;
   _lastSvSig = sig;
   $('svSwitch').setAttribute('aria-checked', String(!!s.enabled));
   $('svStyleRow').classList.toggle('off', !s.enabled);
   $('svMinutesRow').classList.toggle('off', !s.enabled);
   $('svMinutes').classList.toggle('off', !s.enabled);
-  $('svNightRow').classList.toggle('off', !s.enabled);
+  $('svLightRow').classList.toggle('off', !s.enabled);
   $('svPreviewBtn').disabled = !s.enabled;
   for (const b of $('svStyleSeg').children) b.classList.toggle('on', b.dataset.svStyle === s.style);
   for (const b of $('svMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
-  $('svNightSwitch').setAttribute('aria-checked', String(!!s.night_skip));
-  $('svNightSwitch').disabled = !s.enabled;
-  $('svNote').textContent = s.enabled
-    ? (s.style === 'black' ? `${s.minutes} 分钟无操作进入纯黑屏保并同步熄屏` : `${s.minutes} 分钟无操作进入${s.style === 'classic' ? '大时钟' : (s.style === 'photo' ? '电子相框' : '翻页时钟')}`)
-    : '已关闭，无操作将按下方设置直接熄屏';
+  renderIdleWindow('sv', s);
+  for (const b of $('svLightMode').children) {
+    b.classList.toggle('on', b.dataset.mode === s.brightness_mode);
+    b.disabled = !s.enabled;
+  }
+  $('svLevelBar').hidden = s.brightness_mode !== 'custom';
+  $('svLevel').disabled = !s.enabled;
+  $('svLightNote').textContent = s.brightness_mode === 'style' ? '时钟和纯黑用最低亮度，电子相框跟随系统' :
+    s.brightness_mode === 'system' ? '与桌面保持一致' : '只在屏保期间使用，不改变桌面亮度';
+  saverLevel(s.brightness);
+  const label = {classic:'大时钟',flip:'翻页时钟',black:'纯黑',photo:'电子相框'}[s.style] || '翻页时钟';
+  $('svNote').textContent = s.enabled ? idlePeriod(s) + ' · 空闲 '+s.minutes+' 分钟后显示'+label : '已关闭，保留样式和时间';
 }
 async function sendScreensaver(changes) {
   Object.assign(svEdit, changes);
@@ -591,7 +674,10 @@ async function sendScreensaver(changes) {
       body: JSON.stringify(changes),
     })).json();
     if (r.ok === false) toast(r.error || '没保存上', 'error');
-    else if (r.screensaver) ui.status.screensaver = r.screensaver;
+    else if (r.screensaver) {
+      ui.status.screensaver = r.screensaver;
+      if (r.pending) toast('已保存，正在重试同步到屏幕');
+    }
   } catch (e) {
     toast('没保存上：客户端没有响应', 'error');
   }
@@ -600,7 +686,10 @@ async function sendScreensaver(changes) {
   renderScreenOff();
 }
 $('svSwitch').addEventListener('click', () => sendScreensaver({ enabled: !svSetting().enabled }));
-$('svNightSwitch').addEventListener('click', () => sendScreensaver({ night_skip: !svSetting().night_skip }));
+bindIdleWindow('sv', svSetting, sendScreensaver);
+for (const b of $('svLightMode').children) b.addEventListener('click', () => sendScreensaver({brightness_mode:b.dataset.mode}));
+bindSmartSlider($('svLevel'), saverLevel, brightness => sendScreensaver({brightness}));
+$('svLevel').addEventListener('change', e => sendScreensaver({brightness:Number(e.target.value)}));
 $('svStyleSeg').addEventListener('click', e => {
   const t = elTarget(e), b = t && t.closest && t.closest('button[data-sv-style]');
   if (!b || !svSetting().enabled) return;
@@ -638,25 +727,44 @@ $('svPreviewBtn').addEventListener('click', async () => {
 /* ---- settings: auto screen-off (the client hints the system's screen blanker) ---- */
 const offEdit = {};   // a change on its way
 function offSetting() {
-  return Object.assign({ enabled: true, minutes: 5 }, ui.status.screen_off || {}, offEdit);
+  return Object.assign({ enabled: true, minutes: 5, scheduled:false, start:'23:00', end:'06:30', wake_at_end:true }, ui.status.screen_off || {}, offEdit);
 }
 let _lastOffSig = '';
+function idleTimingNote(sv, off) {
+  if (!off.enabled) return sv.enabled ?
+    (sv.style === 'black' ? '纯黑屏保仍有背光。若要关闭背光，请开启自动息屏。' :
+      '只显示屏保，不会自动息屏。') : '两项都已关闭，空闲时保留当前画面。';
+  if ([sv, off].some(s => s.enabled && s.scheduled && (!s.start || !s.end || s.start === s.end)))
+    return '请检查时段，开始和结束时间不能相同。';
+  if (!sv.enabled) {
+    if (!off.scheduled) return '空闲后直接息屏，轻触屏幕即可唤醒。';
+    return '到 ' + off.start + ' 时，若已空闲满 ' + off.minutes + ' 分钟，会立即息屏。' +
+      (off.wake_at_end ? '手动关屏不会定时亮起。' : '时段结束后保持息屏。');
+  }
+  const covers = (s, t) => s.start < s.end ? s.start <= t && t < s.end : s.start <= t || t < s.end;
+  if (sv.scheduled && off.scheduled && !covers(sv, off.start) && !covers(off, sv.start))
+    return '两个时段不重叠。空闲时间从最后一次操作算起，切换时段不重新计时。';
+  const when = sv.scheduled || off.scheduled ? '两个时段重叠时，' : '';
+  if (off.minutes <= sv.minutes) return when + '空闲满 ' + off.minutes + ' 分钟直接息屏，跳过屏保。';
+  return when + '从最后一次操作算起，满 ' + sv.minutes + ' 分钟显示屏保，满 ' + off.minutes + ' 分钟息屏。';
+}
 function renderScreenOff() {
   const s = offSetting();
   const sv = svSetting();
-  const svOn = !!sv.enabled;
-  const svBlack = svOn && sv.style === 'black';
-  const sig = `${s.enabled?1:0}|${s.minutes}|${svOn?1:0}|${svBlack?1:0}`;
+  const sig = JSON.stringify([s, sv]);
   if (sig === _lastOffSig) return;
   _lastOffSig = sig;
   $('offSwitch').setAttribute('aria-checked', String(s.enabled));
-  $('offMinutes').classList.toggle('off', !s.enabled);
-  for (const b of $('offMinutes').children) b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
-  $('offNote').textContent = svBlack
-    ? '当前为纯黑屏保，进入屏保即同步熄屏（无亮光）'
-    : svOn
-      ? (s.enabled ? `进入屏保后再过 ${s.minutes} 分钟自动熄屏` : '屏保会一直亮着，不自动熄屏')
-      : (s.enabled ? `${s.minutes} 分钟没人碰、也没在对话就熄屏` : '屏幕一直亮着');
+  $('offMinutesRow').classList.toggle('off', !s.enabled);
+  for (const b of $('offMinutes').children) {
+    b.classList.toggle('on', Number(b.dataset.m) === s.minutes);
+    b.disabled = !s.enabled;
+  }
+  renderIdleWindow('off', s);
+  $('offWakeRow').hidden = !s.enabled || !s.scheduled;
+  $('offWake').setAttribute('aria-checked', String(s.wake_at_end));
+  $('offNote').textContent = s.enabled ? idlePeriod(s)+' · 空闲 '+s.minutes+' 分钟后息屏' : '已关闭，空闲时保持亮屏';
+  $('idleSummary').textContent = idleTimingNote(sv, s) + '音乐继续播放。';
 }
 async function sendScreenOff(changes) {
   Object.assign(offEdit, changes);
@@ -665,12 +773,18 @@ async function sendScreenOff(changes) {
     const r = await (await fetch('/api/screen-off', { method: 'POST', headers: { 'Content-Type': 'application/json' },
                                                       body: JSON.stringify(changes) })).json();
     if (r.ok === false) toast(r.error || '没保存上', 'error');
+    else if (r.screen_off) {
+      ui.status.screen_off = r.screen_off;
+      if (r.pending) toast('已保存，正在重试同步到屏幕');
+    }
   } catch (e) {
     toast('没保存上：客户端没有响应', 'error');
   }
   for (const k in changes) if (offEdit[k] === changes[k]) delete offEdit[k];
   renderScreenOff();
 }
+bindIdleWindow('off', offSetting, sendScreenOff);
+$('offWake').addEventListener('click', () => sendScreenOff({wake_at_end: !offSetting().wake_at_end}));
 $('offSwitch').addEventListener('click', () => sendScreenOff({ enabled: !offSetting().enabled }));
 for (const b of $('offMinutes').children) b.addEventListener('click', () => sendScreenOff({ minutes: Number(b.dataset.m) }));
 
@@ -869,6 +983,8 @@ function showSection(name) {
   if (!activeNav) return;
   if (name !== 'chat') cancelMicHold();
   setSection = name;
+  closeIdleEditor('sv');
+  closeIdleEditor('off');
   stopSheetScroll(true);
   blurSheetInput();
   for (const b of $('setNav').children) b.classList.toggle('on', b === activeNav);
@@ -1079,6 +1195,7 @@ function closeWifi() {
   syncSheetOpenClass();
   renderWifiCard();
   renderIp();
+  renderNets();
   if (!wifi.nets.length || Date.now() - wifiLastScanAt > 25000) wifiScan();
 }
 function wifiPane(id) {
@@ -1107,12 +1224,10 @@ async function wifiScan() {
   $('wScan').classList.add('spin');
   $('netWifiScanBtn').disabled = true;
   $('netWifiScanBtn').textContent = '搜索中…';
-  if (!wifi.nets.length) {
-    $('wNets').innerHTML = '<div class="w-empty">正在搜索附近的 Wi-Fi…</div>';
-    $('netWifiList').innerHTML = '<div class="w-empty">正在搜索附近的 Wi-Fi…</div>';
-  }
+  renderNets();
   try {
     const r = await shellCall('scan');
+    wifiScanBusy = false;
     if (r.ok) wifiLastScanAt = Date.now();
     wifi.nets = r.ok ? r.networks : [];
     renderNets(r.ok ? '' : '搜索失败，点刷新再试');
@@ -1130,11 +1245,14 @@ function bars(signal) {
 }
 const LOCK = '<svg class="w-lock" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>';
 function renderNets(error) {
-  $('netWifiCount').textContent = error ? '搜索失败' : !wifi.nets.length ? '暂未发现可用网络' : `附近共 ${wifi.nets.length} 个可用网络`;
+  // 搜完之前手上只有正连着的那一个，别当成搜到的总数
+  $('netWifiCount').textContent = error ? '搜索失败' : wifiScanBusy ? '正在搜索附近的网络…'
+    : !wifi.nets.length ? '暂未发现可用网络' : `附近共 ${wifi.nets.length} 个可用网络`;
   const html = (error || !wifi.nets.length)
-    ? `<div class="w-empty">${esc(error || '附近没有搜到 Wi-Fi，可点「手动添加」输入名称和密码')}</div>`
+    ? `<div class="w-empty">${esc(error || (wifiScanBusy ? '正在搜索附近的 Wi-Fi…' : '附近没有搜到 Wi-Fi，可点「手动添加」输入名称和密码'))}</div>`
     : wifi.nets.map((n, i) =>
         `<button type="button" class="w-net${n.active ? ' cur' : ''}" data-i="${i}">${bars(n.signal)}<span class="name">${esc(n.ssid)}</span>` +
+        (n.band ? `<span class="band">${esc(n.band)}</span>` : '') +
         (n.active ? '<span class="meta">已连接</span>' : n.saved ? '<span class="meta saved">已保存</span>' : '<span class="meta saved">选我连接</span>') +
         (n.secure ? LOCK : '') + '</button>').join('');
   $('wNets').innerHTML = html;
@@ -1259,6 +1377,7 @@ async function wifiConnect() {
       return Object.assign({}, n, { active: n.ssid === targetSsid, saved: n.ssid === targetSsid ? true : n.saved });
     });
     if (!found) wifi.nets.unshift({ ssid: targetSsid, signal: 80, secure: t.secure, active: true, saved: true });
+    renderNets();   // 列表按序号点选，也写着哪个「已连接」：数据变了就要马上重画
     renderWifiCard();
     renderIp();
     clearWifiPaneTimer();
@@ -1315,6 +1434,7 @@ async function wifiForget() {
   wifiMsg(`已忘记 ${ssid}，下次连接需要重新输入密码`, 'ok');
   renderJoin();
   wifi.nets = wifi.nets.map(n => n.ssid === ssid ? Object.assign({}, n, { saved: false, active: false }) : n);
+  renderNets();
   renderWifiCard();
   renderIp();
   clearWifiPaneTimer();

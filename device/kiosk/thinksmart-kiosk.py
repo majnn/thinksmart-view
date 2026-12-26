@@ -289,6 +289,13 @@ def wifi_status(_msg, _progress):
     return dict(res)
 
 
+def wifi_band(freq):
+    """'5200 MHz' -> '5G' (Claude r141: one name often stands for a 2.4G and a 5G network)"""
+    num = freq.split()[0] if freq.split() else ''
+    mhz = int(num) if num.isdigit() else 0
+    return '' if not mhz else '2.4G' if mhz < 3000 else '5G' if mhz < 5925 else '6G'
+
+
 def wifi_scan(_msg, _progress):
     rescan = 'no' if isinstance(_msg, dict) and _msg.get('rescan') is False else 'yes'
     use_memo = (nmcli.__code__ is _ORIG_NMCLI_CODE) if '_ORIG_NMCLI_CODE' in globals() else False
@@ -300,13 +307,16 @@ def wifi_scan(_msg, _progress):
         if use_memo and _WIFI_SCAN_MEMO['res'] is not None and (now_m - _WIFI_SCAN_MEMO['at']) < (3.0 if rescan == 'no' else 2.0):
             return {'ok': True, 'networks': [dict(x) for x in _WIFI_SCAN_MEMO['res']]}
         try:
-            out = nmcli('-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'dev', 'wifi', 'list', '--rescan', rescan,
-                        timeout=8 if rescan == 'no' else 25).stdout
+            r = nmcli('-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY,FREQ', 'dev', 'wifi', 'list', '--rescan', rescan,
+                      timeout=8 if rescan == 'no' else 25)
+            if r.returncode:
+                return {'ok': False}
             saved = wifi_profiles()
         except (OSError, subprocess.SubprocessError):
             return {'ok': False}
         best = {}  # one entry per SSID: the connected one, else the strongest access point
-        for line in out.splitlines():
+        bands = {}
+        for line in r.stdout.splitlines():
             f = nmcli_fields(line)
             if len(f) < 4:
                 continue
@@ -315,9 +325,12 @@ def wifi_scan(_msg, _progress):
                 continue
             n = {'ssid': ssid, 'signal': int(f[2]) if f[2].isdigit() else 0, 'secure': f[3] not in ('', '--'),
                  'active': f[0] == '*', 'saved': ssid in saved}
+            bands.setdefault(ssid, set()).add(wifi_band(f[4]) if len(f) > 4 else '')
             old = best.get(n['ssid'])
             if old is None or n['active'] or (not old['active'] and n['signal'] > old['signal']):
                 best[n['ssid']] = n
+        for ssid, n in best.items():
+            n['band'] = '/'.join(sorted(bands[ssid] - {''}))
         nets = sorted(best.values(), key=lambda n: (not n['active'], not n['saved'], -n['signal']))
         if use_memo:
             _WIFI_SCAN_MEMO.update(at=time.monotonic(), res=nets)
@@ -1931,6 +1944,9 @@ def main():
             print(f'<4>thinksmart-kiosk: hung_watchdog_tick error: {type(exc).__name__}', flush=True)
         return True
 
+    # Started while the screen is dark (an update at night): idle-blanker stops the web process 2 s later and
+    # the home page would stay half loaded until the first touch. Ask for the same 45 s as the night recycle.
+    _write_recycle_flag(os.environ.get('XDG_RUNTIME_DIR') or '/run/user/%d' % os.getuid(), 0, 0, seconds=45.0)
     reload()
     selfcheck.start()
     GLib.timeout_add_seconds(NIGHT_RECYCLE_CHECK_SECONDS, night_recycle_tick)

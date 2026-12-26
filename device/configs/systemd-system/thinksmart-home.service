@@ -7,7 +7,8 @@ StartLimitIntervalSec=0
 [Service]
 User=ubuntu
 Group=ubuntu
-ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-home.py
+ExecStartPre=+-/usr/bin/python3 -I -S -B /usr/local/bin/thinksmart_run.py --prepare /usr/local/bin/thinksmart-home.py
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-home.py
 Environment=PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 MALLOC_ARENA_MAX=2 XDG_RUNTIME_DIR=/run/user/1000
 StateDirectory=thinksmart-home
 StateDirectoryMode=0700

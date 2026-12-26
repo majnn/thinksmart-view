@@ -539,11 +539,12 @@ MUSIC_TOOLS = [
     },
     {
         'name': 'self.music.control',
-        'description': '控制播放：pause/resume/stop/next/prev/single/loop/shuffle/fav/unfav/status/open_ui/open_radio（回主页用 self.screen.navigate page="home"）。',
+        'description': '控制播放：pause/resume/stop/next/prev/single/loop/shuffle/fav/unfav/status/open_ui/open_radio；restart 正在放的从头放；forward 快进、rewind 快退、seek 跳到某处，都用 seconds（回主页用 self.screen.navigate page="home"）。',
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'action': {'type': 'string', 'enum': ['pause', 'resume', 'stop', 'next', 'prev', 'single', 'loop', 'shuffle', 'fav', 'unfav', 'status', 'open_ui', 'open_radio']},
+                'action': {'type': 'string', 'enum': ['pause', 'resume', 'stop', 'next', 'prev', 'single', 'loop', 'shuffle', 'fav', 'unfav', 'status', 'open_ui', 'open_radio', 'restart', 'forward', 'rewind', 'seek']},
+                'seconds': {'type': 'integer', 'description': '快进、快退多少秒（没说就不填），或 seek 到第几秒'},
             },
             'required': ['action'],
         },
@@ -618,26 +619,27 @@ MUSIC_TOOLS = [
             'properties': {
                 'action': {'type': 'string', 'enum': ['send', 'read']},
                 'text': {'type': 'string', 'description': '留言内容（<=200字）'},
-                'from': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '留言人'},
+                'from': {'type': 'string', 'maxLength': 8, 'description': '留言人，填写留言板上的称呼，不确定时留空'},
             },
             'required': ['action'],
         },
     },
     {
         'name': 'self.home.reminder',
-        'description': '主页日常定时提醒（弹出并朗读）：add 新增、list 查询、cancel 按 keyword 取消。时间传 day+time 或 in_minutes；重复传 repeat（daily/workdays按法定调休/weekly+weekdays）；起床大响铃用闹钟。',
+        'description': '主页日常定时提醒（弹出并朗读，一年内都能设）：add 新增、list 查询、cancel 按 keyword 取消。时间传 day+time 或 in_minutes；重复传 repeat（daily/workdays按法定调休/weekly+weekdays/monthly+month_day）；起床大响铃用闹钟。',
         'inputSchema': {
             'type': 'object',
             'properties': {
                 'action': {'type': 'string', 'enum': ['add', 'list', 'cancel']},
                 'text': {'type': 'string', 'description': '提醒内容'},
-                'who': {'type': 'string', 'enum': ['爸爸', '妈妈', '萌萌', '朵朵'], 'description': '提醒对象'},
+                'who': {'type': 'string', 'maxLength': 8, 'description': '提醒对象，填写留言板上的称呼，不确定时留空'},
                 'day': {'type': 'string', 'description': 'today/tomorrow/后天 或 YYYY-MM-DD'},
                 'time': {'type': 'string', 'description': '24小时制 HH:MM'},
                 'in_minutes': {'type': 'integer', 'description': '几分钟后'},
-                'keyword': {'type': 'string', 'description': '取消关键词'},
-                'repeat': {'type': 'string', 'enum': ['once', 'daily', 'workdays', 'weekly'], 'description': 'once/daily/workdays(按调休)/weekly'},
+                'keyword': {'type': 'string', 'description': '取消哪个：内容、对象或时间（如 8点）；全部取消填 全部'},
+                'repeat': {'type': 'string', 'enum': ['once', 'daily', 'workdays', 'weekly', 'monthly'], 'description': 'once/daily/workdays(按调休)/weekly/monthly'},
                 'weekdays': {'type': 'string', 'description': 'weekly 时填星期几如 一三五'},
+                'month_day': {'type': 'integer', 'description': 'monthly 时填几号'},
             },
             'required': ['action'],
         },
@@ -950,6 +952,12 @@ def _post_home_tool(body: dict) -> str:
     return str(data.get('text') or ('好的' if data.get('ok') else '没有办成'))
 
 
+def _board_name(value) -> str:
+    # Home validates membership against its current list when storing the message.
+    name = value.strip() if isinstance(value, str) else ''
+    return name if len(name) <= 8 else ''
+
+
 def _call_home_message(args_: dict) -> str:
     act = str(args_.get('action') or 'send').strip().lower()
     if act in ('read', 'list', 'check', '读', '读留言', '查看'):
@@ -957,7 +965,7 @@ def _call_home_message(args_: dict) -> str:
     text = str(args_.get('text') or '').strip()
     if not text:
         raise ValueError('留言内容是空的')
-    who = args_.get('from') if args_.get('from') in _FAMILY else ''
+    who = _board_name(args_.get('from'))
     return _post_home_tool({'action': 'send', 'text': text[:200], 'from': who})
 
 
@@ -968,15 +976,22 @@ def _call_home_reminder(args_: dict) -> str:
     if act in ('cancel', 'delete', 'remove', '取消', '删除'):
         return _post_home_tool({'action': 'cancel', 'keyword': str(args_.get('keyword') or args_.get('text') or '').strip()[:20]})
     body = {'action': 'remind', 'text': str(args_.get('text') or '').strip()[:200],
-            'who': args_.get('who') if args_.get('who') in _FAMILY else ''}
+            'who': _board_name(args_.get('who'))}
     for k in ('day', 'time', 'at'):
         if isinstance(args_.get(k), str) and args_[k].strip():
             body[k] = args_[k].strip()[:20]
     if args_.get('in_minutes') is not None and not isinstance(args_.get('in_minutes'), bool):
         body['in_minutes'] = args_['in_minutes']
-    if args_.get('repeat') in ('daily', 'workdays', 'weekly'):
+    if args_.get('repeat') in ('daily', 'workdays', 'weekly', 'monthly'):
         body['repeat'] = args_['repeat']
-        if isinstance(args_.get('weekdays'), str) and args_['weekdays'].strip():
+        if body['repeat'] == 'monthly':
+            try:
+                md = int(args_.get('month_day'))
+            except (TypeError, ValueError, OverflowError):
+                md = 0
+            if 1 <= md <= 31 and args_.get('month_day') is not True:
+                body['weekdays'] = [md]
+        elif isinstance(args_.get('weekdays'), str) and args_['weekdays'].strip():
             body['weekdays'] = args_['weekdays'].strip()[:20]
     if not body['text']:
         raise ValueError('要提醒什么事没听清')
@@ -1453,7 +1468,9 @@ def _call_music_fav_or_status(act: str) -> str:
             return json.dumps({'ok': True, 'playing': False, 'message': '当前没有正在播放的歌曲'}, ensure_ascii=False)
         state_lbl = '正在播放' if st.get('playing') else ('已暂停' if st.get('paused') else '当前曲目')
         who = f'{singer}的《{title}》' if singer else f'《{title}》'
-        return json.dumps({'ok': True, 'playing': bool(st.get('playing')), 'paused': bool(st.get('paused')), 'track': trk, 'message': f'{state_lbl}：{who}'}, ensure_ascii=False)
+        why = str(trk.get('problem') or '').strip()[:60]
+        return json.dumps({'ok': True, 'playing': bool(st.get('playing')), 'paused': bool(st.get('paused')), 'track': trk,
+                           'message': f'{state_lbl}：{who}' + (f'。{why}' if why else '')}, ensure_ascii=False)
     if mid.startswith('smb:'):
         return json.dumps({'ok': False, 'error': '共享文件夹里的歌不能收藏'}, ensure_ascii=False)
     if not re.fullmatch(r'(?:ncm:[0-9]{1,20}|(?:sub|fn):[A-Za-z0-9_.:@-]{1,180})', mid):
@@ -1588,7 +1605,10 @@ async def dispatch_ecosystem_tool(name: str, args_: dict) -> str:
         return await loop.run_in_executor(None, _call_music_fav_or_status, 'unfav')
     if act_arg in ('status', 'now_playing', 'current'):
         return await loop.run_in_executor(None, _call_music_fav_or_status, 'status')
-    return await loop.run_in_executor(None, _call_qqmusic_api, '/api/music/control', {'action': act_arg})
+    body = {'action': act_arg}
+    if act_arg in ('forward', 'rewind', 'seek') and args_.get('seconds') is not None:
+        body['seconds'] = args_['seconds']
+    return await loop.run_in_executor(None, _call_qqmusic_api, '/api/music/control', body)
 
 
 def _install_mcp_hook(mcp_mod) -> None:

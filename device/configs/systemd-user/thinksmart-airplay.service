@@ -7,7 +7,7 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 Environment=PYTHONDONTWRITEBYTECODE=1
-ExecStart=/usr/bin/python3 -B -u /usr/local/bin/thinksmart-airplay.py
+ExecStart=/usr/bin/python3 -B -u /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-airplay.py
 Restart=always
 RestartSec=3
 OOMScoreAdjust=250

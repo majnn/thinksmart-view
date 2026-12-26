@@ -13,8 +13,12 @@ sounds) is also what echo cancellation subtracts. Background sound (a phone play
 Bluetooth, bt.py) is added to it in the same callback, with its own gain (lowered during a
 conversation): the canceller subtracts it too, so the wake word still works while music plays.
 
-If PipeWire restarts, the streams stop (or hang) and their callbacks no longer run while the process
-lives on: no wake word ever again. stalled() notices it and the client exits for systemd to restart it.
+PipeWire's ALSA plugin wakes PortAudio's thread of each stream through an eventfd. Now and then one wake-up gets
+lost between their two threads, and the plugin never sends another: the stream looks alive, but its callback does not
+run again (the speaker of the 8" screen, about once a day). So each stream looks after the other: a callback that is
+NUDGE_AFTER late is sent a wake-up from here (_nudge). If PipeWire restarts or the audio DSP hangs, that is not enough:
+dead() names the dead streams, and the client opens just those again (reopen), so the wake word goes on hearing while the
+speaker comes back. Only when that does not help either does it exit for systemd to restart it.
 
 on_block gets two versions of each block: for uploading (WebRTC's full canceller) and for the wake
 word, which while something plays gets the linear-only canceller's output instead (aec.py): the full
@@ -22,7 +26,9 @@ one suppresses too much of a voice talking over the reply to interrupt it.
 """
 import logging
 import math
+import os
 import queue
+import sys
 import threading
 import time
 import wave
@@ -49,7 +55,30 @@ CUT_LEVEL = 0.01     # a buffer that runs dry above this level was cut off, not 
 MAX_BUFFER = 60      # seconds
 # The mic delivers a block every 20 ms (zeros while the mic switch is off) and the speaker callback
 # runs every 20 ms (silence when idle); nothing for this long means the stream is dead.
-STALL = 5            # seconds
+STALL = 3            # seconds
+# Much sooner than that a late callback means that its wake-up was lost. Sending one is harmless for a stream that is
+# only late: PortAudio's thread looks, finds nothing to do and waits on.
+NUDGE_AFTER = 0.25   # seconds
+NUDGE_LOOK = 0.1     # ... and still late after this: the whole program may just have been held up
+NUDGE_EVERY = 0.5    # until the next one when that did not help, twice as long each time
+MIC, SPEAKER = 0, 1  # places in Audio._streams
+NAMES = ('microphone', 'speaker')
+_PPOLL = '73'        # number of the system call on arm64
+
+
+def _poll_fd(tid):
+    """The eventfd that a thread of this process waits for in poll(), or None if it is not waiting there. The kernel
+    tells which system call the thread is in and where the descriptor is written down."""
+    try:
+        with open(f'/proc/self/task/{tid}/syscall') as f:
+            call = f.read().split()
+        if call[0] != _PPOLL or call[2] != '0x1':   # (one descriptor)
+            return None
+        with open('/proc/self/mem', 'rb', buffering=0) as mem:
+            fd = int.from_bytes(os.pread(mem.fileno(), 4, int(call[1], 16)), sys.byteorder)
+        return fd if 'eventfd' in os.readlink(f'/proc/self/fd/{fd}') else None
+    except (OSError, ValueError, IndexError):
+        return None
 
 
 def _ramp(k):
@@ -109,13 +138,14 @@ class Player:
         self._tail = 0.0        # |last sample| played
         self._fade_in = False
         self._size = 0          # samples in _chunks
+        self._onset = None
         self.dropped = 0        # samples refused by push() (buffer full)
         self._music_state = {'rem': np.zeros((0, 2), dtype=np.float32), 'last_flush': 0}
 
-    def push(self, stereo):
+    def push(self, stereo, *, marker=None):
         """Queue sound; refused while MAX_BUFFER seconds are already queued. The newest is dropped,
         not the oldest: the oldest is what is playing (cutting it would click), and if the speaker
-        stopped nothing is heard either way (Audio.stalled() restarts the client)."""
+        stopped nothing is heard either way (Audio.dead() has it opened again)."""
         with self._lock:
             if self._size - self._pos >= MAX_BUFFER * OUT_RATE:
                 if not self.dropped:
@@ -123,21 +153,28 @@ class Player:
                 self.dropped += len(stereo)
                 return
             self.dropped = 0
+            if marker is not None:
+                self._onset = (stereo, *marker)
             self._chunks.append(stereo)
             self._size += len(stereo)
 
-    def pull(self, n, out=None):
+    def pull(self, n, out=None, *, clock=None):
         if out is None:
             out = np.zeros((n, 2), dtype=np.float32)
             need_zero_tail = False
         else:
             need_zero_tail = True
         got = 0
+        onset = None
         if self._chunks:
             with self._lock:
                 while got < n and self._chunks:
                     chunk = self._chunks[0]
                     take = min(n - got, len(chunk) - self._pos)
+                    if self._onset is not None and self._onset[0] is chunk and self._onset[1] < self._pos + take:
+                        _, index, timing = self._onset
+                        self._onset = None
+                        onset = (timing, (got + index - self._pos) / OUT_RATE)
                     out[got:got + take] = chunk[self._pos:self._pos + take]
                     got += take
                     self._pos += take
@@ -145,6 +182,14 @@ class Player:
                         self._chunks.popleft()
                         self._size -= len(chunk)
                         self._pos = 0
+        if onset is not None:
+            timing, offset = onset
+            delay = getattr(clock, 'outputBufferDacTime', 0.0) - getattr(clock, 'currentTime', 0.0)
+            try:
+                timing.loop.call_soon_threadsafe(timing.played, time.monotonic(), offset,
+                                                 delay if 0 < delay < 1.0 else None)
+            except RuntimeError:
+                pass  # the client is closing
         if need_zero_tail and got < n:
             (out if got == 0 else out[got:]).fill(0.0)
         if got and self._fade_in:
@@ -169,6 +214,12 @@ class Player:
         else:
             self.level = 0.0
         return bridge.mix_music_into_player(self, out, n, self._music_state)
+
+    def broke_off(self):
+        """The speaker's stream died and is opened again: what goes on in mid-wave is faded in."""
+        if self._sounding or self._chunks:
+            self._fade_in = True
+        self._music_state['muted'] = True   # (the music's own fade-in)
 
     def buffered(self):
         """Seconds of audio still queued."""
@@ -199,6 +250,7 @@ class Player:
                 if not left:
                     break
             self._chunks = self._deque_cls(kept)
+            self._onset = None
             self._size = sum(len(c) for c in kept)
 
 
@@ -232,14 +284,7 @@ class Background:
         with self._lock:
             self._q = np.concatenate([self._q, stereo]) if len(self._q) else stereo
             if len(self._q) > self._MAX_LAG_FRAMES:
-                keep = self._PRIME_FRAMES
-                tail = self._q[len(self._q) - keep:]
-                k = min(FADE, len(self._q) - keep, len(tail))
-                if k > 0:
-                    r = _ramp(k)
-                    tail = tail.copy()
-                    tail[:k] = self._q[:k] * r[::-1] + tail[:k] * r
-                self._q = tail
+                self._q = self._q[len(self._q) - self._PRIME_FRAMES:]
 
     def clear(self):
         with self._lock:
@@ -300,23 +345,140 @@ class Audio:
         self._q = queue.SimpleQueue()
         self._on_block_energy = bool(getattr(on_block, '_accepts_energy_sq', False))
         self._streams = []
+        self._worker_started = False
+        self._started_at = 0.0
+        self._audio_op_lock = threading.Lock()
         self.last_in = self.last_out = 0.0   # monotonic: last mic block handled, last speaker callback
+        self.last_mic = 0.0                  # last mic callback
+        self._in_ticks = 0
+        self._out_ticks = 0
+        self._tids = [None, None]            # PortAudio's threads (MIC, SPEAKER), noted by their first callback
+        self._late = [None, None]            # a late callback: [when it ran last, no wake-up before, the wait after that]
+        self._nudges = []                    # wake-ups sent, not written to the log yet: (which, when, how late it was)
+
+    @staticmethod
+    def _end(stream):
+        """Close a stream, dead or alive. abort(), not stop(): stop() waits for PortAudio's thread, and that of a dead
+        stream gives up only after 2048 time-outs (measured: 41 s)."""
+        for meth in ('abort' if hasattr(stream, 'abort') else 'stop', 'close'):
+            try:
+                getattr(stream, meth)()
+            except Exception:
+                pass
+
+    def _close_streams_unlocked(self):
+        streams = list(self._streams)
+        self._streams = []
+        for s in streams:
+            self._end(s)
+
+    def stop(self):
+        lock = getattr(self, '_audio_op_lock', None)
+        if lock is not None:
+            with lock:
+                self._close_streams_unlocked()
+        else:
+            self._close_streams_unlocked()
 
     def start(self):
-        self.last_in = self.last_out = time.monotonic()
-        threading.Thread(target=self._work, name='mic', daemon=True).start()
-        in_cls = getattr(sd, 'RawInputStream', None) or sd.InputStream
-        out_cls = getattr(sd, 'RawOutputStream', None) or sd.OutputStream
-        self._streams = [
-            in_cls(samplerate=MIC_RATE, channels=1, dtype='float32', blocksize=BLOCK,
-                   latency='high', callback=self._in_cb),
-            out_cls(samplerate=OUT_RATE, channels=2, dtype='float32', blocksize=OUT_BLOCK,
-                    latency='high', callback=self._out_cb),
-        ]
-        for s in self._streams:
-            s.start()
+        lock = getattr(self, '_audio_op_lock', None)
+        if lock is None:
+            lock = self._audio_op_lock = threading.Lock()
+        with lock:
+            if not getattr(self, '_worker_started', False):
+                self._worker_started = True
+                threading.Thread(target=self._work, name='mic', daemon=True).start()
+            self._close_streams_unlocked()
+            self._tids, self._late, self._nudges = [None, None], [None, None], []
+            for which in (MIC, SPEAKER):
+                self._fresh(which)
+            created = []
+            try:
+                for which in (MIC, SPEAKER):
+                    created.append(self._open(which))
+                for s in created:
+                    s.start()
+                self.last_in = self.last_mic = self.last_out = time.monotonic()   # (opening may take seconds)
+                self._streams = created
+            except Exception:
+                for s in created:
+                    self._end(s)
+                self._streams = []
+                raise
+
+    def _open(self, which):
+        if which == MIC:
+            cls = getattr(sd, 'RawInputStream', None) or sd.InputStream
+            return cls(samplerate=MIC_RATE, channels=1, dtype='float32', blocksize=BLOCK, latency='high',
+                       callback=self._in_cb)
+        cls = getattr(sd, 'RawOutputStream', None) or sd.OutputStream
+        return cls(samplerate=OUT_RATE, channels=2, dtype='float32', blocksize=OUT_BLOCK, latency='high',
+                   callback=self._out_cb)
+
+    def _fresh(self, which):
+        """A stream begins: nothing has come from it yet, its time counts from now."""
+        self._tids[which] = self._late[which] = None
+        self._nudges = [n for n in self._nudges if n[0] != which]
+        now = self._started_at = time.monotonic()
+        if which == MIC:
+            self.last_in = self.last_mic = now
+            self._in_ticks = 0
+        else:
+            self.last_out = now
+            self._out_ticks = 0
+
+    def restart(self):
+        """Safely tear down dead PortAudio streams and reopen without spawning duplicate worker threads."""
+        self.start()
+
+    def reopen(self, dead):
+        """Open the dead streams (MIC, SPEAKER) again while the other one goes on. For a thread: it blocks, and for good if
+        PipeWire does not answer."""
+        with self._audio_op_lock:
+            for which in dead:
+                self._end(self._streams[which])
+                if which == SPEAKER:
+                    self.player.broke_off()
+                self._streams[which] = stream = self._open(which)   # (fails: the closed one stays and counts as stopped)
+                self._fresh(which)
+                stream.start()
+
+    def _nudge(self, which, last, now):
+        """A stream's callback is late, it ran last at `last`: send its thread the wake-up that got lost."""
+        late = self._late[which]
+        if late is None or late[0] != last:
+            self._late[which] = [last, now + NUDGE_LOOK, NUDGE_EVERY]
+            return
+        if now < late[1] or not self._audio_op_lock.acquire(blocking=False):
+            return   # (not yet; or the streams are just being opened or closed)
+        try:
+            fd = _poll_fd(self._tids[which])
+            if fd is None:
+                late[1] = now + (now - last) / 20   # its thread is not waiting this instant: look again soon
+                return
+            late[1], late[2] = now + late[2], min(late[2] * 2, 60)
+            os.write(fd, (1).to_bytes(8, sys.byteorder))
+            self._nudges.append((which, now, now - last))
+        except Exception:
+            late[1] = now + 60
+            log.exception('sending a wake-up failed')
+        finally:
+            self._audio_op_lock.release()
+
+    def _tell_nudges(self, now):
+        """What became of the wake-ups sent (written on the worker thread, not in a callback)."""
+        for nudge in self._nudges[:]:
+            which, at, late = nudge
+            runs = (self.last_mic if which == MIC else self.last_out) > at
+            if runs or now - at > NUDGE_EVERY - 0.1:
+                self._nudges = [n for n in self._nudges if n is not nudge]
+                log.warning('%s: no callback for %.1f s, sent it a wake-up: %s', NAMES[which], late,
+                            'it runs again' if runs else 'that did not help')
 
     def _in_cb(self, indata, _frames, _time, status):
+        self.last_mic = time.monotonic()
+        if self._tids[MIC] is None:
+            self._tids[MIC] = threading.get_native_id()
         if status:
             log.warning('mic: %s', status)
         if self._q.qsize() < 200:
@@ -324,6 +486,11 @@ class Audio:
 
     def _out_cb(self, outdata, frames, _time, status):
         self.last_out = time.monotonic()
+        self._out_ticks += 1
+        if self._tids[SPEAKER] is None:
+            self._tids[SPEAKER] = threading.get_native_id()
+        if self.last_out - self.last_mic > NUDGE_AFTER:
+            self._nudge(MIC, self.last_mic, self.last_out)
         player = self.player
         if status and len(player.late) < 100:
             player.late.append(str(status))
@@ -349,7 +516,7 @@ class Audio:
                 self.aec.feed_far_zeros(frames)
             return
         out_arr = outdata if type(outdata) is _NDARRAY else np.frombuffer(outdata, dtype=_F32).reshape(frames, 2)
-        out = player.pull(frames, out_arr) if getattr(player, '_FAST_OUT_BUF', False) else player.pull(frames)
+        out = player.pull(frames, out_arr, clock=_time) if getattr(player, '_FAST_OUT_BUF', False) else player.pull(frames)
         bg_out = bg.pull(frames)
         if bg_out is not None:
             np.add(out, bg_out, out=out_arr)
@@ -366,6 +533,11 @@ class Audio:
             item = self._q.get()
             block = raw = np.frombuffer(item, dtype=_F32) if type(item) is bytes else item
             self.last_in = time.monotonic()
+            self._in_ticks += 1
+            if self.last_in - self.last_out > NUDGE_AFTER:
+                self._nudge(SPEAKER, self.last_out, self.last_in)
+            if self._nudges:
+                self._tell_nudges(self.last_in)
             wake_block = None
             blk_e = None
             wake_e = None
@@ -414,19 +586,63 @@ class Audio:
                 log.exception('mic block handler failed')
 
 
+    def _streams_active(self):
+        streams = list(self._streams)
+        if not streams:
+            return False
+        try:
+            return all(s.active for s in streams)
+        except Exception:
+            return False
+
+    def dead(self):
+        """The dead streams, {MIC or SPEAKER: why}: one that stopped, or no mic block / speaker callback for STALL
+        seconds. The mic time is taken on the worker thread: a hung worker is as deaf."""
+        out = {}
+        for which, stream in enumerate(list(self._streams)):
+            try:
+                active = stream.active
+            except Exception:
+                active = False
+            if not active:
+                out[which] = f'{NAMES[which]} stream stopped'
+                continue
+            silent = time.monotonic() - (self.last_out if which == SPEAKER else self.last_in)
+            if silent > STALL:
+                out[which] = f'no {"speaker callback" if which == SPEAKER else "microphone block"} for {silent:.0f} s'
+        return out
+
     def stalled(self):
-        """Why the audio is dead (a stream stopped, or no mic block / speaker callback for STALL
-        seconds), or None. The mic time is taken on the worker thread: a hung worker is as deaf."""
-        if not self._streams:
-            return None
-        now = time.monotonic()
-        if not all(s.active for s in self._streams):
-            return 'stream stopped'
-        if now - self.last_in > STALL:
-            return f'no microphone block for {now - self.last_in:.0f} s'
-        if now - self.last_out > STALL:
-            return f'no speaker callback for {now - self.last_out:.0f} s'
-        return None
+        """Why the audio is dead, or None."""
+        return ', '.join(self.dead().values()) or None
+
+    def waiting_in(self, which):
+        """What a stream's thread is doing, for the log: poll = waiting for a wake-up, futex = held up in the callback."""
+        if which == MIC and time.monotonic() - self.last_mic < 1:
+            return 'runs; it is our own worker that hangs'
+        try:
+            with open(f'/proc/self/task/{self._tids[which]}/wchan') as f:
+                return f.read() or '?'
+        except OSError:
+            return 'gone'
+
+    def callbacks_healthy(self):
+        """True once streams are open, active, not stalled, and both mic & speaker callbacks ran."""
+        return (
+            self._streams_active()
+            and self._in_ticks > 0
+            and self._out_ticks > 0
+            and self.stalled() is None
+        )
+
+    def sustained_healthy(self, min_seconds: float = 60.0, min_in_ticks: int = 1500, min_out_ticks: int = 1000):
+        """True only after continuous healthy callbacks over min_seconds (prevents premature breaker reset)."""
+        if not self.callbacks_healthy():
+            return False
+        started = getattr(self, '_started_at', 0.0)
+        if started <= 0.0 or (time.monotonic() - started) < float(min_seconds):
+            return False
+        return self._in_ticks >= min_in_ticks and self._out_ticks >= min_out_ticks
 
     def take_echo_levels(self):
         """dBFS at the mic while something played since the last call: raw, after the full canceller,

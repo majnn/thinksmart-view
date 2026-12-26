@@ -507,7 +507,7 @@ class ProximitySensor:
             try:
                 with socket.socket(socket.AF_UNIX, socket.SOCK_DGRAM) as ch:
                     ch.setblocking(False)
-                    ch.sendto(b'{"wake": true}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
+                    ch.sendto(b'{"wake": true, "by": "near"}', str(HINT_PATH.parent / 'thinksmart-display.sock'))
             except OSError:
                 pass
         return woke
@@ -617,5 +617,10 @@ class ProximitySensor:
         logger.info("Daemon stopped")
 
 if __name__ == '__main__':
+    try:   # 2026-12-12 Claude：设置里换了时区，按 time.localtime() 算的夜间时段跟着变，不用重启
+        import thinksmart_tz
+        thinksmart_tz.follow_system_timezone()
+    except Exception:
+        pass
     daemon = ProximitySensor()
     daemon.run()

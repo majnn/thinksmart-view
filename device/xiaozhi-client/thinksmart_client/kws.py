@@ -17,8 +17,27 @@ log = logging.getLogger(__name__)
 _MODEL_TOKENS: dict[str, frozenset[str]] = {}
 _LOCAL_RECOGNIZERS: dict[str, tuple[threading.Lock, object]] = {}
 _LOCAL_REC_LOCK = threading.Lock()
+# Updating settings must not wait for native model construction under _LOCAL_REC_LOCK.
 _LOCAL_WARM_LOCK = threading.Lock()
 _LOCAL_REC_WARMING: set[str] = set()
+# r109: once wake_asr does the second look, these recognisers (23 MB each) are only its fallback: they leave
+# memory and are loaded again if a check really needs them (five seconds, once; it has not failed yet).
+_LOCAL_AT_REST = False
+_EN_VETO_POOL = None
+_EN_VETO_POOL_LOCK = threading.Lock()
+
+
+def _get_en_veto_pool():
+    global _EN_VETO_POOL
+    if _EN_VETO_POOL is not None:
+        return _EN_VETO_POOL
+    with _EN_VETO_POOL_LOCK:
+        if _EN_VETO_POOL is None:
+            import concurrent.futures
+            _EN_VETO_POOL = concurrent.futures.ThreadPoolExecutor(
+                max_workers=1, thread_name_prefix='kws-en-veto',
+            )
+    return _EN_VETO_POOL
 _HPF_ALPHA = 0.985
 _HPF_BLK = 64
 if hasattr(np, 'arange') and hasattr(np, 'zeros'):
@@ -33,6 +52,8 @@ else:
 _INITIALS = frozenset(('zh', 'ch', 'sh', 'b', 'p', 'm', 'f', 'd', 't', 'n', 'l', 'g', 'k', 'h', 'j', 'q', 'x', 'r', 'z', 'c', 's', 'y', 'w'))
 _STRIP_TONE_MAP = str.maketrans('āáǎàēéěèīíǐìōóǒòūúǔùǖǘǚǜńǹ', 'aaaaeeeeiiiioooouuuuüüüünn')
 _XZ_BAD_FOLLOW_ANY = frozenset({('p', 'iao'), ('t', 'iao'), ('zh', 'u'), ('z', 'uo')})
+# r106: what this small model writes for a real 智 besides zhì / zhè / shì (a fifth of the r87 test calls)
+_XZ_NEAR = frozenset({('j', 'un'), ('j', 'u'), ('x', 'u'), ('d', 'ui'), ('l', 'ü')})
 _XZ_BAD_FOLLOW_TONE1 = frozenset({('sh', 'i'), ('j', 'ia'), ('y', 'uan'), ('j', 'in'), ('ch', 'u'), ('m', 'a'), ('l', 'iao')})
 # 缪 as the small model hears it alone (miù / mòu / mù / mò / miào) and split in two (méi + yǒu);
 # 斯 is s/z/sh/c + the apical i (sh/c only after a clear m-, so 牛市 stays out; tone rules below).
@@ -46,6 +67,12 @@ _MU_YISI_BAD_FOLLOW = frozenset({
     ('y', 'a'), ('l', 'a'), ('sh', 'uo'), ('zh', 'e'), ('n', 'a'),
     ('w', 'en'), ('y', 'ao'), ('q', 'u'), ('l', 'ai'),
 })
+_MU_EN_GLIDES = frozenset({'Y', 'IY0', 'IY1', 'IY2'})
+_MU_EN_VOWELS = frozenset({'UW0', 'UW1', 'UW2', 'UH0', 'UH1', 'UH2'})
+_MU_EN_CODAS = frozenset({'Z', 'S', 'ZH', 'SH'})
+_MU_EN_BAD_FOLLOW_V = frozenset({'IH0', 'IH1', 'IH2', 'AH0', 'AH1', 'AH2'})
+_MU_EN_BAD_FOLLOW_C = frozenset({'K', 'G', 'NG'})
+_MU_EN_MUSEUM_V = frozenset({'IY0', 'IY1', 'IY2'})
 _LOCAL_VERIFIED_LABELS = frozenset({'你好小智', '你好缪斯'})
 
 
@@ -67,6 +94,24 @@ def _load_model_tokens(model_dir: str) -> frozenset[str] | None:
     res = frozenset(toks)
     _MODEL_TOKENS[model_dir] = res
     return res
+
+
+def model_supports_en_phones(model_dir: str) -> bool:
+    """Return True when the KWS model vocabulary includes English CMU phones (zh-en transducer)."""
+    toks = _load_model_tokens(str(model_dir))
+    return bool(toks and 'M' in toks and 'UW1' in toks and 'Z' in toks)
+
+
+def _find_en_veto_dir(model_dir: str) -> str:
+    """Locate sibling bilingual zh-en model used only to veto English-speech false wakes on zh-only primary."""
+    if not model_dir or model_supports_en_phones(model_dir):
+        return ''
+    cand = pathlib.Path(model_dir).parent / 'kws-zh-en'
+    if all((cand / fn).is_file() for fn in ('encoder.onnx', 'decoder.onnx', 'joiner.onnx', 'tokens.txt')):
+        s = str(cand)
+        if model_supports_en_phones(s):
+            return s
+    return ''
 
 REFRACTORY = 2.0  # seconds after a hit during which the same speech can't wake again
 # Feed the model 40 ms at a time with one thread (onnxruntime's worker threads spin while waiting:
@@ -93,6 +138,29 @@ _GAP_MARGIN_HEAD_S = 0.14
 _GAP_MARGIN_TAIL_S = 0.10
 _GAP_SPEECH_RATIO = 0.22
 _GAP_SPEECH_FLOOR = 0.006
+
+
+# [Claude r111] sherpa-onnx starts its clock again whenever ~1.5 s pass without a piece of a wake word. In a room that is
+# never quiet (fan, television) the stream runs on, and its time stamps are then 1.5-4.5 s behind the sound: the second look
+# was handed background instead of the word. After such a restart the first syllable is also "heard" at once, at 0.00 / 0.04,
+# long before the word: the continuity guard took that for a pause and threw good calls away (1 of 5 with a fan running).
+_CLOCK_BEHIND_S = 1.0      # a hit is reported 0.1-0.6 s after the last piece of the word; more: the clock was restarted
+_HIT_AFTER_S = 0.30        # ... and then this much is assumed
+_FIRST_AT_ONCE_S = 0.08
+_TWIN_GAIN = 10 ** (10 / 20)      # the second ear's volume when the first one listens without a gain
+
+
+def true_stamps(timestamps, stream_t) -> list[float]:
+    """Token time stamps on the same clock as stream_t (seconds of sound given to the stream so far)."""
+    ts = [float(t) for t in (timestamps or ())]
+    if not ts:
+        return ts
+    if len(ts) >= 6 and ts[1] <= _FIRST_AT_ONCE_S and ts[2] - ts[1] > _SPEECH_GAP_CHECK_S:
+        ts[0], ts[1] = ts[2] - 0.30, ts[2] - 0.24        # where a first syllable spoken at normal speed would be
+    behind = float(stream_t) - ts[-1]
+    if behind > _CLOCK_BEHIND_S:
+        ts = [t + behind - _HIT_AFTER_S for t in ts]
+    return ts
 
 
 def _apply_gain(arr, gain: float, *, in_place: bool = False):
@@ -140,19 +208,33 @@ def _hpf_stateless(wave, alpha: float = _HPF_ALPHA):
     return out
 
 
-def _get_local_recognizer(model_dir: str):
+def rest_local_recognizers():
+    """wake_asr has taken over the second look: let go of the recognisers and stop loading them ahead of time."""
+    global _LOCAL_AT_REST
+    with _LOCAL_REC_LOCK:      # waits for one that is just being loaded
+        _LOCAL_AT_REST = True
+        _LOCAL_RECOGNIZERS.clear()
+
+
+def _has_recognizer_files(model_dir: str) -> bool:
+    p = pathlib.Path(model_dir)
+    return all((p / f).is_file() for f in ('tokens.txt', 'encoder.onnx', 'decoder.onnx', 'joiner.onnx'))
+
+
+def _get_local_recognizer(model_dir: str, ahead: bool = False):
     if not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return None
     cached = _LOCAL_RECOGNIZERS.get(model_dir)
     if cached is not None:
         return cached
-    p = pathlib.Path(model_dir)
-    if not ((p / 'tokens.txt').is_file() and (p / 'encoder.onnx').is_file() and (p / 'decoder.onnx').is_file() and (p / 'joiner.onnx').is_file()):
+    if not _has_recognizer_files(model_dir):
         return None
     with _LOCAL_REC_LOCK:
         cached = _LOCAL_RECOGNIZERS.get(model_dir)
         if cached is not None:
             return cached
+        if ahead and _LOCAL_AT_REST:      # wake_asr took over while this thread waited for the lock
+            return None
         try:
             rec = sherpa_onnx.OnlineRecognizer.from_transducer(
                 tokens=f'{model_dir}/tokens.txt',
@@ -171,24 +253,32 @@ def _get_local_recognizer(model_dir: str):
             return None
 
 
-def _warmup_local_recognizer(model_dir: str):
-    if model_dir in _LOCAL_RECOGNIZERS or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
+def _warmup_local_recognizer(model_dir: str, extra_dir: str = ''):
+    dirs = [d for d in (model_dir, extra_dir) if d and d not in _LOCAL_RECOGNIZERS]
+    if not dirs or _LOCAL_AT_REST or not hasattr(sherpa_onnx, 'OnlineRecognizer'):
         return
+    to_warm = []
     with _LOCAL_WARM_LOCK:
-        if model_dir in _LOCAL_RECOGNIZERS or model_dir in _LOCAL_REC_WARMING:
-            return
-        _LOCAL_REC_WARMING.add(model_dir)
+        for d in dirs:
+            if d not in _LOCAL_RECOGNIZERS and d not in _LOCAL_REC_WARMING:
+                _LOCAL_REC_WARMING.add(d)
+                to_warm.append(d)
+    if not to_warm:
+        return
 
     def _clear_warming():
         with _LOCAL_WARM_LOCK:
-            _LOCAL_REC_WARMING.discard(model_dir)
+            _LOCAL_REC_WARMING.difference_update(to_warm)
 
     def _run():
         try:
-            _get_local_recognizer(model_dir)
+            for d in to_warm:
+                _get_local_recognizer(d, ahead=True)
         finally:
             _clear_warming()
 
+    # The finite ONNX load must finish before Python unloads native libraries.
+    # Keep startup asynchronous, but let normal interpreter shutdown wait for it.
     try:
         threading.Thread(target=_run, name='kws-local-ver-init', daemon=False).start()
     except (RuntimeError, OSError) as exc:
@@ -216,7 +306,12 @@ def _tokens_to_syllables(tokens) -> list[tuple[str, str, str, int]]:
         t = unicodedata.normalize('NFC', str(raw_t or '').strip())
         if not t or t.startswith('<'):
             continue
-        if t in _INITIALS:
+        if t[0].isupper():
+            if cur_init:
+                syls.append((cur_init, '', '', 0))
+                cur_init = ''
+            syls.append(('', t, t, 0))
+        elif t in _INITIALS:
             if cur_init:
                 syls.append((cur_init, '', '', 0))
             cur_init = t
@@ -231,9 +326,11 @@ def _tokens_to_syllables(tokens) -> list[tuple[str, str, str, int]]:
 def _greet_ok(syls: list[tuple[str, str, str, int]], target_idx: int, strict_level: int) -> bool:
     if target_idx >= 2:
         g1, g2 = syls[target_idx - 2], syls[target_idx - 1]
-        g2_ok = (g2[0] in ('h', 'p', 'k', '') and g2[2] in ('ao', 'ou', 'a', 'uo', 'ang')) or g2[2] in ('ao', 'ou')
         g1_ok = g1[0] in ('n', 'l', 'y', 'm', 'b', 'd', '') and g1[2] in ('i', 'e', 'in', 'ing', 'v', 'u', 'ei', 'a')
-        return g2_ok and (g1_ok or strict_level == 0)
+        g2_ok = (g2[0] in ('h', 'p', 'k', '') and g2[2] in ('ao', 'ou', 'a', 'uo', 'ang')) or g2[2] in ('ao', 'ou')
+        # h <-> f voiceless-fricative confusion (Mandarin lacks f+ao, so the small transducer emits fang/fa/fo/fou after ni)
+        g2_f_ok = g1_ok and g2[0] == 'f' and g2[2] in ('ang', 'ao', 'ou', 'o', 'uo', 'a')
+        return (g2_ok and (g1_ok or strict_level == 0)) or g2_f_ok
     if target_idx == 1:
         g2 = syls[0]
         return g2[0] in ('h', 'p', 'k') or g2[2] in ('ao', 'ou')
@@ -267,9 +364,12 @@ class Kws:
                         raise ValueError(f'invalid kws keyword token {tok!r} in {line!r}')
         return clean
 
-    def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0, keep_recent=True):
+    def __init__(self, model_dir, keywords, score=2.0, threshold=0.25, paths=8, gain_db=0.0, keep_recent=True, local_verify=True, twin=False):
         """keywords: lines like 'x iǎo m ài x iǎo m ài @小麦小麦'. gain_db: applied to what the model
-        hears (with peak limiting): the model misses more at low levels."""
+        hears (with peak limiting): the model misses more at low levels. local_verify: the words whose
+        hits get a second look on this device (True: both that can have one). twin: listen a second time
+        at another volume (the same model, next to no extra memory, twice the decoding while there is
+        sound); what one ear misses the other often catches."""
         clean_keywords = self._validate_keywords(model_dir, keywords)
         # sherpa-onnx only takes keywords from a file, and reads it here once
         with tempfile.NamedTemporaryFile('w', suffix='.txt') as kw_file:
@@ -289,6 +389,8 @@ class Kws:
                 provider='cpu',
             )
         self._stream = self._spotter.create_stream()
+        self._twin = self._spotter.create_stream() if twin else None
+        self._twin_t = 0.0
         self._model_dir = str(model_dir)
         self._gain = 10 ** (gain_db / 20)
         self._last_hit = -REFRACTORY
@@ -306,8 +408,14 @@ class Kws:
         self._hpf_prev_x = 0.0
         self._hpf_prev_y = 0.0
         self._last_hit_meta: tuple[list[float], float] | None = None
-        if any(line.split('@', 1)[1].strip() in _LOCAL_VERIFIED_LABELS for line in clean_keywords if '@' in line):
-            _warmup_local_recognizer(self._model_dir)
+        self._local_verify = bool(local_verify)
+        self._looked_twice = self._words_with_second_look(local_verify)
+        self._has_local_label = any(
+            line.split('@', 1)[1].strip() in _LOCAL_VERIFIED_LABELS for line in clean_keywords if '@' in line
+        )
+        self._en_veto_dir = _find_en_veto_dir(self._model_dir)
+        if self._local_verify and self._has_local_label:
+            _warmup_local_recognizer(self._model_dir, self._en_veto_dir)
 
     @staticmethod
     def _is_continuous_hit(timestamps, timeline) -> bool:
@@ -344,6 +452,8 @@ class Kws:
         """Verify unbiased pinyin token sequence against structural/tonal wake-word constraints."""
         syls = _tokens_to_syllables(tokens)
         if len(syls) <= 2:
+            if label == '你好缪斯':
+                return False, 'mu_short_reject'
             return True, 'short_unclear'
 
         if label == '你好小智':
@@ -354,6 +464,10 @@ class Kws:
                 if not (s_xiao[0] in ('x', 'q', 'j', 's') and s_xiao[2] in ('iao', 'iang', 'ia', 'iu', 'ie', 'ao')):
                     continue
                 zi, _zft, zfb, zt = s_zhi
+                if ((zi, zfb) in _XZ_NEAR and i >= 2 and syls[i - 1][0] != 'f'
+                        and (s_xiao[0], s_xiao[2], s_xiao[3]) == ('x', 'iao', 3)
+                        and (zt == 4 or (zt == 1 and i + 2 == len(syls)))):
+                    return True, 'xz_ok_near'                # nǐ hǎo xiǎo jùn; the whole greeting only
                 # zhè / zhèn: how fast and synthetic voices come out; zhēn (知了, 芝麻) stays out
                 zh_e = zi == 'zh' and zfb in ('e', 'en') and zt in (4, 0)
                 if (zfb != 'i' and not zh_e) or zt in (2, 3):
@@ -368,6 +482,8 @@ class Kws:
                 if (s_xiao[0], s_xiao[2], s_xiao[3]) == ('x', 'iao', 4):
                     continue                                 # 你好笑死了: xiào + shì is laughing, not 小智
                 if (zi == 'sh' and zt in (4, 1, 0)) or (zi == 'z' and zt in (4, 1)):
+                    if zi == 'sh' and syls[i - 1][0] == 'f' and syls[i - 1][2] == 'a':
+                        continue                             # 你发小是...: keep conversational fā + xiǎo + shì out
                     return True, 'xz_ok_accent'              # not a neutral zi: 你好小子
                 if zi == 'ch' and zt in (1, 4):
                     return True, 'xz_ok_far'
@@ -386,6 +502,8 @@ class Kws:
                             return 2, 'strong'           # méi yǒu / mí yóu (not mì wù: 谬误)
                         if a[2] in _MU_SPLIT_HEAD_EXT:
                             return 2, 'split_ext'        # men yòu / me yòu / mu yòu
+                    if a[0] == 'n' and a[2] in ('i', 'ei') and b[0] in ('y', '') and b[2] in ('ou', 'iu'):
+                        return 2, 'split_n'              # nǐ yǒu / nèi yǒu (m<->n nasal shift, only before sī/sǐ/zī)
                 if a[0] == 'm' and a[2] in _MU_FINALS:
                     return 1, 'strong'                   # miù / mòu / mù / mò / miào
                 if a[0] == 'm' and a[2] == 'ing' and a[3] == 4 and k + 1 == n:
@@ -398,18 +516,57 @@ class Kws:
                     return 1, 'y_swallow'                # yì / yù: soft /m/ swallowed in English "Muse"
                 return 0, ''
 
+            def mu_en_phone(k, is_bridged):
+                """Match native English CMU phones for 'Muse': M [Y|IY*] (UW*|UH*) (Z|S|ZH|SH|sī/zī)."""
+                a = syls[k]
+                if not ((a[0] == '' and a[1] == 'M') or (a[0] == 'm' and a[1] == '')):
+                    return ''
+                p = k + 1
+                had_glide = False
+                if p < n and syls[p][0] == '' and syls[p][1] in _MU_EN_GLIDES:
+                    had_glide = True
+                    p += 1
+                if p >= n or syls[p][0] != '' or syls[p][1] not in _MU_EN_VOWELS:
+                    return ''
+                p += 1
+                if p == n:
+                    if k >= 2 and had_glide and not is_bridged and syls[k - 1][0] != 'f':
+                        return 'mu_en_phone_end_ok'
+                    return ''
+                coda = syls[p]
+                en_coda = coda[0] == '' and coda[1] in _MU_EN_CODAS
+                zh_coda = coda[2] == 'i' and ((coda[0] == 's' and coda[3] != 4) or (coda[0] == 'z' and coda[3] in (1, 0)))
+                if not (en_coda or zh_coda):
+                    return ''
+                q = p + 1
+                if q < n and syls[q][0] == '':
+                    # Reject "music(al)" (M Y UW1 Z IH0 K), "musing" (M Y UW1 Z IH0 NG), "museum" (M Y UW1 Z IY0 ...)
+                    if syls[q][1] in _MU_EN_MUSEUM_V:
+                        return ''
+                    if (
+                        syls[q][1] in _MU_EN_BAD_FOLLOW_V
+                        and q + 1 < n
+                        and syls[q + 1][0] == ''
+                        and syls[q + 1][1] in _MU_EN_BAD_FOLLOW_C
+                    ):
+                        return ''
+                return 'mu_en_phone_ok'
+
             for k in range(1, n):
                 bridged = False
                 if not _greet_ok(syls, k, strict_level):
                     if (
                         k >= 3
-                        and syls[k][0] == 'm'
+                        and (syls[k][0] == 'm' or (syls[k][0] == '' and syls[k][1] == 'M'))
                         and (syls[k - 1][0], syls[k - 1][2]) in _MU_LABIAL_BRIDGE
                         and _greet_ok(syls, k - 1, strict_level)
                     ):
                         bridged = True
                     else:
                         continue
+                en_why = mu_en_phone(k, bridged)
+                if en_why:
+                    return True, en_why
                 m_len, mode = mu_unit(k)
                 if not m_len:
                     continue
@@ -418,14 +575,20 @@ class Kws:
                     continue                                 # 牡丹
                 j = k + m_len
                 if j == n:
-                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù / mìng at the very end
-                    if not bridged and mode == 'strong' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
+                    # English "Muse": the final /z/ is often lost -> 你好 méi yǒu / miù / mìng at the very end.
+                    # Require full 2-syllable greeting (k >= 2) so everyday 3-syllable phrases without 斯
+                    # like "还没有 / 都没有 / 可没有" stay out, and keep "你发没有 / 你放没有" out.
+                    if k >= 2 and not bridged and mode == 'strong' and syls[k - 1][0] != 'f' and (m_len == 2 or a[2] in ('iu', 'iou', 'ing')):
                         return True, 'mu_en_ok'
                     continue
                 si = syls[j]
                 if mode == 'near_m':
                     if si[2] == 'i' and ((si[0] == 's' and si[3] != 4) or (si[0] == 'z' and si[3] == 1)):
                         return True, 'mu_near_ok'
+                    continue
+                if mode == 'split_n':
+                    if si[2] == 'i' and ((si[0] == 's' and si[3] in (1, 3)) or (si[0] == 'z' and si[3] == 1)):
+                        return True, 'mu_split_n_ok'
                     continue
                 if mode == 'y_swallow':
                     strict_greet = (
@@ -451,9 +614,41 @@ class Kws:
 
         return True, 'other'
 
+    @staticmethod
+    def _is_non_muse_en_speech(label: str, tokens, strict_level: int = 1) -> bool:
+        """Return True if zh-en unbiased decoding hears mostly English speech without a valid Muse wake."""
+        if label != '你好缪斯':
+            return False
+        clean = [unicodedata.normalize('NFC', str(t or '').strip()) for t in (tokens or ())]
+        clean = [t for t in clean if t and not t.startswith('<')]
+        if not clean:
+            return False
+        n_en = sum(1 for t in clean if t[0].isupper())
+        # Real English movie/TV sentences in a 1.4-2.6s window yield 14-60+ CMU phonemes;
+        # short 6-8 phoneme slips like "HH IY1 HH AW1 M IH1 S" (human "你好 Muse") must not be vetoed.
+        if n_en < 10 or (n_en / len(clean)) < 0.60:
+            return False
+        ok, _ = Kws.verify_local_tokens(label, clean, strict_level=strict_level)
+        return not ok
+
+    @staticmethod
+    def _words_with_second_look(on) -> frozenset:
+        if isinstance(on, (set, frozenset, list, tuple)):
+            return _LOCAL_VERIFIED_LABELS & frozenset(on)
+        return _LOCAL_VERIFIED_LABELS if on else frozenset()
+
+    def set_local_verify(self, on):
+        self._local_verify = bool(on)
+        self._looked_twice = self._words_with_second_look(on)
+        if self._local_verify and getattr(self, '_has_local_label', True) and getattr(self, '_model_dir', ''):
+            _warmup_local_recognizer(self._model_dir, getattr(self, '_en_veto_dir', ''))
+
     def has_local_verifier(self) -> bool:
+        if not getattr(self, '_local_verify', True):
+            return False
         md = getattr(self, '_model_dir', '')
-        return bool(md and md in _LOCAL_RECOGNIZERS)
+        # At rest it still counts: whether the microphone path keeps the sound for the second look hangs on this
+        return bool(md and (md in _LOCAL_RECOGNIZERS or (_LOCAL_AT_REST and _has_recognizer_files(md))))
 
     def last_hit_meta(self) -> tuple[list[float], float] | None:
         meta = getattr(self, '_last_hit_meta', None)
@@ -471,34 +666,87 @@ class Kws:
             arr = _hpf_stateless(audio)
             n = len(arr)
             rate = 16000
-            if hit_meta and len(hit_meta[0]) >= 2 and hit_meta[1] >= hit_meta[0][-1]:
+            pad_zh = 4800
+            pad_en = 4800
+            if (
+                hit_meta
+                and len(hit_meta[0]) >= 2
+                and hit_meta[1] >= hit_meta[0][-1]
+                and (float(hit_meta[1]) - float(hit_meta[0][-1])) < max(0.0, (n / rate) - 0.20)
+            ):
                 ts, stream_t = hit_meta
                 end_ago = max(0.0, float(stream_t) - float(ts[-1]))
                 kw_dur = max(0.35, float(ts[-1]) - float(ts[0]))
-                start_ago = min(n / rate, end_ago + kw_dur + 0.50)
-                s_idx = max(0, n - int(min(2.6, start_ago) * rate))
-                seg = arr[s_idx:]
+                # Keep ~0.38s lead-in and up to ~0.40s post-word audio (capped to 2.1s window)
+                # and always keep >=0.30s zero-padding (4800 samples, up to 6400 when post-word
+                # tail is short) so zipformer2 (decode_chunk_len=32, T=45) always flushes its
+                # final chunk instead of starving into empty tokens.
+                trim_tail = max(0.0, end_ago - 0.40)
+                e_idx = max(1600, n - int(trim_tail * rate))
+                kept_tail = min(end_ago, 0.40)
+                win_dur = min(2.1, kw_dur + kept_tail + 0.38)
+                s_idx = max(0, e_idx - int(win_dur * rate))
+                seg = arr[s_idx:e_idx]
+                flush_pad = max(4800, min(6400, int((0.66 - kept_tail) * rate)))
+                pad_zh = flush_pad
+                pad_en = flush_pad
             else:
-                seg = arr[-int(2.6 * rate):]
+                seg = arr[-int(2.2 * rate):]
             if len(seg) < 1600:
-                return True, 'short_audio'
+                return (False, 'mu_short_audio') if label == '你好缪斯' else (True, 'short_audio')
             peak = float(np.max(np.abs(seg)))
             rms = float(np.sqrt(float(np.dot(seg, seg)) / len(seg) + 1e-12))
+            if label == '你好缪斯' and rms < 0.001:
+                return False, 'mu_quiet_reject'
             gain = min(0.14 / max(rms, 1e-5), 10.0, 0.95 / max(peak, 1e-5)) if peak > 1e-5 else 1.0
             norm_seg = np.clip(seg * gain, -0.98, 0.98).astype(np.float32)
-            lock, rec = entry
-            with lock:
-                stream = rec.create_stream()
-                stream.accept_waveform(rate, norm_seg)
-                stream.accept_waveform(rate, np.zeros(4800, dtype=np.float32))
-                stream.input_finished()
-                while rec.is_ready(stream):
-                    rec.decode_stream(stream)
-                res = rec.get_result_all(stream)
-                tokens = list(getattr(res, 'tokens', ()) or ())
+
+            def _decode_rec(rec_entry, pad_n: int) -> list:
+                rlock, r = rec_entry
+                with rlock:
+                    st = r.create_stream()
+                    st.accept_waveform(rate, norm_seg)
+                    st.accept_waveform(rate, np.zeros(pad_n, dtype=np.float32))
+                    st.input_finished()
+                    while r.is_ready(st):
+                        r.decode_stream(st)
+                    r_res = r.get_result_all(st)
+                    return list(getattr(r_res, 'tokens', ()) or ())
+
+            en_vd = getattr(self, '_en_veto_dir', '') if label == '你好缪斯' else ''
+            # Run zh-en bilingual check concurrently on a second CPU core when already warmed up
+            # (cuts Muse local verify wall-time in half on quad-core APQ8053 with zero idle CPU cost).
+            en_entry = _LOCAL_RECOGNIZERS.get(en_vd) if en_vd else None
+            en_fut = _get_en_veto_pool().submit(_decode_rec, en_entry, pad_en) if en_entry is not None else None
+            tokens = _decode_rec(entry, pad_zh)
             # what the unbiased pass heard, as pinyin (logged on a reject so real voices can tune the rules)
             self.last_local_heard = ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(tokens))[:80]
-            return self.verify_local_tokens(label, tokens, strict_level=strict_level)
+            ok, why = self.verify_local_tokens(label, tokens, strict_level=strict_level)
+            if label == '你好缪斯' and (ok or why == 'mu_short_reject'):
+                en_tokens = None
+                try:
+                    if en_fut is not None:
+                        en_tokens = en_fut.result()
+                    elif en_vd:
+                        en_entry = _get_local_recognizer(en_vd)
+                        if en_entry is not None:
+                            en_tokens = _decode_rec(en_entry, pad_en)
+                except Exception as en_exc:
+                    log.debug('en-veto local check error: %s', en_exc)
+                if en_tokens is not None:
+                    if self._is_non_muse_en_speech(label, en_tokens, strict_level=strict_level):
+                        self.last_local_heard = ('EN: ' + ' '.join(str(t) for t in en_tokens))[:80]
+                        return False, 'mu_en_speech_veto'
+                    if why == 'mu_short_reject':
+                        en_ok, en_why = self.verify_local_tokens(label, en_tokens, strict_level=strict_level)
+                        en_heard = ' '.join(i + f for i, f, _b, _t in _tokens_to_syllables(en_tokens))
+                        if en_ok:
+                            self.last_local_heard = ('ZH-EN: ' + en_heard)[:80]
+                            return True, f'en_rescue_{en_why}'
+                        if en_heard and not self.last_local_heard:
+                            self.last_local_heard = ('ZH-EN: ' + en_heard)[:80]
+                        return False, 'mu_short_reject'
+            return ok, why
         except Exception as exc:
             log.debug('local wake check error, accepting %r: %s', label, exc)
             return True, 'local_error'
@@ -560,12 +808,69 @@ class Kws:
             pos += sn
         self._stream_t = t_cur
 
-    def _read_spotter_hit(self) -> tuple[str, list[float]]:
+    def _read_spotter_hit(self, stream=None) -> tuple[str, list[float]]:
+        stream = self._stream if stream is None else stream
         inner = getattr(self._spotter, 'keyword_spotter', None)
         if inner is not None:
-            res = inner.get_result(self._stream)
+            res = inner.get_result(stream)
             return str(getattr(res, 'keyword', '') or '').strip(), list(getattr(res, 'timestamps', ()) or ())
-        return str(self._spotter.get_result(self._stream) or '').strip(), []
+        return str(self._spotter.get_result(stream) or '').strip(), []
+
+    def _hear(self, sound, rate):
+        """Give the model a stretch of (filtered) sound. sound may be changed."""
+        twin = getattr(self, '_twin', None)
+        if twin is not None:
+            twin.accept_waveform(rate, _apply_gain(sound, 1.0 if self._gain > 1.0 else _TWIN_GAIN))
+            self._twin_t += len(sound) / float(rate)
+        wave = _apply_gain(sound, self._gain, in_place=True)
+        self._record_wave(wave, rate)
+        self._stream.accept_waveform(rate, wave)
+
+    def _forget_streams(self):
+        """Both ears start afresh (after a silence or a pause)."""
+        if hasattr(self, '_spotter') and hasattr(self, '_stream'):
+            self._spotter.reset_stream(self._stream)
+            if getattr(self, '_twin', None) is not None:
+                self._spotter.reset_stream(self._twin)
+                self._twin_t = 0.0
+        tl = getattr(self, '_timeline', None)
+        if tl is not None:
+            tl.clear()
+        self._stream_t = 0.0
+        self._hpf_prev_x = 0.0
+        self._hpf_prev_y = 0.0
+
+    def _has_second_look(self, label) -> bool:
+        return label in getattr(self, '_looked_twice', _LOCAL_VERIFIED_LABELS) and self.has_local_verifier()
+
+    def _spot(self, stream, twin=False):
+        """Decode what the stream has got so far; the label of a wake word, or None."""
+        while self._spotter.is_ready(stream):
+            self._spotter.decode_stream(stream)
+            hit, ts = self._read_spotter_hit(stream)
+            if not hit:
+                continue
+            tl = None if twin else getattr(self, '_timeline', None)
+            tl_snap = list(tl) if tl is not None else []
+            st_snap = float(self._twin_t if twin else getattr(self, '_stream_t', 0.0))
+            self._spotter.reset_stream(stream)
+            if twin:
+                self._twin_t = 0.0
+            else:
+                if tl is not None:
+                    tl.clear()
+                self._stream_t = 0.0
+            ts = true_stamps(ts, st_snap)
+            # where the recogniser has the last word, a pause inside the word is for it to judge
+            if not self._has_second_look(hit) and not self._is_continuous_hit(ts, tl_snap):
+                log.debug('kws dropped discontinuous hit %r ts=%s', hit, ts)
+                continue
+            now = time.monotonic()
+            if now - self._last_hit >= REFRACTORY:
+                self._last_hit = now
+                self._last_hit_meta = (ts, st_snap)
+                return hit
+        return None
 
     def set_gain(self, gain_db):
         self._gain = 10 ** (gain_db / 20)
@@ -579,6 +884,10 @@ class Kws:
     def clear_refractory(self):
         self._last_hit = -REFRACTORY
 
+    def hold_refractory(self):
+        """The call was answered: the rest of the same speech must not wake again."""
+        self._last_hit = time.monotonic()
+
     def reset(self):
         """Discard stale buffered audio and decoder state after a capture pause."""
         self._recent.clear()
@@ -588,15 +897,8 @@ class Kws:
         self._pending_e = 0.0
         self._hang = 0
         self._preroll.clear()
-        tl = getattr(self, '_timeline', None)
-        if tl is not None:
-            tl.clear()
-        self._stream_t = 0.0
-        self._hpf_prev_x = 0.0
-        self._hpf_prev_y = 0.0
         self._last_hit_meta = None
-        if hasattr(self, '_spotter') and hasattr(self, '_stream'):
-            self._spotter.reset_stream(self._stream)
+        self._forget_streams()
 
     def recent(self):
         """The last RECENT seconds of audio fed in (ends where the last hit was found)."""
@@ -630,21 +932,13 @@ class Kws:
             if self._hang == 0 and self._preroll:
                 flat = [blk for grp in self._preroll for blk in (grp if isinstance(grp, tuple) else (grp,))]
                 pre = flat[0] if len(flat) == 1 else np.concatenate(flat)
-                pre_w = _apply_gain(self._apply_hpf(pre), gain)
-                self._record_wave(pre_w, rate)
-                self._stream.accept_waveform(rate, pre_w)
+                self._hear(self._apply_hpf(pre), rate)
                 self._preroll.clear()
             self._hang = HANGOVER
         else:
             self._hang -= 1
             if self._hang == 0:
-                self._spotter.reset_stream(self._stream)
-                tl_q = getattr(self, '_timeline', None)
-                if tl_q is not None:
-                    tl_q.clear()
-                self._stream_t = 0.0
-                self._hpf_prev_x = 0.0
-                self._hpf_prev_y = 0.0
+                self._forget_streams()
                 self._preroll.append(tuple(pending))
                 return None
         buf = getattr(self, '_batch_buf', None)
@@ -662,29 +956,11 @@ class Kws:
                     nb = len(b)
                     buf[pos:pos + nb] = b
                     pos += nb
-            wave = _apply_gain(self._apply_hpf(buf), gain, in_place=True)
+            sound = self._apply_hpf(buf)
         else:
-            batch = pending[0] if len(pending) == 1 else np.concatenate(pending)
-            wave = _apply_gain(self._apply_hpf(batch), gain)
-        self._record_wave(wave, rate)
-        self._stream.accept_waveform(rate, wave)
-        while self._spotter.is_ready(self._stream):
-            self._spotter.decode_stream(self._stream)
-            hit, ts = self._read_spotter_hit()
-            if hit:
-                tl_obj = getattr(self, '_timeline', None)
-                tl_snap = list(tl_obj) if tl_obj is not None else []
-                st_snap = float(getattr(self, '_stream_t', 0.0))
-                self._spotter.reset_stream(self._stream)
-                if tl_obj is not None:
-                    tl_obj.clear()
-                self._stream_t = 0.0
-                if not self._is_continuous_hit(ts, tl_snap):
-                    log.debug('kws dropped discontinuous hit %r ts=%s', hit, ts)
-                    continue
-                now = time.monotonic()
-                if now - self._last_hit >= REFRACTORY:
-                    self._last_hit = now
-                    self._last_hit_meta = (list(ts), st_snap)
-                    return hit
-        return None
+            sound = self._apply_hpf(pending[0] if len(pending) == 1 else np.concatenate(pending))
+        self._hear(sound, rate)
+        hit = self._spot(self._stream)
+        if getattr(self, '_twin', None) is not None:
+            hit = self._spot(self._twin, twin=True) or hit
+        return hit

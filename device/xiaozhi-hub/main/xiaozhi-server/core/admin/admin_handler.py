@@ -1,5 +1,6 @@
 """统一后台接管后的精简 Kiosk HTTP 接口：仅保留 /admin/ 引导跳转页、410 停用占位和本机 /kiosk/* 内部控制接口。"""
 
+from __future__ import annotations
 import asyncio
 import atexit
 import copy
@@ -313,7 +314,7 @@ class AdminHandler:
             return self._error("仅限本机", 403)
         merged = await self._blocking(self._merged_ro)
         device = request.query.get("device")
-        sess_rec = (llm_router.store().get(device) or {}).get("model") if device else None
+        sess_rec = self._device_choice(device, merged)
         env_gem = os.environ.get("THINKSMART_ALLOW_GEMINI", "")
         memo = getattr(self, "_kiosk_llm_memo", None)
         subkey = (device or "", sess_rec or "", env_gem)
@@ -328,6 +329,13 @@ class AdminHandler:
         if _etag_match(request.headers.get("If-None-Match"), etag):
             return web.Response(status=304, headers=hdrs)
         return web.Response(body=raw_b, content_type="application/json", charset="utf-8", headers=hdrs)
+
+    def _running_default(self, merged: dict):
+        return (self.config.get("selected_module") or merged.get("selected_module") or {}).get("LLM")
+
+    def _device_choice(self, device, merged: dict):
+        """这台设备自己选的、现在还算数的模型（默认模型后来换过的不算），没有就是 None。"""
+        return llm_router.choice_in(llm_router.store().get(device), self._running_default(merged)) if device else None
 
     async def _kiosk_models(self, merged: dict, device: str = None) -> dict:
         data = pages.describe_llm(merged)
@@ -345,10 +353,9 @@ class AdminHandler:
             if g_url and g_mod and g_key and not config_store.is_placeholder(g_key) and not any(o["entry"] == "GrokLLM" for o in options):
                 options.append({"kind": "api", "vendor": "grok", "label": "xAI Grok", "entry": "GrokLLM", "model": g_mod})
         selected = data["selected"]
-        if device:
-            name = (llm_router.store().get(device) or {}).get("model")
-            if name and llm_router.model_ready(merged, name) and any(o["entry"] == name for o in options):
-                selected = name
+        name = self._device_choice(device, merged)
+        if name and llm_router.model_ready(merged, name) and any(o["entry"] == name for o in options):
+            selected = name
         sel_kind = pages.llm_kind(merged, selected) if selected else data["kind"]
         sel_vobj = catalog.VENDOR_BY_ENTRY.get(selected) if sel_kind == "api" else None
         return {
@@ -406,7 +413,7 @@ class AdminHandler:
         if running.get(name) != merged["LLM"][name]:
             running[name] = copy.deepcopy(merged["LLM"][name])
         before = llm_router.store().get(device)
-        await self._blocking(llm_router.store().put, device, {"model": name})
+        await self._blocking(llm_router.save_choice, device, name, self._running_default(merged))
         for item in connections.snapshot():
             conn = connections.get(item["session_id"])
             if conn is None or item["device_id"] != device:
@@ -448,7 +455,22 @@ class AdminHandler:
                 in_rate = rv
         max_in_bytes = min(1920000, int(KIOSK_ASR_MAX_BYTES * max(1.0, in_rate / 16000.0)))
         content = getattr(request, "content", None)
-        pcm = await content.read(max_in_bytes + 1) if (content is not None and hasattr(content, "read")) else await request.read()
+        # StreamReader.read(n) may return just the first TCP fragment. Accumulate
+        # bounded chunks to EOF, including for clients without Content-Length.
+        if (getattr(request, "content_length", None) or 0) > max_in_bytes:
+            return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
+        if hasattr(content, "iter_chunked"):
+            buf = bytearray()
+            try:
+                async for part in content.iter_chunked(65536):
+                    if len(buf) + len(part) > max_in_bytes:
+                        return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
+                    buf.extend(part)
+            except (ConnectionError, asyncio.IncompleteReadError):
+                return self._error("录音接收中断", 400)
+            pcm = bytes(buf)
+        else:
+            pcm = await content.read(max_in_bytes + 1) if hasattr(content, "read") else await request.read()
         if len(pcm) < 2 or len(pcm) > max_in_bytes:
             return self._error("要 30 秒以内的单声道 16 位 PCM", 400)
         if len(pcm) % 2 == 1:
@@ -461,19 +483,28 @@ class AdminHandler:
                 return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
         started = time.monotonic()
 
+        remote_draft = getattr(request, "headers", {}).get("X-Remote-Draft") == "1"
+
         def _run_kiosk_asr(raw_pcm: bytes, rate_hz: int):
             p16 = _resample_kiosk_asr_pcm(raw_pcm, rate_hz) if rate_hz != 16000 else raw_pcm
             if len(p16) < 2 or len(p16) > KIOSK_ASR_MAX_BYTES:
                 return None
+            if remote_draft and callable(getattr(asr, "recognize_remote_pcm", None)):
+                return asr.recognize_remote_pcm(p16)
             return asr.recognize_pcm(p16)
 
         try:
             text = await self._blocking_media(_run_kiosk_asr, pcm, in_rate)
         except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"/kiosk/asr 识别失败: {type(e).__name__}")
+            self.logger.bind(tag=TAG).warning(f"/kiosk/asr 识别失败: {e}")
             return self._error("语音识别服务暂时不可用", 502)
         if text is None:
             return self._error("要 30 秒以内的 16kHz 单声道 16 位 PCM", 400)
+        if text and remote_draft:
+            # Reuse the configured substitutions without recording private
+            # unsent drafts in the conversation recognition history.
+            from core.agent.asr_text import apply_corrections, corrections_of
+            text = apply_corrections(text, corrections_of(self.config))
         return self._json({"ok": True, "text": text, "ms": round((time.monotonic() - started) * 1000)})
 
     async def handle_kiosk_tts(self, request: web.Request):
@@ -492,7 +523,7 @@ class AdminHandler:
         except NotImplementedError:
             return self._error("当前语音合成不支持整句合成", 501)
         except Exception as e:
-            self.logger.bind(tag=TAG).warning(f"/kiosk/tts 合成失败: {type(e).__name__}")
+            self.logger.bind(tag=TAG).warning(f"/kiosk/tts 合成失败: {e}")
             pcm = None
         if not pcm:
             return self._error("合成失败，请检查语音合成服务能否访问", 502)
@@ -542,16 +573,28 @@ class AdminHandler:
         import socket
         import urllib.request as _ureq
         from core.providers.tts.dto.dto import InterfaceType
+        from core.utils import mac_failover
         from core.utils.modules_initialize import initialize_tts
 
         sel_tts = str((self.config.get("selected_module") or {}).get("TTS") or "")
         tts_map = self.config.get("TTS") or {}
+
+        def spare():
+            # [r141] 平时用的声音没念出来：备用的（豆包，再是内置声音）
+            bak = mac_failover.backup_tts_pcm_sync(text, KIOSK_TTS_RATE)
+            return bak[:len(bak) & ~1] if bak and len(bak) >= 400 else b""
+
+        if sel_tts != "IndexStreamTTS":
+            mac_failover.primary_is_cloud("tts")
+            if mac_failover.use_backup("tts"):   # 刚连不上过：先用备用的，提醒、闹钟不用再等一遍
+                bak_pcm = spare()
+                if bak_pcm:
+                    return bak_pcm
         if sel_tts == "IndexStreamTTS":
             idx_cfg = tts_map.get("IndexStreamTTS") or {}
             a_url = str(idx_cfg.get("api_url") or "http://127.0.0.1:11996/tts").strip()
             voice = str(idx_cfg.get("private_voice") or idx_cfg.get("voice") or "xiaohe").strip()
             if a_url.startswith(("http://", "https://")):
-                from core.utils import mac_failover
                 import requests as _reqs
                 mac_failover.register_primary("tts", a_url)
                 ckey = ("IndexStreamTTS", a_url, voice, text)
@@ -666,6 +709,7 @@ class AdminHandler:
                         raw = resp.read(4 * 1024 * 1024)
                     out = self._decode_tts_http_bytes(raw, ctype)
                     if out:
+                        mac_failover.note_ok("tts")
                         return out
                 except Exception:
                     pass
@@ -674,7 +718,18 @@ class AdminHandler:
         try:
             if tts.interface_type != InterfaceType.NON_STREAM:
                 raise NotImplementedError
-            return tts.synthesize_pcm(text, KIOSK_TTS_RATE)
+            try:
+                pcm = tts.synthesize_pcm(text, KIOSK_TTS_RATE)
+            except Exception as e:
+                mac_failover.mark_failed("tts", type(e).__name__)
+                pcm = spare()
+                if not pcm:
+                    raise
+                return pcm
+            if pcm:
+                mac_failover.note_ok("tts")
+                return pcm
+            return spare() or pcm
         finally:
             enc = getattr(tts, "opus_encoder", None)
             if enc is not None and callable(getattr(enc, "close", None)):
@@ -862,7 +917,7 @@ class AdminHandler:
                     conn = connections.get(item["session_id"])
                     if conn is None:
                         continue
-                    cur_m_name = getattr(conn, "llm_model_name", None) or (getattr(conn, "hub_route", None) or {}).get("current")
+                    cur_m_name = (getattr(conn, "hub_route", None) or {}).get("current") or getattr(conn, "llm_model_name", None)
                     try:
                         if cur_m_name and cur_m_name in evicted_llm_names and cur_m_name in avail_llms:
                             await self._blocking(llm_router.switch, conn, cur_m_name, remember=False)
@@ -880,8 +935,8 @@ class AdminHandler:
                 if conn is None:
                     continue
                 cur_m = (
-                    getattr(conn, "llm_model_name", None)
-                    or (getattr(conn, "hub_route", None) or {}).get("current")
+                    (getattr(conn, "hub_route", None) or {}).get("current")
+                    or getattr(conn, "llm_model_name", None)
                     or llm_router.default_name(conn)
                 )
                 if cur_m:
@@ -994,7 +1049,9 @@ class AdminHandler:
                     or getattr(conn, "_client_listening", False)
                     or getattr(conn, "_turn_processing", False)
                 )
-                if ws is not None and not is_busy:
+                if ws is not None and is_busy:
+                    conn._reconnect_when_idle = True  # 聊完再说，见 ConnectionHandler.reconnect_if_idle
+                elif ws is not None:
                     try:
                         await ws.send(json.dumps({"type": "server", "action": "reconnect_idle"}))
                     except Exception:
@@ -1090,13 +1147,8 @@ class AdminHandler:
             or "Origin" in request.headers
         ):
             return self._error("仅限本机内部服务调用", 403)
-        from core.agent.call_names import learner
-
-        # 试录每两秒轮询；只读内存里的进度，不扫配置、更新状态或诊断记录。
-        if request.query.get("scope") == "call-learning":
-            return self._json({"ok": True, "call_learning": learner.status()})
-
         from core.agent import asr_text
+        from core.agent.call_names import learner
 
         merged_d = await self._blocking(self._merged_ro)
         st_d = await self._blocking(collect_status, self.config, merged_d)

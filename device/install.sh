@@ -424,6 +424,8 @@ if [ -f /home/ubuntu/.config/systemd/user/tas5782m-preinit.service ]; then
 fi
 for u in idle-blanker.service vcnl4200-proximity-daemon.service; do
   if [ -f "/etc/systemd/user/$u" ]; then
+    # The stock image brings an old copy in the user's own folder, and that one would win over ours
+    rm -f "/home/ubuntu/.config/systemd/user/$u"
     ln -sfn "/etc/systemd/user/$u" "/home/ubuntu/.config/systemd/user/default.target.wants/$u"
   fi
 done

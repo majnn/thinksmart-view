@@ -2,7 +2,11 @@
 
 平时照旧用 Mac 上的识别（MacASR）、合成（IndexStreamTTS）和经 Mac 网关的大模型。
 Mac 连不上（关机、睡眠、那边断网）或者接口出错时，这一句 / 这一轮当场改用备用；
-之后每 10 秒探测一次 Mac，通了就自动切回。没填备用 Key 时一切照旧，什么都不做。
+之后每 10 秒探测一次 Mac，通了就自动切回。没填备用 Key 时，识别和大模型照旧，什么都不做。
+
+合成还有最后一道备用（r141）：内置声音（EdgeTTS，不用 Key）。没填豆包、或者豆包也没念出来时用它，
+平时用的就是内置声音时没有这一道。不想自动换，把下面的 enabled 设成 false（后台「备用线路」的开关）。
+平时用的不是 Mac 而是别家接口（OpenAITTS）或内置声音时也走这里，只是不定时探测：过 60 秒下一句先试平时用的。
 
 配置在 data/.config.yaml 顶层的 failover 段（管理后台不改这一段；脱敏备份会去掉其中的 Key），
 用 /usr/local/sbin/thinksmart-set-failover-keys 写入，改了不用重启（按文件修改时间重新读）：
@@ -55,6 +59,8 @@ def _log(level: str, msg: str) -> None:
 KINDS = ("asr", "tts", "llm")
 LABELS = {"asr": "语音识别", "tts": "语音合成", "llm": "大模型"}
 BACKUP_LABELS = {"asr": "豆包识别", "tts": "豆包合成", "llm": "DeepSeek 官方"}
+BUILTIN_VOICE_LABEL = "内置声音"
+BUILTIN_TTS_TIMEOUT = 12.0  # 秒：内置声音念一句最多等多久（平时约 1 秒）
 PROBE_INTERVAL = 10.0  # 秒：探测 Mac 的间隔
 PROBE_TIMEOUT = 2.0  # 秒：TCP 连接超时
 PROBE_DOWN_AFTER = 2  # 连续几次连不上才算断（防一次丢包就切）
@@ -143,8 +149,49 @@ def backup_cfg(kind: str):
     return _parse_backup_entry(full.get("failover"), kind)
 
 
+def _selected_entry(kind: str):
+    """平时用的是哪一项：(名字, 这一项的配置)。data/.config.yaml 里没写的看 config.yaml；两处都没写返回 (None, {})。"""
+    full, base = _load(), _load_base_cfg()
+    name = None
+    for src in (full, base):
+        sel = src.get("selected_module") if isinstance(src, dict) else None
+        if isinstance(sel, dict) and sel.get(kind):
+            name = str(sel[kind])
+            break
+    return name, (_merged_entry(kind, name, full, base) if name else {})
+
+
+def _merged_entry(kind: str, name: str, full: dict, base: dict) -> dict:
+    out = {}
+    for src in (base, full):
+        group = src.get(kind) if isinstance(src, dict) else None
+        entry = group.get(name) if isinstance(group, dict) else None
+        if isinstance(entry, dict):
+            out.update(entry)
+    return out
+
+
+def builtin_voice_cfg():
+    """[r141] 内置声音（EdgeTTS）能当备用时返回它的配置。平时用的就是它、关了备用线路、或者不知道平时用哪个，返回 None。"""
+    full = _load()
+    fo = full.get("failover")
+    if isinstance(fo, dict) and fo.get("enabled") is False:
+        return None
+    name, entry = _selected_entry("TTS")
+    if not name or name == "EdgeTTS" or str(entry.get("type") or "").strip().lower() == "edge":
+        return None
+    cfg = {"voice": "zh-CN-XiaoxiaoNeural", "volume": "+50"}
+    cfg.update({k: v for k, v in _merged_entry("TTS", "EdgeTTS", full, _load_base_cfg()).items() if v not in (None, "")})
+    cfg["type"] = "edge"
+    return cfg
+
+
 def has_backup(kind: str) -> bool:
-    return backup_cfg(kind) is not None
+    return backup_cfg(kind) is not None or (kind == "tts" and builtin_voice_cfg() is not None)
+
+
+def backup_label(kind: str) -> str:
+    return BUILTIN_VOICE_LABEL if kind == "tts" and backup_cfg("tts") is None else BACKUP_LABELS[kind]
 
 
 # ---------------------------------------------------------------- 状态与探测 ----------------------------------------
@@ -154,6 +201,7 @@ _state = {k: {"probe_fail": 0, "probe_down": False, "fail_until": 0.0, "using": 
           for k in KINDS}
 _targets = {}  # kind -> (host, port)
 _probe = {"started": False}
+_cloud = set()  # 平时用的不是 Mac 的那几类（不探测，日志里也不说 Mac）
 
 
 def _redact_fo_err(msg: str) -> str:
@@ -194,6 +242,7 @@ def register_primary(kind: str, url) -> None:
         return
     was_using = False
     with _state_lock:
+        _cloud.discard(kind)
         prev = _targets.get(kind)
         _targets[kind] = t
         if prev is not None and prev != t:
@@ -202,6 +251,23 @@ def register_primary(kind: str, url) -> None:
             st["probe_down"] = False
             st["fail_until"] = 0.0
             was_using = bool(st["using"])
+    if was_using:
+        _set_using(kind, False)
+
+
+def primary_is_cloud(kind: str) -> None:
+    """[r141] 平时用的是别家接口或内置声音，不是 Mac：不定时去探测，之前登记过的 Mac 地址也不再管用。"""
+    if kind not in KINDS:
+        return
+    with _state_lock:
+        if kind in _cloud and kind not in _targets:
+            return
+        _cloud.add(kind)
+        if _targets.pop(kind, None) is None:
+            return
+        st = _state[kind]
+        st["probe_fail"], st["probe_down"], st["fail_until"] = 0, False, 0.0
+        was_using = bool(st["using"])
     if was_using:
         _set_using(kind, False)
 
@@ -237,14 +303,24 @@ def _write_status() -> None:
                     os.unlink(tmp)
 
 
+def refresh_status() -> None:
+    """[ThinkSmart r106] 服务启动时调一次。状态文件只在切换那一刻写：正用着备用时服务重启过，文件里就一直留着
+    “备用”，后台照着显示旧的。有旧文件才重写，没有就不建（重启后一律从主线路开始，连不上会再切）。"""
+    if os.path.isfile(STATUS_PATH):
+        _write_status()
+
+
 def _set_using(kind: str, using: bool, reason: str = "") -> None:
     with _state_lock:
         st = _state[kind]
         if st["using"] == using:
             return
         st.update(using=using, since=time.time(), reason=reason)
+    cloud = kind in _cloud
     if using:
-        _log("warning", f"Mac 的{LABELS[kind]}连不上（{reason}），改用备用：{BACKUP_LABELS[kind]}")
+        _log("warning", f"{'平时用的' if cloud else 'Mac 的'}{LABELS[kind]}连不上（{reason}），改用备用：{backup_label(kind)}")
+    elif cloud:
+        _log("info", f"{LABELS[kind]}换回平时用的")
     else:
         _log("info", f"Mac 的{LABELS[kind]}恢复了，切回 Mac")
     _write_status()
@@ -293,6 +369,11 @@ def _probe_loop() -> None:
                     _set_using(kind, True, "探测连不上")
                 elif clear:
                     _set_using(kind, False)
+            with _state_lock:  # 不探测的那几类：记着的故障过了时限，下一句会先试平时用的，状态也跟着改回来
+                over = [k for k in KINDS if k not in _targets and _state[k]["using"]
+                        and time.monotonic() >= _state[k]["fail_until"]]
+            for kind in over:
+                _set_using(kind, False)
         except Exception as e:
             _log("debug", f"探测 Mac 出错: {type(e).__name__}")
         time.sleep(PROBE_INTERVAL)
@@ -602,26 +683,13 @@ def _has_speakable_chars(text: str) -> bool:
     return bool(_re.search(r"[\w\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7af]", str(text or "")))
 
 
-def backup_tts_pcm_sync(text: str, sample_rate=24000, timeout: float = 15.0):
-    """同步拿一整段备用合成的 PCM（采样率 tts_rate(sample_rate)）；没配备用或失败返回 None。"""
-    c = backup_cfg("tts")
-    if c is None or not text or not _has_speakable_chars(text):
-        return None
+def _pcm_from_thread(make, timeout: float, label: str):
+    """在单独的线程和事件循环里跑一次合成（调用的地方可能自己就在事件循环里），失败或超时返回 None。"""
     out = {}
 
     def run():
-        async def go():
-            buf = bytearray()
-            async with contextlib.aclosing(doubao_tts_stream(c, text, sample_rate)) as stream:
-                async for ch in stream:
-                    buf.extend(ch)
-                    if len(buf) > 16 * 1024 * 1024:
-                        raise ValueError("failover TTS PCM exceeds 16 MiB")
-            even_n = len(buf) & ~1
-            return bytes(buf[:even_n])
-
         try:
-            out["pcm"] = asyncio.run(asyncio.wait_for(go(), timeout))
+            out["pcm"] = asyncio.run(asyncio.wait_for(make(), timeout))
         except Exception as e:
             out["err"] = e
 
@@ -629,12 +697,76 @@ def backup_tts_pcm_sync(text: str, sample_rate=24000, timeout: float = 15.0):
     t.start()
     t.join(timeout + 1.0)
     if t.is_alive():
-        _log("warning", "备用合成（豆包）超时")
+        _log("warning", f"{label}超时")
         return None
     if "err" in out:
-        _log("warning", f"备用合成（豆包）失败: {type(out['err']).__name__} {_redact_fo_err(out['err'])}")
+        _log("warning", f"{label}失败: {type(out['err']).__name__} {_redact_fo_err(out['err'])}")
         return None
     return out.get("pcm") or None
+
+
+async def _doubao_tts_pcm(c: dict, text: str, sample_rate) -> bytes:
+    buf = bytearray()
+    async with contextlib.aclosing(doubao_tts_stream(c, text, sample_rate)) as stream:
+        async for ch in stream:
+            buf.extend(ch)
+            if len(buf) > 16 * 1024 * 1024:
+                raise ValueError("failover TTS PCM exceeds 16 MiB")
+    return bytes(buf[:len(buf) & ~1])
+
+
+_builtin = {"fail_until": 0.0, "cfg": None, "voice": None}
+
+
+def _builtin_voice(c: dict):
+    if _builtin["voice"] is None or _builtin["cfg"] != c:
+        from core.utils import tts as tts_utils
+
+        _builtin.update(voice=tts_utils.create_instance("edge", c, True), cfg=c)
+    return _builtin["voice"]
+
+
+def _decode_builtin(audio, inst, sr: int) -> bytes:
+    from core.utils import pcm_gain
+    from core.utils.util import decode_audio_bytes
+
+    pcm = decode_audio_bytes(audio, inst.audio_file_type, sr) if audio else b""
+    return pcm_gain.apply_gain(pcm, inst.post_gain, sr) if pcm else b""
+
+
+async def builtin_tts_pcm(text: str, sample_rate=24000) -> bytes:
+    """[r141] 用内置声音（EdgeTTS）念一句，返回 16 位单声道 PCM（采样率 tts_rate(sample_rate)）。
+
+    没有可用的返回空；它自己也连不上时，记 60 秒不再试（没网时每一句都去等，回答会拖得很久）。"""
+    c = builtin_voice_cfg()
+    if c is None or not text or not _has_speakable_chars(text) or time.monotonic() < _builtin["fail_until"]:
+        return b""
+    try:
+        inst = _builtin_voice(c)
+        audio = await asyncio.wait_for(inst.text_to_speak(text, None), BUILTIN_TTS_TIMEOUT)
+        pcm = await asyncio.to_thread(_decode_builtin, audio, inst, tts_rate(sample_rate))
+        if not pcm:
+            raise RuntimeError("没有返回音频")
+    except Exception as e:
+        _builtin["fail_until"] = time.monotonic() + FAIL_TTL
+        _log("warning", f"内置声音也没念出来: {type(e).__name__} {_redact_fo_err(e)}")
+        return b""
+    _builtin["fail_until"] = 0.0
+    return pcm
+
+
+def backup_tts_pcm_sync(text: str, sample_rate=24000, timeout: float = 15.0):
+    """同步拿一整段备用合成的 PCM（采样率 tts_rate(sample_rate)）：先豆包，再内置声音；都没有或都失败返回 None。"""
+    if not text or not _has_speakable_chars(text):
+        return None
+    c = backup_cfg("tts")
+    if c is not None:
+        pcm = _pcm_from_thread(lambda: _doubao_tts_pcm(c, text, sample_rate), timeout, "备用合成（豆包）")
+        if pcm:
+            return pcm
+    if builtin_voice_cfg() is None:
+        return None
+    return _pcm_from_thread(lambda: builtin_tts_pcm(text, sample_rate), BUILTIN_TTS_TIMEOUT + 2.0, "内置声音")
 
 
 # ---------------------------------------------------------------- 大模型 ------------------------------------------

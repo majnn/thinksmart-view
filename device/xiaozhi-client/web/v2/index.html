@@ -94,7 +94,7 @@
         <div class="box" id="saverCard">
           <div class="rw"><div class="lb"><b>屏保总开关</b><span id="svNote"></span></div>
             <button class="switch" id="svSwitch" role="switch" aria-checked="true" aria-label="屏保总开关"><i></i></button></div>
-          <div class="rw" id="svStyleRow"><div class="lb"><b>屏保样式</b><span>选「纯黑」不显示时钟，直接熄屏</span></div>
+          <div class="rw" id="svStyleRow"><div class="lb"><b>屏保样式</b><span>纯黑只显示黑色画面，背光由自动息屏控制</span></div>
             <div class="sv-style-ctl">
               <div class="seg" id="svStyleSeg" role="group" aria-label="屏保样式">
                 <button type="button" data-sv-style="classic">大时钟</button>
@@ -108,18 +108,52 @@
             <div class="opts five" id="svMinutes">
               <button type="button" data-m="1">1 分钟</button><button type="button" data-m="2">2 分钟</button><button type="button" data-m="3">3 分钟</button><button type="button" data-m="5">5 分钟</button><button type="button" data-m="10">10 分钟</button>
             </div></div>
-          <div class="rw" id="svNightRow"><div class="lb"><b>夜间关灯自动熄屏</b><span>深夜或关灯后不显示屏保，直接熄屏</span></div>
-            <button class="switch" id="svNightSwitch" role="switch" aria-checked="true" aria-label="夜间关灯自动熄屏"><i></i></button></div>
+          <div class="rw col" id="svLightRow">
+            <div class="lb"><b>屏保亮度</b><span id="svLightNote"></span></div>
+            <div class="seg wide" id="svLightMode" role="group" aria-label="屏保亮度">
+              <button type="button" data-mode="style">样式默认</button>
+              <button type="button" data-mode="system">跟随系统</button>
+              <button type="button" data-mode="custom">自定义</button>
+            </div>
+            <div class="bar" id="svLevelBar" hidden>
+              <input type="range" class="range" min="0" max="100" value="20" id="svLevel" aria-label="自定义屏保亮度" data-pad="14">
+              <span class="bv" id="svLevelVal"></span>
+            </div>
+          </div>
+          <div class="rw" id="svScheduleRow">
+            <div class="lb"><b>指定时段</b><span id="svScheduleNote"></span></div>
+            <button type="button" class="switch" id="svSchedule" role="switch" aria-checked="false" aria-label="屏保指定时段"><i></i></button>
+          </div>
+          <div class="rw col" id="svWindow" hidden>
+            <button class="idle-times" type="button" id="svEdit" aria-expanded="false" aria-controls="svEditor">
+              <span>开始<b id="svStart"></b></span><span class="idle-to">至</span><span>结束<b id="svEnd"></b></span><strong>调整</strong>
+            </button>
+            <div class="idle-editor" id="svEditor" hidden></div>
+          </div>
         </div>
-        <div class="grp">熄屏</div>
-        <div class="box">
-          <div class="rw"><div class="lb"><b>自动熄屏</b><span id="offNote"></span></div>
-            <button class="switch" id="offSwitch" role="switch" aria-checked="true" aria-label="自动熄屏"><i></i></button></div>
-          <div class="rw col"><div class="opts five" id="offMinutes">
+        <div class="grp">息屏</div>
+        <div class="box" id="offCard">
+          <div class="rw"><div class="lb"><b>自动息屏</b><span id="offNote"></span></div>
+            <button class="switch" id="offSwitch" role="switch" aria-checked="true" aria-label="自动息屏"><i></i></button></div>
+          <div class="rw col" id="offMinutesRow"><div class="lb"><b>无操作后息屏</b></div><div class="opts five" id="offMinutes">
             <button data-m="1">1 分钟</button><button data-m="3">3 分钟</button><button data-m="5">5 分钟</button><button data-m="10">10 分钟</button><button data-m="30">30 分钟</button>
           </div></div>
+          <div class="rw" id="offScheduleRow">
+            <div class="lb"><b>指定时段</b><span id="offScheduleNote"></span></div>
+            <button type="button" class="switch" id="offSchedule" role="switch" aria-checked="false" aria-label="自动息屏指定时段"><i></i></button>
+          </div>
+          <div class="rw col" id="offWindow" hidden>
+            <button class="idle-times" type="button" id="offEdit" aria-expanded="false" aria-controls="offEditor">
+              <span>开始<b id="offStart"></b></span><span class="idle-to">至</span><span>结束<b id="offEnd"></b></span><strong>调整</strong>
+            </button>
+            <div class="idle-editor" id="offEditor" hidden></div>
+          </div>
+          <div class="rw" id="offWakeRow" hidden>
+            <div class="lb"><b>时段结束时亮屏</b><span>手动关屏后保持关闭</span></div>
+            <button type="button" class="switch" id="offWake" role="switch" aria-checked="true" aria-label="时段结束时亮屏"><i></i></button>
+          </div>
         </div>
-        <p class="note">屏保时左右滑动可切样式，轻触返回；碰一下屏幕、走近或叫「你好小智」就亮。</p>
+        <p class="note" id="idleSummary"></p>
       </section>
 
       <section class="sec" data-sec="sound">
@@ -306,7 +340,7 @@
       <label class="w-field" id="wFieldSsid"><span>网络名称</span>
         <input id="wSsid" type="text" placeholder="输入 Wi-Fi 名称（SSID）" enterkeyhint="next" autocomplete="off" spellcheck="false"></label>
       <label class="w-field" id="wFieldPw"><span>密码</span>
-        <input id="wPw" type="password" maxlength="64" data-kb-enter="连接" data-ts-num="1" autocomplete="off" spellcheck="false">
+        <input id="wPw" type="password" maxlength="64" data-kb-enter="连接" autocomplete="off" spellcheck="false">
         <button class="w-eye" id="wEye" type="button">显示</button></label>
       <div class="w-info-box" id="wInfoBox" hidden>
         <div class="w-info-grid">

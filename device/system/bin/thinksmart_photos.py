@@ -92,6 +92,7 @@ DEFAULT_SETTINGS: dict[str, Any] = {
     'show_weather': True,
     'show_caption': True,
     'ken_burns': True,
+    'night_off': False,     # Claude r141: let the full-screen frame go dark at night (23:00-6:30)
 }
 
 DEFAULT_NAS: dict[str, Any] = {
@@ -656,7 +657,7 @@ def _normalize_settings(raw: object) -> dict[str, Any]:
     out['fit_mode'] = fm if fm in VALID_FIT_MODES else DEFAULT_SETTINGS['fit_mode']
     aa = str(src.get('active_album') or '').strip()[:32]
     out['active_album'] = aa
-    for bk in ('show_clock', 'show_weather', 'show_caption', 'ken_burns'):
+    for bk in ('show_clock', 'show_weather', 'show_caption', 'ken_burns', 'night_off'):
         if bk in src:
             out[bk] = bool(src[bk])
     return out
@@ -2509,7 +2510,7 @@ def update_settings(patch: dict[str, Any], home_state: Path | None = None) -> di
     with _index_lock(root):
         data = _read_index_unlocked(root)
         merged = dict(data['settings'])
-        for k in ('interval', 'order', 'fit_mode', 'active_album', 'show_clock', 'show_weather', 'show_caption', 'ken_burns'):
+        for k in ('interval', 'order', 'fit_mode', 'active_album', 'show_clock', 'show_weather', 'show_caption', 'ken_burns', 'night_off'):
             if k in patch:
                 merged[k] = patch[k]
         norm = _normalize_settings(merged)

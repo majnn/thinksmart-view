@@ -30,6 +30,8 @@ States shown to the page: idle, connecting, listening, thinking, speaking.
 """
 import asyncio
 import collections
+import contextlib
+import functools
 import io
 import json
 import logging
@@ -47,7 +49,7 @@ import numpy as np
 
 from . import alarms, assistant, bridge, bt, config, mcp, wake_asr, wake_verify
 from .audio import OUT_RATE, Audio, load_wav
-from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, normalize_screen_off, normalize_screensaver
+from .device import Keys, PHASE_SOCKET, SCREENSAVER_STYLES, Screen, current_screen_phase, normalize_screen_off, normalize_screensaver, stored_rule
 from .hub import Hub
 from .kws import Kws
 from .opus import Decoder, Encoder
@@ -56,6 +58,17 @@ log = logging.getLogger(__name__)
 
 ROOT = Path(__file__).resolve().parent.parent
 CALL_FLAG = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'intercom-call-active'
+AUDIO_STALL_STATE_PATH = Path(os.environ.get('XDG_RUNTIME_DIR', '/run/user/1000')) / 'thinksmart-audio-stall.json'
+AUDIO_STALL_WINDOW_S = 300.0
+AUDIO_STALL_MAX_RESTARTS = 2
+AUDIO_HEALTHY_CLEAR_S = 60.0
+AUDIO_RECOVER_BACKOFF_S = (30.0, 60.0, 120.0, 300.0)
+# [Claude r110] a dead stream is opened again in place before anything is restarted
+AUDIO_LOOK_AGAIN_S = 0.6     # a program that was held up for a moment needs no repair: look twice
+AUDIO_REVIVE_S = 12.0        # for all tries together (the audio DSP once hung for about 10 s and came back)
+AUDIO_REVIVE_TRY_S = 2.5     # so soon after opening the callbacks have to run
+AUDIO_REVIVE_PAUSE_S = 0.5   # before the next try
+AUDIO_REVIVE_MAX = 3         # within AUDIO_STALL_WINDOW_S: a stream that keeps dying gets a fresh process
 _DEFAULT_CALL_FLAG = CALL_FLAG
 _DEFAULT_CALL_FLAG_STR = str(_DEFAULT_CALL_FLAG)
 _UX_MIRROR_STR = str(_DEFAULT_CALL_FLAG.with_name('uxplay-mirroring-active'))
@@ -228,6 +241,31 @@ async def remember_airplay_pref(cli, en_now: bool) -> None:
     await asyncio.to_thread(lambda: config.save(airplay=en_now, airplay_pref_v=AIRPLAY_PREF_V))
 
 
+def _build_kws(cfg, kws_dir, lines, paths, keep_recent):
+    """The wake word model for these settings (takes a second or two)."""
+    return Kws(kws_dir, lines, cfg['kws_score'], cfg['kws_threshold'], paths, cfg['kws_gain_db'], keep_recent=keep_recent,
+               twin=assistant.wake_level(cfg) == 'high')
+
+
+def _blocks_after(backlog, since):
+    """The microphone blocks behind one of them; all of them when it is None or no longer there."""
+    blocks = list(backlog)
+    for i, block in enumerate(blocks):
+        if block is since:
+            return blocks[i + 1:]
+    return blocks
+
+
+def _persist_idle_rule(key, normalize, cached, changes):
+    # Admin can write while the local API is offline. Validate the effective
+    # pair of times against that latest copy, not a stale in-memory snapshot.
+    def merge(data):
+        base = stored_rule(normalize, data[key]) if key in data else cached
+        return {key: normalize(base, changes)}
+
+    return config.save(_merge=merge)[key]
+
+
 class Client:
     _NATIVE_SPEAKER_HOLD = True
 
@@ -277,9 +315,7 @@ class Client:
         kws_dir = str(ROOT / 'models' / 'kws-zh')
         keep_rec = self._need_keep_recent(cfg, cfg.get('wake_words'), kws_dir)
         try:
-            self.kws = Kws(kws_dir, cfg['wake_words'],
-                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
-                           keep_recent=keep_rec)
+            self.kws = _build_kws(cfg, kws_dir, cfg['wake_words'], cfg['kws_paths'], keep_rec)
         except ValueError as e:
             log.warning('invalid configured wake_words (%s); sanitizing fallback', type(e).__name__)
             valid_words = []
@@ -294,11 +330,19 @@ class Client:
                 valid_words = [assistant.PRESETS[0][0]]
             cfg['wake_words'] = valid_words[:assistant.MAX_ACTIVE_WAKE_WORDS]
             keep_rec = self._need_keep_recent(cfg, cfg['wake_words'], kws_dir)
-            self.kws = Kws(kws_dir, cfg['wake_words'],
-                           cfg['kws_score'], cfg['kws_threshold'], cfg['kws_paths'], cfg['kws_gain_db'],
-                           keep_recent=keep_rec)
+            self.kws = _build_kws(cfg, kws_dir, cfg['wake_words'], cfg['kws_paths'], keep_rec)
         self.verifier = wake_verify.make(cfg['wake_verify'], cfg['wake_words'], cfg['hub_http'])
-        self.asr_verify = None
+        asr_dir = wake_asr.model_dir(ROOT)
+        self.asr_verify = wake_asr.AsrVerifier(asr_dir) if asr_dir is not None else None
+        if self.asr_verify is not None:
+            self.asr_verify.on_ready = self._asr_took_over
+        self._wake_more = None        # further wake word hits while one is being checked (_second_look)
+        self._audio_degraded = False
+        self._audio_error = ''
+        self._audio_healthy_cleared = False
+        self._audio_reviving = False   # a dead stream is being opened again
+        self._audio_revived = []       # when that worked (monotonic)
+        self._audio_stall_state_path = AUDIO_STALL_STATE_PATH
         self._maybe_start_asr(cfg, cfg.get('wake_words'))
         self.backlog = None           # mic blocks since a wake word hit, uploaded once listening starts
         self.audio = Audio(self._on_block)
@@ -344,20 +388,12 @@ class Client:
             log.warning('invalid brightness %r, using 100', level)
             level = 100
         self.screen.level = max(0, min(100, int(level)))
-        try:
-            self.screen_off = normalize_screen_off(cfg.get('screen_off'))
-        except ValueError:
-            log.warning('invalid screen_off %r, using the default', cfg.get('screen_off'))
-            self.screen_off = normalize_screen_off(None)
-        try:
-            self.screensaver = normalize_screensaver(cfg.get('screensaver'))
-        except ValueError:
-            log.warning('invalid screensaver %r, using the default', cfg.get('screensaver'))
-            self.screensaver = normalize_screensaver(None)
-        self.screen.saver_after = self._saver_after_seconds()
-        self.screen.saver_night_skip = bool(self.screensaver['enabled'] and self.screensaver['night_skip'])
-        self.screen.saver_style = self.screensaver['style']
-        self.screen.idle = self._screen_off_seconds()   # written by start()'s release()
+        self._idle_lock = asyncio.Lock()
+        self.screen_off = stored_rule(normalize_screen_off, cfg.get('screen_off'))
+        self.screensaver = stored_rule(normalize_screensaver, cfg.get('screensaver'))
+        self.screen.set_screensaver(self._saver_after_seconds(), self.screensaver,
+                                    self.screensaver['style'], publish=False)
+        self.screen.blank_after(self._screen_off_seconds(), self.screen_off, publish=False)
         self.hub_seen = 0.0           # monotonic: last answer from the hub's HTTP side (health check)
         self.keys = Keys(on_step=self.volume_step, on_mic=self._on_mic)
         self.volume = None            # the device volume 0-100 (keys, voice, the page), as last read or set
@@ -469,7 +505,9 @@ class Client:
         if kws is not self._kws_obj:
             self._kws_obj = kws
             self._kws_is_native = isinstance(kws, Kws)
-        if (self.uploading and not self.vad_ended) or getattr(self, '_verifying_wake', 0) > 0 or self.state == 'connecting':
+        more = getattr(self, '_wake_more', None)      # r111: set while _second_look runs: the spotter goes on listening
+        if ((self.uploading and not self.vad_ended)
+                or (more is None and (getattr(self, '_verifying_wake', 0) > 0 or self.state == 'connecting'))):
             self._kws_paused = True
             hit = None
         else:
@@ -504,17 +542,22 @@ class Client:
                 hit = kws.feed(wake_block, energy_sq=wake_energy_sq)
             else:
                 hit = kws.feed(wake_block)
+            if hit and more is not None:
+                log.info('wake word: %s (during the second look)', hit)
+                more.append((hit, kws.recent(), kws.last_hit_meta() if hasattr(kws, 'last_hit_meta') else None, block))
+                if hasattr(kws, 'clear_refractory'):
+                    kws.clear_refractory()
+                hit = None
         backlog = self.backlog
         if hit:
             if (kws is not self.kws or test_seq != getattr(self, '_wake_test_seq', 0)
                     or user_gen != getattr(self, '_user_gen', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0)):
                 return
             log.info('wake word detected')
-            if not testing:
-                if self.vad_ended:
-                    self.uploading = False   # keep what follows for the new question, not the old one
-                # Preserve a question spoken immediately after the wake word.
-                self.backlog = collections.deque(maxlen=199)
+            if not testing and self.vad_ended:
+                self.uploading = False   # keep what follows for the new question, not the old one
+            # Preserve a question spoken immediately after the wake word (and the end of the word for the second look).
+            self.backlog = collections.deque(maxlen=199)
             capture = (kws, test_seq, user_gen, cfg_seq, testing, self.backlog)
             hit_meta = kws.last_hit_meta() if hasattr(kws, 'last_hit_meta') else None
             need_rec = bool(
@@ -632,6 +675,7 @@ class Client:
                 'screen_night': self.screen_night,
                 'screen_preview': self._screen_preview, 'screen_style': self._preview_style or self.screensaver['style'],
                 'screen_hold': bool(self.screen.ui_hold),
+                'screen_saver_suspended': bool(getattr(self.screen, 'saver_suspended', False)),
                 'volume': self.volume}
 
     def mic_off_toast(self):
@@ -742,11 +786,13 @@ class Client:
         return (kp / 'encoder.onnx').is_file() and (kp / 'tokens.txt').is_file()
 
     @staticmethod
-    def _append_verify_tail(audio, my_backlog, hit_meta, max_extra_s: float = 0.18):
+    def _append_verify_tail(audio, my_backlog, hit_meta, max_extra_s: float = 0.18, since=None):
+        """The sound of a hit with what the microphone has brought since (since: the last block before the hit,
+        when it is not the one the backlog began with)."""
         if audio is None or my_backlog is None:
             return audio, hit_meta
         try:
-            blocks = list(my_backlog)
+            blocks = _blocks_after(my_backlog, since)
         except Exception:
             return audio, hit_meta
         if not blocks:
@@ -770,46 +816,265 @@ class Client:
             return merged, (ts, float(st) + (len(tail) / 16000.0))
         return merged, hit_meta
 
-    def _maybe_start_asr(self, cfg, wake_words=None):
-        """Load the on-device Paraformer recogniser once if models/asr-verify is installed."""
-        mdir = ROOT / 'models' / wake_asr.MODEL_DIRNAME
-        if not (mdir / 'model.int8.onnx').is_file() or not (mdir / 'tokens.txt').is_file():
+    def _with_more_sound(self, audio, my_backlog, hit_meta, since, by):
+        """For the second try of a second look: the hit with 0.45 s of what followed."""
+        while (my_backlog is not None and time.monotonic() < by
+               and sum(len(b) for b in _blocks_after(my_backlog, since)) < 0.45 * 16000):
+            time.sleep(0.02)
+        return self._append_verify_tail(audio, my_backlog, hit_meta, 0.45, since)
+
+    def _audio_stall_path(self) -> Path:
+        p = getattr(self, '_audio_stall_state_path', AUDIO_STALL_STATE_PATH)
+        return Path(p) if not isinstance(p, Path) else p
+
+    def _read_stall_restarts(self, now_m: float) -> list[float]:
+        p = self._audio_stall_path()
+        try:
+            if not p.is_file() or p.is_symlink():
+                return []
+            raw = json.loads(p.read_text(encoding='utf-8'))
+        except (OSError, ValueError):
+            return []
+        stamps = raw.get('restarts') if isinstance(raw, dict) else None
+        if not isinstance(stamps, list):
+            return []
+        out: list[float] = []
+        for item in stamps:
+            if isinstance(item, (int, float)) and not isinstance(item, bool):
+                val = float(item)
+                if math.isfinite(val) and 0.0 <= (now_m - val) < AUDIO_STALL_WINDOW_S:
+                    out.append(val)
+        return out
+
+    def _write_stall_restarts(self, stamps: list[float]) -> None:
+        p = self._audio_stall_path()
+        if not stamps:
+            self._clear_stall_state()
             return
+        tmp = p.with_name(f'.{p.name}.{os.getpid()}.{time.monotonic_ns()}.tmp')
+        try:
+            p.parent.mkdir(parents=True, exist_ok=True)
+            fd = os.open(str(tmp), os.O_WRONLY | os.O_CREAT | os.O_TRUNC | getattr(os, 'O_NOFOLLOW', 0), 0o600)
+            with os.fdopen(fd, 'w', encoding='utf-8') as fh:
+                json.dump({'restarts': stamps}, fh)
+            os.replace(tmp, p)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+            log.debug('audio stall state not written: %s', exc)
+
+    def _clear_stall_state(self) -> None:
+        p = self._audio_stall_path()
+        with contextlib.suppress(OSError):
+            if not p.is_symlink():
+                p.unlink()
+
+    def _handle_audio_stall(self, reason: str, *, now: float | None = None, exit_fn=None) -> bool:
+        """Circuit-break repeated audio stalls (max 2 auto-restarts / 300s) to preserve :8090 UI and screen blanking."""
+        reason_s = str(reason or 'audio stalled').strip()[:200]
+        if getattr(self, '_audio_degraded', False):
+            self._audio_error = reason_s
+            return True
+        now_m = time.monotonic() if now is None else float(now)
+        recent = self._read_stall_restarts(now_m)
+        if len(recent) < AUDIO_STALL_MAX_RESTARTS:
+            recent.append(now_m)
+            self._write_stall_restarts(recent)
+            log.error(
+                'audio is dead (%s): exiting to be restarted (%d/%d in %ds)',
+                reason_s, len(recent), AUDIO_STALL_MAX_RESTARTS, int(AUDIO_STALL_WINDOW_S),
+            )
+            (exit_fn or os._exit)(1)
+            return False
+        self._audio_degraded = True
+        self._audio_error = reason_s
+        self._audio_healthy_cleared = False
+        self._audio_healthy_since = 0.0
+        self._audio_recover_attempt = 0
+        self._audio_recover_next_at = now_m + AUDIO_RECOVER_BACKOFF_S[0]
+        log.error(
+            'audio is dead (%s): circuit breaker tripped (%d restarts in %ds), staying in degraded mode',
+            reason_s, len(recent), int(AUDIO_STALL_WINDOW_S),
+        )
+        return True
+
+    def _watch_audio(self, now: float) -> None:
+        """Called by the ticker: the sound has to go on."""
+        stalled = self.audio.stalled()
+        healthy_fn = getattr(self.audio, 'callbacks_healthy', None)
+        if not stalled and callable(healthy_fn) and healthy_fn():
+            self._on_audio_healthy(now=now)
+        elif getattr(self, '_audio_degraded', False):
+            if stalled:
+                self._audio_error = stalled
+            if now >= getattr(self, '_audio_recover_next_at', 0.0) and not getattr(self, '_audio_recovering', False):
+                self._audio_task = asyncio.create_task(self._try_recover_audio())
+        elif stalled and not getattr(self, '_audio_reviving', False):
+            self._audio_reviving = True
+            self._audio_task = asyncio.create_task(self._revive_audio())
+
+    async def _open_audio(self, open_fn, limit: float | None = None) -> None:
+        """Run open_fn and wait until the callbacks run."""
+        async with asyncio.timeout(limit):
+            await asyncio.to_thread(open_fn)
+        end = time.monotonic() + AUDIO_REVIVE_TRY_S
+        while not self.audio.callbacks_healthy():
+            if time.monotonic() > end:
+                raise RuntimeError('opened, but no callback')
+            await asyncio.sleep(0.05)
+
+    async def _revive_audio(self) -> None:
+        """Open the dead stream again while the other one goes on. If that does not help: restart."""
+        audio, began, tries, error = self.audio, time.monotonic(), 0, ''
+        try:
+            await asyncio.sleep(AUDIO_LOOK_AGAIN_S)
+            dead = audio.dead()
+            if not dead:
+                return
+            why = ', '.join(f'{text} (its thread: {audio.waiting_in(which)})' for which, text in dead.items())
+            self._audio_revived = [at for at in self._audio_revived if began - at < AUDIO_STALL_WINDOW_S]
+            if len(self._audio_revived) >= AUDIO_REVIVE_MAX:
+                error = f'already opened again {len(self._audio_revived)} times'
+            while not error or (tries and time.monotonic() - began < AUDIO_REVIVE_S):
+                tries += 1
+                try:
+                    await self._open_audio(lambda: audio.reopen(tuple(dead)), began + AUDIO_REVIVE_S - time.monotonic())
+                except TimeoutError:
+                    error = 'PipeWire does not answer'
+                    break
+                except Exception as exc:
+                    error = str(exc)[:120] or type(exc).__name__
+                    await asyncio.sleep(AUDIO_REVIVE_PAUSE_S)
+                    dead = {**dead, **audio.dead()}
+                    if not audio.callbacks_healthy():
+                        continue
+                self._audio_revived.append(time.monotonic())
+                log.warning('audio: %s; opened again in place after %.1f s (try %d)', why, time.monotonic() - began, tries)
+                return
+            self._handle_audio_stall(f'{why}; opening it again did not help: {error}')
+        except Exception as exc:
+            log.exception('audio: reviving failed')
+            self._handle_audio_stall(f'reviving failed: {exc}')
+        finally:
+            self._audio_reviving = False
+
+    async def _try_recover_audio(self) -> None:
+        if getattr(self, '_audio_recovering', False):
+            return
+        self._audio_recovering = True
+        try:
+            await self._open_audio(getattr(self.audio, 'restart', None) or self.audio.start)
+            log.info('audio in-process recovery succeeded: streams reopened')
+            self._audio_degraded = False
+            self._audio_error = ''
+            self._audio_recover_attempt = 0
+            self._audio_healthy_since = time.monotonic()
+            self._audio_healthy_cleared = False
+        except Exception as exc:
+            attempt = getattr(self, '_audio_recover_attempt', 0) + 1
+            self._audio_recover_attempt = attempt
+            idx = min(attempt, len(AUDIO_RECOVER_BACKOFF_S) - 1)
+            delay = AUDIO_RECOVER_BACKOFF_S[idx]
+            self._audio_recover_next_at = time.monotonic() + delay
+            self._audio_error = f'audio recovery failed: {str(exc)[:160]}'
+            log.warning('audio in-process recovery attempt %d failed (%s); next retry in %ds', attempt, exc, int(delay))
+        finally:
+            self._audio_recovering = False
+
+    def _on_audio_healthy(self, *, now: float | None = None) -> None:
+        now_m = time.monotonic() if now is None else float(now)
+        since = getattr(self, '_audio_healthy_since', 0.0)
+        if since <= 0.0:
+            since = self._audio_healthy_since = now_m
+        if getattr(self, '_audio_degraded', False) or getattr(self, '_audio_error', ''):
+            log.info('audio callbacks recovered: leaving degraded mode (%s)', self._audio_error)
+            self._audio_degraded = False
+            self._audio_error = ''
+            self._audio_recover_attempt = 0
+        if not getattr(self, '_audio_healthy_cleared', False):
+            sustained_fn = getattr(self.audio, 'sustained_healthy', None)
+            if callable(sustained_fn):
+                ok = sustained_fn(AUDIO_HEALTHY_CLEAR_S)
+            else:
+                ok = (now_m - since) >= AUDIO_HEALTHY_CLEAR_S
+            if ok:
+                self._clear_stall_state()
+                self._audio_healthy_cleared = True
+
+    def _maybe_start_asr(self, cfg=None, wake_words=None):
+        """Load the on-device Paraformer recogniser once if models/asr-verify is installed."""
         av = getattr(self, 'asr_verify', None)
         if av is None:
-            av = wake_asr.AsrVerifier(mdir)
-            self.asr_verify = av
+            return
         words = wake_words if wake_words is not None else (cfg or {}).get('wake_words')
         av.set_wake_words(words)
-        if words:
+        if any(av.supports(assistant.label_of(w)) for w in (words or ())):
             av.start()
+
+    @staticmethod
+    def _asr_took_over():
+        """r109: the second look is wake_asr's from now on. The wake word model's own recognisers leave memory
+        (they come back if wake_asr ever fails), and so does what loading its 80 MB model left behind."""
+        from .bridge import _get_client_malloc_trim
+        from .kws import rest_local_recognizers
+        rest_local_recognizers()
+        trim_fn = _get_client_malloc_trim()
+        if trim_fn is not None:
+            trim_fn(0)
 
     def _asr_ready(self, label) -> bool:
         av = getattr(self, 'asr_verify', None)
         return bool(av is not None and av.ready() and av.supports(label))
 
-    def _local_wake_check(self, kws_obj, audio, label, meta):
-        """Second look on this device: local Paraformer recogniser once loaded; otherwise KWS local check."""
+    def _words_on(self) -> frozenset:
+        words = (getattr(self, 'cfg', None) or {}).get('wake_words') or ()
+        return frozenset(assistant.label_of(w) for w in words if isinstance(w, str) and w.strip())
+
+    def _local_wake_check(self, kws_obj, audio, label, meta, later=None):
+        """Second look on this device -> (the wake word that was said, or ''; why)."""
         if self._asr_ready(label):
             av = self.asr_verify
             try:
-                ok, why, text = av.check(label, audio, meta)
-                kws_obj.last_local_heard = f'"{wake_asr.short(text)}" {av.last_ms} ms'
-                return ok, why
+                word, why, text = av.look(label, audio, meta, strict=self._local_strict_level(),
+                                          words=self._words_on(), later=later)
+                self._wake_heard = wake_asr.short(text)
+                kws_obj.last_local_heard = f'"{self._wake_heard}" {av.last_ms} ms'
+                return word, why
             except Exception as exc:
                 log.warning('wake asr check failed, using the wake word model: %s', exc)
-        return kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+        ok, why = kws_obj.verify_local_hit(audio, label, meta, self._local_strict_level())
+        self._wake_heard = ''
+        return (label if ok else ''), why
 
     def _local_strict_level(self) -> int:
-        try:
-            thr = float((getattr(self, 'cfg', None) or {}).get('kws_threshold', 0.25))
-        except (TypeError, ValueError):
-            thr = 0.25
-        if thr >= 0.34:
-            return 2
-        if thr >= 0.21:
-            return 1
-        return 0
+        """How sure the second look has to be: 2 防误醒, 1 默认, 0 高灵敏."""
+        return assistant.wake_strictness(getattr(self, 'cfg', None))
+
+    async def _second_look(self, kws_obj, label, audio, hit_meta, backlog):
+        """r111: check a wake word hit on this device -> (the word that was said, or ''; why; the sound)."""
+        more = getattr(self, '_wake_more', None)
+        since = None
+        if hasattr(kws_obj, 'clear_refractory'):
+            kws_obj.clear_refractory()
+        while True:
+            await asyncio.sleep(0.05)
+            sound, meta = self._append_verify_tail(audio, backlog, hit_meta, since=since)
+            later = functools.partial(self._with_more_sound, audio, backlog, hit_meta, since, time.monotonic() + 0.6)
+            word, why = await asyncio.to_thread(self._local_wake_check, kws_obj, sound, label, meta, later)
+            log.info('local wake check %s -> %s (%s, heard %s)', label,
+                     ('accepted' if word == label else f'accepted as {word}') if word else 'ignored', why,
+                     getattr(kws_obj, 'last_local_heard', '') or '-')
+            if word or not more:
+                break
+            label, audio, hit_meta, since = more.popleft()
+        if word:
+            self._wake_more = None            # nothing after the call may wake again
+            if hasattr(kws_obj, 'hold_refractory'):
+                kws_obj.hold_refractory()
+            if since is not None and backlog is not None:
+                for _ in range(len(backlog) - len(_blocks_after(backlog, since))):
+                    backlog.popleft()
+        return word, why, sound
 
     async def voice_wake(self, label, audio, *, capture=None, hit_meta=None):
         """The wake word model fired. Local Stage-1.5 verification and optional hub verification
@@ -827,6 +1092,8 @@ class Client:
                 or self._asr_ready(label)
             )
         )
+        ask_hub = getattr(self, 'verifier', None) is not None and not (has_local_v and self._asr_ready(label))
+        more = None
         try:
             if capture is not None:
                 kws, test_seq, user_gen, captured_cfg, was_testing, _ = capture
@@ -837,6 +1104,8 @@ class Client:
                     return
             if getattr(getattr(self, 'keys', None), 'mic_on', True) is False:
                 return
+            if has_local_v and not self.ring:
+                self._wake_more = more = collections.deque(maxlen=3)
             if self._intercom_active():
                 log.info('voice_wake suppressed: intercom call active')
             elif testing:
@@ -849,25 +1118,23 @@ class Client:
                 verification_unavailable = False
                 local_why = 'skipped'
                 verify_audio = audio
-                verify_meta = hit_meta
-                if has_local_v or self.verifier:
+                if has_local_v or ask_hub:
                     self._verifying_wake = getattr(self, '_verifying_wake', 0) + 1
                     try:
                         if has_local_v:
-                            await asyncio.sleep(0.14)
+                            word, local_why, verify_audio = await self._second_look(
+                                kws_obj, label, audio, hit_meta, my_backlog)
+                            v_ok = bool(word)
                             if wt_seq != getattr(self, '_wake_test_seq', 0) or cfg_seq != getattr(self, '_wake_cfg_seq', 0):
                                 return
-                            verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
-                            v_ok, local_why = await asyncio.to_thread(
-                                self._local_wake_check, kws_obj, verify_audio, label, verify_meta
-                            )
-                        if v_ok and self.verifier:
+                            label = word or label
+                        if v_ok and ask_hub:
                             res_chk = await self._check_wake(label, verify_audio)
                             verification_unavailable = bool(res_chk.get('error')) or res_chk.get('why') == 'empty'
                             v_ok = bool(res_chk.get('ok')) and not verification_unavailable
                             v_text = str(res_chk.get('text') or '')
                         elif not v_ok:
-                            v_text = local_why
+                            v_text = getattr(self, '_wake_heard', '').strip('-') or '没听清'
                     finally:
                         self._verifying_wake = max(0, getattr(self, '_verifying_wake', 1) - 1)
                 if wt_seq != getattr(self, '_wake_test_seq', 0):
@@ -901,18 +1168,12 @@ class Client:
                 ok = False
                 try:
                     verify_audio = audio
-                    verify_meta = hit_meta
                     ok_loc = True
                     if has_local_v:
-                        await asyncio.sleep(0.14)
-                        verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
-                        ok_loc, why_loc = await asyncio.to_thread(
-                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
-                        )
-                        if not ok_loc:
-                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
-                                     getattr(kws_obj, 'last_local_heard', '') or '-')
-                    if ok_loc and self.verifier:
+                        word, why_loc, verify_audio = await self._second_look(
+                            kws_obj, label, audio, hit_meta, my_backlog)
+                        ok_loc = bool(word)
+                    if ok_loc and ask_hub:
                         ok = bool((await self._check_wake(label, verify_audio))['ok'])
                     elif ok_loc:
                         ok = True
@@ -958,18 +1219,12 @@ class Client:
                 ok = False
                 try:
                     verify_audio = audio
-                    verify_meta = hit_meta
                     ok_loc = True
                     if has_local_v:
-                        await asyncio.sleep(0.14)
-                        verify_audio, verify_meta = self._append_verify_tail(audio, my_backlog, hit_meta)
-                        ok_loc, why_loc = await asyncio.to_thread(
-                            self._local_wake_check, kws_obj, verify_audio, label, verify_meta
-                        )
-                        if not ok_loc:
-                            log.info('local wake check %s -> ignored (%s, heard %s)', label, why_loc,
-                                     getattr(kws_obj, 'last_local_heard', '') or '-')
-                    if ok_loc and self.verifier:
+                        word, why_loc, verify_audio = await self._second_look(
+                            kws_obj, label, audio, hit_meta, my_backlog)
+                        ok_loc = bool(word)
+                    if ok_loc and ask_hub:
                         ok = bool((await self._check_wake(label, verify_audio))['ok'])
                     elif ok_loc:
                         ok = True
@@ -1027,6 +1282,8 @@ class Client:
                 elif self.state == 'idle' and not self.ptt_held:
                     _cleanup_unused_prewarm()
         finally:
+            if more is not None and getattr(self, '_wake_more', None) is more:
+                self._wake_more = None
             if not self.uploading and self.backlog is my_backlog:
                 self.backlog = None
 
@@ -1602,6 +1859,8 @@ class Client:
                     log.warning('the turn ended without a reply')
                     self.events.publish('toast', {'kind': 'error', 'text': '网络还没连上，稍后再试' if not has_default_route()
                                                   else '没收到回答，可能是网络或模型服务连不上，稍后再试'})
+                elif msg.get('voice') in ('failed', 'partial') and not self.mute_audio:
+                    self._answer_not_read_out(msg['voice'] == 'partial')
                 self.bot_msg = self.question = None
                 if self.listen_after_reply or getattr(self, '_suppress_followup_once', False):
                     asyncio.create_task(self._listen_after_reply(self._reply_gen))
@@ -1813,6 +2072,21 @@ class Client:
     def publish_message(self, m):
         self.events.publish('message', dict(m))
 
+    def _answer_not_read_out(self, partly):
+        """[Claude r141] The hub had the answer but no voice for it (or lost the voice on the way): the words are on
+        the screen. Say why it is quiet, and mark the message so the card stays until it can be read."""
+        log.warning('the answer was %s read out: no speech service answered', 'only partly' if partly else 'not')
+        if self.bot_msg is not None:
+            self.bot_msg['unspoken'] = True
+            self.publish_message(self.bot_msg)
+        if not has_default_route():
+            text = '网络断了，先看文字'
+        elif partly:
+            text = '声音断了，后面的先看文字'
+        else:
+            text = '声音合成连不上，先看文字。在后台「语音」设置里检查'
+        self.events.publish('toast', {'kind': 'error', 'text': text})
+
     async def load_history(self):
         """Show the recent part of the conversations the hub saved. Not while connected: this
         connection's messages are being added then (it reloads once the connection closes)."""
@@ -1936,9 +2210,8 @@ class Client:
             keep_rec = self._need_keep_recent(cfg, cfg.get('wake_words'), str(ROOT / 'models' / 'kws-zh'))
             kws = None
             if any(k in patch for k in assistant.REBUILD):
-                kws = await asyncio.get_running_loop().run_in_executor(None, lambda: Kws(
-                    str(ROOT / 'models' / 'kws-zh'), cfg['wake_words'], cfg['kws_score'], cfg['kws_threshold'],
-                    cfg['kws_paths'], cfg['kws_gain_db'], keep_recent=keep_rec))
+                kws = await asyncio.get_running_loop().run_in_executor(
+                    None, _build_kws, cfg, str(ROOT / 'models' / 'kws-zh'), cfg['wake_words'], cfg['kws_paths'], keep_rec)
             verifier = None
             old_v = None
             if 'wake_verify' in patch or 'wake_words' in patch:
@@ -2258,50 +2531,45 @@ class Client:
         return self.screensaver['minutes'] * 60 if self.screensaver['enabled'] else 0
 
     def _screen_off_seconds(self):
-        if not self.screen_off['enabled']:
-            return 0
-        if self.screensaver['enabled']:
-            return (self.screensaver['minutes'] + self.screen_off['minutes']) * 60
-        return self.screen_off['minutes'] * 60
+        return self.screen_off['minutes'] * 60 if self.screen_off['enabled'] else 0
 
     async def set_screen_off(self, **changes):
-        """Page: enabled and/or minutes (one of device.SCREEN_OFF_MINUTES); raises ValueError."""
-        self.screen_off = normalize_screen_off(self.screen_off, changes)
-        await asyncio.to_thread(lambda: config.save(screen_off=self.screen_off))
-        self.screen.blank_after(self._screen_off_seconds())
-        log.info('screen-off: %s', self.screen_off)
-        self.set_state(self.state)
-        return self.screen_off
+        async with self._idle_lock:
+            rule = await asyncio.to_thread(_persist_idle_rule, 'screen_off', normalize_screen_off,
+                                           self.screen_off, changes)
+            self.screen_off = rule
+            self.screen.blank_after(self._screen_off_seconds(), rule)
+            self.set_state(self.state)
+            return rule
 
     async def set_screensaver(self, **changes):
-        """Page: enabled, minutes, style, night_skip; raises ValueError."""
-        self.screensaver = normalize_screensaver(self.screensaver, changes)
-        await asyncio.to_thread(lambda: config.save(screensaver=self.screensaver))
-        self.screen.set_screensaver(
-            self._saver_after_seconds(),
-            bool(self.screensaver['enabled'] and self.screensaver['night_skip']),
-            idle_seconds=self._screen_off_seconds(),
-            style=self.screensaver['style'],
-        )
-        if not self.screensaver['enabled'] and self.screen_phase == 'saver':
-            self.screen_phase = 'awake'
-            self.screen_night = False
-            self._preview_style = None
-            self._screen_preview = False
-            self.set_state(self.state)
-            self.events.publish('screen', {'phase': 'awake', 'reason': 'disabled'})
-        elif self.screen_phase == 'saver' and 'style' in changes:
-            self._preview_style = self.screensaver['style']
-            self.screen.keep_screensaver()
-            self.set_state(self.state)
-            ev_payload = {'phase': 'saver', 'night': bool(self.screen_night), 'style': self.screensaver['style'], 'reason': 'style'}
-            if getattr(self, '_screen_preview', False):
-                ev_payload['preview'] = True
-            self.events.publish('screen', ev_payload)
-        else:
-            self.set_state(self.state)
-        log.info('screensaver: %s', self.screensaver)
-        return self.screensaver
+        async with self._idle_lock:
+            rule = await asyncio.to_thread(_persist_idle_rule, 'screensaver', normalize_screensaver,
+                                           self.screensaver, changes)
+            self.screensaver = rule
+            eff_style = rule['style']
+            if self._screen_preview and 'style' not in changes:
+                self.screen.set_screensaver(self._saver_after_seconds(), rule, eff_style, preview_style=self._preview_style)
+            else:
+                self.screen.set_screensaver(self._saver_after_seconds(), rule, eff_style)
+            if not self.screensaver['enabled'] and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
+                self.screen_phase = 'awake'
+                self.screen_night = False
+                self._preview_style = None
+                self._screen_preview = False
+                self.set_state(self.state)
+                self.events.publish('screen', {'phase': 'awake', 'reason': 'disabled'})
+            elif self.screen_phase == 'saver' and 'style' in changes:
+                self._preview_style = eff_style
+                self.set_state(self.state)
+                ev_payload = {'phase': 'saver', 'night': bool(self.screen_night), 'style': eff_style, 'reason': 'style'}
+                if getattr(self, '_screen_preview', False):
+                    ev_payload['preview'] = True
+                self.events.publish('screen', ev_payload)
+            else:
+                self.set_state(self.state)
+            log.info('screensaver: %s', self.screensaver)
+            return self.screensaver
 
     @staticmethod
     def _in_saver_night():
@@ -2316,6 +2584,8 @@ class Client:
             # the blanker ignores the request while a conversation holds the screen; without this the saver
             # jumped up by itself once the conversation was over
             raise ValueError('正在和小智对话，说完再预览')
+        if getattr(self.screen, 'overlay_active', False) is True:
+            raise ValueError('通话或投屏中，结束后再预览屏保')
         if style is not None:
             if not isinstance(style, str) or style not in SCREENSAVER_STYLES:
                 raise ValueError(f'style must be one of {SCREENSAVER_STYLES}, got {style!r}')
@@ -2335,22 +2605,24 @@ class Client:
         return payload
 
     async def wake_screensaver(self):
+        if self.screen.poke('page') is False:
+            raise OSError('暂时无法唤醒屏幕，请重试')
         self.screen_phase = 'awake'
         self.screen_night = False
         self._preview_style = None
         self._screen_preview = False
-        self.screen.poke()
         self.events.publish('screen', {'phase': 'awake', 'reason': 'ui'})
         return {'phase': 'awake'}
 
     async def keep_screensaver(self):
-        self.screen.keep_screensaver()
+        if self.screen.keep_screensaver() is False:
+            raise OSError('暂时无法保持屏保，请重试')
         return {'phase': self.screen_phase}
 
-    async def set_screensaver_hold(self, hold):
+    async def set_screensaver_hold(self, hold, why=''):
         if not isinstance(hold, bool):
             raise ValueError('hold must be a bool')
-        if not self.screen.set_ui_hold(hold):
+        if not self.screen.set_ui_hold(hold, why=why):
             raise OSError('暂时无法与屏保服务同步')
         if hold and self.screen_phase == 'saver' and not getattr(self, '_screen_preview', False):
             self.screen_phase = 'awake'
@@ -2385,6 +2657,10 @@ class Client:
                 raise
             self._phase_sock = sock
             self.loop.add_reader(sock.fileno(), self._on_phase_dgram)
+            self.screen_phase, self._preview_style = current_screen_phase(sock_path)
+            self._screen_preview = self._preview_style is not None
+            self.screen.saver_preview_style = self._preview_style or ''
+            self.screen_night = self.screen_phase != 'awake' and self._in_saver_night()
         except OSError as e:
             log.warning('screen phase socket unavailable: %s', e)
 
@@ -2869,7 +3145,19 @@ class Client:
             item = await asyncio.to_thread(self.alarms.create, kind, label, say, repeat, **when)
         else:
             item = self.alarms.create(kind, label, say, repeat, **when)
+        if item.get('existing'):   # the very same one is set already
+            return {**self.alarms.view(item), 'existing': True}
         if kind == 'reminder':
+            asyncio.create_task(self._make_clip(item))
+        self.publish_alarms()
+        return self.alarms.view(item)
+
+    async def update_alarm(self, item_id, **change):
+        """改时间、重复或名字（主页「编辑」和小麦都走这里）。没提到的照旧。Raises ValueError with a sentence."""
+        if not alarms.clock_synced():
+            raise ValueError('设备时间还没和网络对上（刚开机或没联网），现在改不准，请过一会儿再试')
+        item = await asyncio.to_thread(self.alarms.update, item_id, **change)
+        if item['kind'] == 'reminder' and item.get('clip') is None:
             asyncio.create_task(self._make_clip(item))
         self.publish_alarms()
         return self.alarms.view(item)
@@ -2887,6 +3175,20 @@ class Client:
             item = self.alarms.remove(item_id)
         self.publish_alarms()
         return item and self.alarms.view(item)
+
+    async def skip_alarm(self, item_id, until=None):
+        """吃药打了勾：正在响的停下，`until` 之前不再响（提前打的勾、稍后再响的都算）；None 是撤销打勾，到点照常响。"""
+        if until is not None and self.ring and any(i['id'] == item_id for i in self.ring['items']):
+            if len(self.ring['items']) == 1:
+                await self.stop_alarm()
+            else:
+                self.ring['items'] = [i for i in self.ring['items'] if i['id'] != item_id]
+        if isinstance(self.alarms, alarms.Alarms):
+            item = await asyncio.to_thread(self.alarms.skip, item_id, until)
+        else:
+            item = self.alarms.skip(item_id, until)
+        self.publish_alarms()
+        return item
 
     async def snooze_alarm(self, minutes=alarms.SNOOZE_MINUTES):
         """再睡: the entry ringing now, or rung in the last 15 minutes, rings again in `minutes`
@@ -3462,12 +3764,7 @@ class Client:
                         await self.bt.pause()
                 now = time.monotonic()
                 await self._sync_external_plugins(now)
-                stalled = self.audio.stalled()
-                if stalled:
-                    # PipeWire restarted (or died): the streams won't come back by themselves. systemd
-                    # restarts the service, which waits for PipeWire's socket and opens them again.
-                    log.error('audio is dead (%s): exiting to be restarted', stalled)
-                    os._exit(1)
+                self._watch_audio(now)
                 if self.uploading and self.audio.mic_level > SPEECH_RMS:
                     self.speech_end = now
                     if self.recognising:   # talking again: the hub listens on

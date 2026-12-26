@@ -3,26 +3,37 @@
 在呼名和语音清记录之后、意图识别和大模型之前拦截明确的纯查询短句：
 直接读取系统时间或本机只读状态（音量/亮度/光感/主城实况/计时/闹钟/留言/在听音乐/网络/硬件状态）
 并直接送 TTS 播报，绕过大模型节省延时与 Token，也不写入对话历史（conn.dialogue / chat.db），
-避免污染后续多轮对话上下文。复杂句、修改控制指令、外地城市、非今日日期、否定句均放行大模型。
+避免污染后续多轮对话上下文。外地的时间、日期和时差由 world_time.py 直答（「纽约现在几点了」）；
+复杂句、修改控制指令、外地天气、非今日日期、否定句均放行大模型。
 """
 
 from __future__ import annotations
 
 import asyncio
 from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 import json
 import math
 import os
 from pathlib import Path
 import re
 import shutil
+import sys
 import time
 from typing import TYPE_CHECKING
 import urllib.request
 import uuid
 
-from core.agent import spoken_queries
+from core.agent import spoken_queries, world_time
 from core.utils import turn_gen
+
+for _tz_dir in ('/usr/local/bin', str(Path(__file__).resolve().parents[5] / 'system' / 'bin')):
+    if os.path.isdir(_tz_dir) and _tz_dir not in sys.path:
+        sys.path.append(_tz_dir)
+try:
+    import thinksmart_tz as _tz_mod
+except Exception:
+    _tz_mod = None
 
 if TYPE_CHECKING:
     from core.connection import ConnectionHandler
@@ -125,7 +136,10 @@ _WEATHER_TEMP_CORE = re.compile(
     r"^(?:(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:的)?(?:气温|温度)(?:是)?(?:多少|几度|多少度)|"
     r"(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))(?:是)?(?:几度|多少度))$"
 )
-_WEATHER_EXTREME_CORE = re.compile(r"^(?:今天|今日)?(?:的)?(最高|最低)(?:气温|温度)?(?:是)?(?:几度|多少度|多少)$")
+# A bare “最高多少” can refer to the previous topic. Require a temperature cue.
+_WEATHER_EXTREME_CORE = re.compile(
+    r"^(?:(?:今天|今日)(?:的)?)?(最高|最低)(?:(?:气温|温度)(?:是)?(?:几度|多少度|多少)|(?:是)?(?:几度|多少度))$"
+)
 _WEATHER_HUMIDITY_CORE = re.compile(
     r"^(?:(?:外面|室外|今天|今日)(?:现在|当前|目前)?|(?:现在|当前|目前))?(?:的)?(?:空气)?湿度(?:是)?(?:多少|百分之几)$"
 )
@@ -133,7 +147,7 @@ _WEATHER_AQI_CORE = re.compile(
     r"^(?:现在|当前|今天|今日)?(?:的)?(?:空气质量|空气指数|aqi|aqi指数)(?:怎么样|如何|是多少|多少|好不好|好)$"
 )
 _WEATHER_SUN_CORE = re.compile(
-    r"^(?:(?:今天|今日)(?:太阳)?(?:几点|什么时候)(?:日出|日落|天黑|落山|出来|下山)|"
+    r"^(?:(?:今天|今日)(?:几点|什么时候)(?:日出|日落|天黑)|"
     r"(?:现在|今天|今日)?(?:太阳)(?:几点|什么时候)(?:日出|日落|天黑|落山|出来|下山)|"
     r"(?:今天|今日)?(?:的)?(?:日出|日落|日出日落)(?:时间)?(?:是)?(?:几点|什么时候|是多少)?)$"
 )
@@ -212,12 +226,15 @@ _CLASSIFY_RULES = (
 )
 
 _TIME_KINDS = frozenset({
-    "time", "date", "date_year", "year", "weekday",
+    "time", "time_beijing", "date", "date_year", "year", "weekday",
     "date_weekday", "time_date", "lunar", "date_lunar",
 })
+_BEIJING_TZ = ZoneInfo("Asia/Shanghai")
 
 
 def _now() -> datetime:
+    if _tz_mod is not None:
+        return _tz_mod.local_now()
     return datetime.now().astimezone()
 
 
@@ -275,7 +292,7 @@ def classify(text: str, now: datetime | None = None) -> str | None:
 
     if _ACTION_TIME.match(p):
         if "北京" in p and not _is_utc8(cur_now):
-            return None
+            return "time_beijing"   # 2026-12-12 Claude：设备不在东八区时直接按北京时间答（以前交给大模型，它不知道设备在哪个时区）
         return "time"
     if _ACTION_ALARM.match(p):
         return "next_alarm"
@@ -296,7 +313,7 @@ def classify(text: str, now: datetime | None = None) -> str | None:
         kind = _classify_core(spoken, cur_now)
         if kind is not None:
             return kind
-    return spoken_queries.match(spoken)
+    return spoken_queries.match(spoken) or world_time.match(spoken, _is_utc8(cur_now))
 
 
 def _classify_core(core: str, cur_now: datetime) -> str | None:
@@ -310,7 +327,7 @@ def _classify_core(core: str, cur_now: datetime) -> str | None:
     for kind, pattern in _CLASSIFY_RULES:
         if pattern.match(core):
             if kind == "time" and "北京" in core and not _is_utc8(cur_now):
-                return None
+                return "time_beijing"
             if kind == "weather_sun" and "日出日落" not in core:
                 return "weather_sunrise" if "日出" in core or core.endswith("出来") else "weather_sunset"
             return kind
@@ -379,6 +396,12 @@ def build_reply(kind: str, now: datetime | None = None) -> str | None:
     weekday = _WEEKDAYS[cur_now.weekday()]
     if kind == "time":
         return f"现在是{format_spoken_time(cur_now)}"
+    if kind == "time_beijing":
+        aware = cur_now if cur_now.tzinfo is not None else cur_now.astimezone()
+        bj = aware.astimezone(_BEIJING_TZ)
+        gap = (bj.date() - aware.date()).days
+        day = "明天" if gap == 1 else ("昨天" if gap == -1 else "")
+        return f"北京时间现在是{day}{format_spoken_time(bj)}"
     if kind in ("date", "date_weekday"):
         return f"今天是{cur_now.month}月{cur_now.day}日，{weekday}"
     if kind == "date_year":
@@ -529,7 +552,14 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
     city = str(data.get("city") or "本地").strip() or "本地"
     now_w = data.get("now") if isinstance(data.get("now"), dict) else {}
     daily = data.get("daily") if isinstance(data.get("daily"), list) else []
-    today_iso = cur_now.strftime("%Y-%m-%d")
+    city_now = cur_now
+    city_tz = str(data.get("tz") or "").strip()
+    if city_tz:
+        try:
+            city_now = datetime.fromtimestamp(cur_now.timestamp(), tz=ZoneInfo(city_tz))
+        except (KeyError, ValueError, OverflowError, OSError):
+            city_now = cur_now
+    today_iso = city_now.strftime("%Y-%m-%d")
     today_d = next((d for d in daily if isinstance(d, dict) and d.get("date") == today_iso), None)
     if today_d is None and daily and isinstance(daily[0], dict) and not daily[0].get("date"):
         today_d = daily[0]
@@ -563,7 +593,9 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
     if kind == "weather_aqi":
         air = data.get("air") if isinstance(data.get("air"), dict) else {}
         cat = str(air.get("category") or "").strip()
-        aqi = str(air.get("aqi") or "").strip()
+        aqi = str(air.get("aqi", "")).strip()
+        if not re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", aqi):
+            aqi = ""
         if cat and aqi:
             return f"{city}当前空气质量{cat}，空气质量指数{aqi}"
         if cat:
@@ -588,6 +620,19 @@ async def _resolve_weather_reply(kind: str, cur_now: datetime) -> str | None:
     return None
 
 
+async def _other_timers(cur_now: datetime) -> str:
+    """主页圆环之外还在走的倒计时（闹钟里的，2026-12-23 起可以同时有几个），接在后面一起报。"""
+    al = await _fetch_json("http://127.0.0.1:8090/api/alarms")
+    items = al.get("items") if isinstance(al, dict) and al.get("ok") and al.get("synced") is not False else None
+    now_ts = cur_now.timestamp()
+    rows = sorted(
+        (it for it in (items if isinstance(items, list) else []) if isinstance(it, dict) and it.get("kind") == "timer"
+         and _num(it.get("at")) and it["at"] >= now_ts),
+        key=lambda it: it["at"],
+    )
+    return "".join(f"，{str(it.get('label') or '').strip() or '另一个倒计时'}还剩{_fmt_duration(it['at'] - now_ts)}" for it in rows[:3])
+
+
 async def _resolve_timer_reply(kind: str, cur_now: datetime) -> str | None:
     home = await _fetch_json("http://127.0.0.1:8095/api/home/timer")
     home_ok = bool(home and home.get("ok") and "timer" in home)
@@ -606,8 +651,8 @@ async def _resolve_timer_reply(kind: str, cur_now: datetime) -> str | None:
                 total = timer.get("total")
                 return f"{prefix}{paused}已经过了{_fmt_duration(total - rem)}" if _num(rem) and _num(total) else None
             if phase == "done":
-                return f"{prefix}已经到点了"
-            return f"{prefix}{paused}还剩{_fmt_duration(rem)}" if _num(rem) else None
+                return f"{prefix}已经到点了" + await _other_timers(cur_now)
+            return f"{prefix}{paused}还剩{_fmt_duration(rem)}" + await _other_timers(cur_now) if _num(rem) else None
 
     if kind == "stopwatch_elapsed":
         return "当前没有运行中的秒表" if home_ok else None
@@ -618,14 +663,13 @@ async def _resolve_timer_reply(kind: str, cur_now: datetime) -> str | None:
     if not al or not al.get("ok") or al.get("synced") is False or not isinstance(al.get("items"), list):
         return None
     now_ts = cur_now.timestamp()
-    nxt = min(
+    rows = sorted(
         (it for it in al["items"] if isinstance(it, dict) and it.get("kind") == "timer"
          and _num(it.get("at")) and it["at"] >= now_ts),
-        key=lambda it: it["at"], default=None,
+        key=lambda it: it["at"],
     )
-    if nxt:
-        lbl = str(nxt.get("label") or "").strip() or "倒计时"
-        return f"{lbl}还剩{_fmt_duration(nxt['at'] - now_ts)}"
+    if rows:
+        return "，".join(f"{str(it.get('label') or '').strip() or '倒计时'}还剩{_fmt_duration(it['at'] - now_ts)}" for it in rows[:4])
     return "当前没有运行中的计时器" if home_ok else None
 
 
@@ -788,6 +832,8 @@ async def resolve_reply(kind: str, now: datetime | None = None) -> str | None:
     cur_now = now if now is not None else _now()
     if kind in _TIME_KINDS:
         return build_reply(kind, now=now)
+    if kind.startswith("world_time:"):      # 2026-12-23 Claude r108：外地几点按系统时区表算，不交给大模型
+        return world_time.reply(kind, cur_now) if _clock_ready(cur_now) else "系统时间还在同步中，请稍后再试"
     if kind == "volume":
         return await _fetch_volume_reply()
     if kind == "alarm_volume":

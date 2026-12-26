@@ -18,6 +18,10 @@ RemainAfterExit=yes
 # little swap in use), but the GPU never relied on it before zram.
 ExecStartPre=-/sbin/modprobe zram
 ExecStartPre=-/bin/sh -c '[ -w /sys/module/msm/parameters/enable_eviction ] && echo N > /sys/module/msm/parameters/enable_eviction || true'
+# Huge pages only for programs that ask for them. With "always" the kernel fills up memory a program has
+# given back (2 MB at a time) and the 8" had 370 MB of them; the wake word check is no slower without
+# (467 ms with, 396-427 ms without; r109).
+ExecStartPre=-/bin/sh -c 'echo madvise > /sys/kernel/mm/transparent_hugepage/enabled'
 ExecStart=/usr/sbin/zramctl /dev/zram0 --size 1900M --algorithm lz4
 ExecStart=/usr/sbin/mkswap /dev/zram0
 ExecStart=/usr/sbin/swapon --priority 100 /dev/zram0

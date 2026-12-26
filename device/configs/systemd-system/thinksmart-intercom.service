@@ -6,7 +6,8 @@ StartLimitIntervalSec=0
 [Service]
 Type=simple
 # Omit explicit User=root: systemd 255 drops CAP_SETUID when User=root is paired with NoNewPrivileges=yes, breaking ubuntu child procs (parec/pacat/pactl/UI).
-ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart-intercom.py
+ExecStartPre=+-/usr/bin/python3 -I -S -B /usr/local/bin/thinksmart_run.py --prepare /usr/local/bin/thinksmart-intercom.py
+ExecStart=/opt/thinksmart-addons/venv/bin/python -B /usr/local/bin/thinksmart_run.py /usr/local/bin/thinksmart-intercom.py
 Restart=always
 RestartSec=2
 OOMScoreAdjust=-100

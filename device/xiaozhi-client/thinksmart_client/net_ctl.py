@@ -156,6 +156,13 @@ def wifi_status_sync() -> dict:
     return res
 
 
+def wifi_band(freq: str) -> str:
+    """'5200 MHz' -> '5G' (the same as in the kiosk shell)"""
+    num = freq.split()[0] if freq.split() else ''
+    mhz = int(num) if num.isdigit() else 0
+    return '' if not mhz else '2.4G' if mhz < 3000 else '5G' if mhz < 5925 else '6G'
+
+
 def wifi_scan_sync(rescan: bool = True) -> dict:
     can_cache = (not rescan) and getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN
     if can_cache:
@@ -163,16 +170,19 @@ def wifi_scan_sync(rescan: bool = True) -> dict:
         if _WIFI_SCAN_MEMO['val'] is not None and now_m - _WIFI_SCAN_MEMO['at'] < 10.0:
             return {'ok': True, 'networks': [dict(x) for x in _WIFI_SCAN_MEMO['val']]}
     try:
-        out = _nmcli(
-            '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY', 'dev', 'wifi', 'list',
+        r = _nmcli(
+            '-t', '-f', 'IN-USE,SSID,SIGNAL,SECURITY,FREQ', 'dev', 'wifi', 'list',
             '--rescan', 'yes' if rescan else 'no',
             timeout=25 if rescan else 6,
-        ).stdout
+        )
+        if r.returncode:
+            return {'ok': False}
         saved = _wifi_profiles()
     except (OSError, subprocess.SubprocessError):
         return {'ok': False}
     best = {}
-    for line in out.splitlines():
+    bands = {}
+    for line in r.stdout.splitlines():
         f = nmcli_fields(line)
         if len(f) < 4:
             continue
@@ -186,9 +196,12 @@ def wifi_scan_sync(rescan: bool = True) -> dict:
             'active': f[0] == '*',
             'saved': ssid in saved,
         }
+        bands.setdefault(ssid, set()).add(wifi_band(f[4]) if len(f) > 4 else '')
         old = best.get(ssid)
         if old is None or n['active'] or (not old['active'] and n['signal'] > old['signal']):
             best[ssid] = n
+    for ssid, n in best.items():
+        n['band'] = '/'.join(sorted(bands[ssid] - {''}))
     nets = sorted(best.values(), key=lambda x: (not x['active'], not x['saved'], -x['signal']))
     if getattr(_nmcli, '__code__', None) is _ORIG_NMCLI_CODE and subprocess.run is _ORIG_SUBPROCESS_RUN:
         _WIFI_SCAN_MEMO['at'] = time.monotonic()

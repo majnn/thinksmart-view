@@ -94,6 +94,7 @@ TOOLS = [
         'name': 'self.alarm.create',
         'description': '新建大音量响铃闹钟（起床/准点叫醒）。【优先规则：倒计时/秒表优先用 self.home.timer；日常事项提醒优先用 self.home.reminder；仅需持续响铃用本工具。只传用户时间，按返回的 when 与 repeat 复述。】'
                        '钟点传 time(HH:MM)+days_from_today(0今/1明/2后) 或 date(YYYY-MM-DD)；延时传 hours/minutes/seconds。'
+                       '改已有的闹钟：传它的 id（先 list）和要改的几项，没传的照旧。'
                        'repeat：daily每天；workdays工作日（按法定放假与调休；仅周一至五用 weekly+weekdays[1-5]）；weekly+weekdays(1-7)；monthly+month_day。',
         'inputSchema': {'type': 'object',
                         'properties': {'kind': {'type': 'string', 'enum': ['timer', 'alarm', 'reminder']},
@@ -105,7 +106,7 @@ TOOLS = [
                                        'repeat': {'type': 'string', 'enum': ['daily', 'workdays', 'weekly', 'monthly']},
                                        'weekdays': {'type': 'array', 'items': {'type': 'integer', 'minimum': 1, 'maximum': 7}},
                                        'month_day': {'type': 'integer', 'minimum': 1, 'maximum': 31},
-                                       'label': {'type': 'string'}, 'say': {'type': 'string'}},
+                                       'label': {'type': 'string'}, 'say': {'type': 'string'}, 'id': {'type': 'integer'}},
                         'required': ['kind']},
     },
     {
@@ -353,6 +354,7 @@ async def handle(payload, client=None):
                 # 线上真实语音会话若误把纯倒计时发给 self.alarm.create(kind='timer')，优先桥接到主页大屏圆环计时器
                 if (
                     args.get('kind') == 'timer'
+                    and args.get('id') is None
                     and not args.get('time')
                     and not args.get('date')
                     and args.get('days_from_today') is None
@@ -396,7 +398,14 @@ async def handle(payload, client=None):
                                 })}], 'isError': False})
                         except Exception:
                             pass
-                text = _dumps({'success': True, **_brief(await client.create_alarm(**_alarm_args(args)))})
+                if args.get('id') is not None:
+                    if type(args['id']) is not int and not (isinstance(args['id'], float) and args['id'].is_integer()):
+                        raise ValueError('id 要是整数')
+                    change = {k: v for k, v in _alarm_args(args).items() if k != 'kind' and v not in (None, '')}
+                    text = _dumps({'success': True, 'changed': True, **_brief(await client.update_alarm(int(args['id']), **change))})
+                    return result({'content': [{'type': 'text', 'text': text}], 'isError': False})
+                made = await client.create_alarm(**_alarm_args(args))
+                text = _dumps({'success': True, **_brief(made), **({'note': '本来就有这一条，没有重复添加'} if made.get('existing') else {})})
             elif name == 'self.alarm.list' and client:
                 view = client.alarm_view()
                 items = [_brief(i) for i in view['items'] if not args.get('kind') or i['kind'] == args['kind']]
@@ -439,6 +448,23 @@ async def handle(payload, client=None):
                         raise ValueError('id 要是整数') from None
                 else:
                     raise ValueError('要传 id，或者 all=true')
+                if raw_id is not None:
+                    med = next((i for i in client.alarm_view()['items'] if i['id'] in ids and str(i.get('label') or '').startswith('吃药提醒 · ')), None)
+                    if med:
+                        return result({'content': [{'type': 'text', 'text': _dumps({
+                            'success': False, **_brief(med),
+                            'reason': '这是吃药提醒，在屏幕的吃药提醒里操作或先暂停'})}], 'isError': False})
+                hub_on = getattr(getattr(client, 'hub', None), 'connected', False)
+                if is_timer_kind and raw_id is None and not all_flag and ids and hub_on:
+                    ht = await asyncio.get_running_loop().run_in_executor(None, bridge.get_home_desk_timer)
+                    main = [ht] if isinstance(ht, dict) and ht.get('mode') != 'stopwatch' else []
+                    if len(ids) + len(main) > 1:
+                        rows = [{'id': 0, 'type': '主页倒计时', **({'label': ht['label']} if ht.get('label') else {}),
+                                 'remaining_seconds': int(round(float(ht.get('remaining') or 0)))} for ht in main]
+                        rows += [_brief(i) for i in client.alarm_view()['items'] if i['id'] in ids]
+                        return result({'content': [{'type': 'text', 'text': _dumps({
+                            'success': False, 'items': rows,
+                            'reason': f'有 {len(rows)} 个倒计时在走，问清楚取消哪一个再传它的 id；全部取消传 all=true'})}], 'isError': False})
                 gone = [_brief(v) for v in [await client.delete_alarm(i) for i in ids if i != 0] if v]
                 want_home_timer = (
                     (all_flag and args.get('kind') in (None, 'timer'))
@@ -483,8 +509,8 @@ async def handle(payload, client=None):
             elif name == 'self.alarm.set_volume' and client:
                 if args.get('volume') is None and args.get('change') is None:
                     raise ValueError('要传 volume 或 change')
-                text = json.dumps({'success': True, 'volume': await client.set_alarm_volume(
-                    volume=args.get('volume'), change=args.get('change'))})
+                vol = await client.set_alarm_volume(volume=args.get('volume'), change=args.get('change'))
+                text = _dumps({'success': True, 'volume': vol, **({} if vol else {'note': '音量是 0，闹钟到点只亮屏、没有声音，提醒用户一句'})})
             elif name == 'self.alarm.get_volume' and client:
                 text = json.dumps({'volume': client.alarm_volume})
             else:
